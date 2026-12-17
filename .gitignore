@@ -1,0 +1,64 @@
+﻿# ---- Gradle / build ----
+.gradle/
+build/
+app/build/
+*.iml
+.idea/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+
+# ---- 逆向过程产物（体积大、含抓包与反编译结果，不进仓库）----
+tools/reverse/out/
+tools/reverse/target/
+tools/reverse/tools/
+*.flow
+*.har
+*.pcap
+*.apk
+
+# ---- 宣传片中间产物 ----
+promo/frames/
+promo/voice/
+promo/_*.py
+promo/_*.png
+promo/*.wav
+promo/*.mp3
+promo/*.ass
+promo/*.srt
+
+# ---- 截图过程图（精选图在 screenshots/）----
+shots/
+
+# ---- 本地密钥 / 备份 ----
+*.jks
+*.keystore
+*.p12
+.env
+
+# ---- 本地发布产物（由 build / promo 脚本重新生成）----
+dist/
+
+# ---- Python 缓存 / 日志 ----
+__pycache__/
+*.pyc
+*.log
+
+
+# ---- 图标/宣传片渲染中间物 ----
+promo/_*.png
+promo/_video_only.mp4
+promo/bgm.wav
+promo/_silent_render.log
+
+promo/_*.py

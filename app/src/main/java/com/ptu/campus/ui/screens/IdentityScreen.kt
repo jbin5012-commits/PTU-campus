@@ -1,0 +1,342 @@
+package com.ptu.campus.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ptu.campus.data.IdentityInfo
+import com.ptu.campus.ui.AppViewModel
+import com.ptu.campus.ui.BarcodeView
+import com.ptu.campus.ui.FullscreenBarcode
+import com.ptu.campus.ui.OfficialLinkButton
+import com.ptu.campus.ui.PtuCard
+import com.ptu.campus.ui.PtuTheme
+import com.ptu.campus.ui.QrCodeView
+import com.ptu.campus.ui.SectionLabel
+import com.ptu.campus.ui.Segmented
+import com.ptu.campus.ui.TopBar
+
+@Composable
+fun IdentityScreen(vm: AppViewModel, onBack: () -> Unit, startOnPayment: Boolean, onOpenNfc: () -> Unit = {}) {
+    Column(Modifier.fillMaxSize()) {
+        TopBar(if (startOnPayment) "付款二维码" else "校园身份码", onBack = onBack)
+        IdentityBody(vm = vm, initialOnPayment = startOnPayment, modifier = Modifier.weight(1f), onOpenNfc = onOpenNfc)
+    }
+}
+
+@Composable
+fun IdentityBody(
+    vm: AppViewModel,
+    initialOnPayment: Boolean = false,
+    modifier: Modifier = Modifier,
+    onOpenNfc: () -> Unit = {},
+) {
+    val p = PtuTheme.palette
+    val id = vm.data.identity
+    var page by remember { mutableStateOf(if (initialOnPayment) 1 else 0) }
+    var fullCode by remember { mutableStateOf<String?>(null) }
+    var fullLabel by remember { mutableStateOf("") }
+    var showBind by remember { mutableStateOf(false) }
+
+    val campusCode = id.campusCode
+    val payCode = id.paymentCode
+    val hasOfficial = id.loggedIn && campusCode.isNotBlank()
+
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp).padding(bottom = 110.dp),
+    ) {
+        Segmented(
+            options = listOf("校园身份码", "付款二维码"),
+            selected = page,
+            onSelect = { page = it },
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+
+        if (page == 0) {
+            if (hasOfficial) {
+                PtuCard(Modifier.fillMaxWidth(), onClick = { fullCode = campusCode; fullLabel = "莆田学院 · 校园身份码" }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.width(40.dp).height(40.dp).clip(RoundedCornerShape(12.dp)).background(p.accentSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(id.name.take(1), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.accent)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(id.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text)
+                            Text("${id.studentNo} · ${id.college}", fontSize = 12.sp, color = p.textDim)
+                            Text("${id.major} ${id.className}", fontSize = 12.sp, color = p.textDim)
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).padding(horizontal = 10.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        BarcodeView(value = campusCode, modifier = Modifier.fillMaxWidth().height(96.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text(campusCode, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827), letterSpacing = 1.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("轻触卡片全屏显示条码", fontSize = 11.sp, color = p.textDim)
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { fullCode = campusCode; fullLabel = "莆田学院 · 校园身份码" },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                ) { Text("全屏显示身份码", fontSize = 14.sp) }
+            } else {
+                PtuCard(Modifier.fillMaxWidth()) {
+                    Text("校园身份码未开通", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "把校园卡贴到手机背面（NFC 感应区），读卡即可把卡里存的码值写入本页并生成条码；卡内没有 NDEF 文本时，也可以读 UID 作为身份码。也可以手动录入官方渠道显示的码值。",
+                        fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenNfc,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                    ) { Text("NFC 读卡写入身份码", fontSize = 13.sp) }
+                }
+                Spacer(Modifier.height(10.dp))
+                PtuCard(Modifier.fillMaxWidth()) {
+                    Text("官方入口", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                    Spacer(Modifier.height(8.dp))
+                    OfficialLinkButton("打开莆田学院官网", "https://www.ptu.edu.cn/")
+                }
+            }
+        } else {
+            if (id.loggedIn && payCode.isNotBlank()) {
+                PtuCard(Modifier.fillMaxWidth(), onClick = { fullCode = payCode; fullLabel = "莆田学院 · 校内付款码" }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            Modifier.size(200.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            QrCodeView(payCode, Modifier.fillMaxSize())
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(payCode, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text, letterSpacing = 0.5.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { fullCode = payCode; fullLabel = "莆田学院 · 校内付款码" },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                ) { Text("全屏显示付款码", fontSize = 14.sp) }
+            } else {
+                val ctx = LocalContext.current
+                PtuCard(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("完美校园 · 校园码", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f))
+                        Text("17code · 动态 TOTP", fontSize = 10.sp, color = p.accent)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "付款码用的是完美校园的校园码（虚拟卡 17code）。它是完美校园 App 在本机用卡片密钥按时间生成的动态码（HCE），服务端没有取码接口，本机也无法离线伪造。下面按钮直达完美校园 App 的校园码页面；也可以用 NFC 从另一台手机读码，或把 App 里显示的码值录入。",
+                        fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val ok = runCatching {
+                                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("wanxiao://17wanxiao.com?page=virtualEcard")).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                    ctx.startActivity(intent)
+                                    true
+                                }.getOrElse { false }
+                                if (!ok) {
+                                    val launch = ctx.packageManager.getLaunchIntentForPackage("com.newcapec.mobile.ncp")
+                                    if (launch != null) { launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK); runCatching { ctx.startActivity(launch) } }
+                                    else vm.note("本机未安装完美校园 App")
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("打开完美校园校园码", fontSize = 13.sp) }
+                        OutlinedButton(
+                            onClick = { showBind = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("录入校园码", fontSize = 13.sp) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            SectionLabel("官方入口")
+            PtuCard(Modifier.fillMaxWidth()) {
+                Text("莆田学院缴费平台", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                Spacer(Modifier.height(4.dp))
+                Text("sfpt.ptu.edu.cn（官方缴费入口）", fontSize = 12.sp, color = p.textDim)
+                Spacer(Modifier.height(8.dp))
+                OfficialLinkButton("打开官方缴费平台", "https://sfpt.ptu.edu.cn/")
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        PtuCard(Modifier.fillMaxWidth()) {
+            Text(if (id.loggedIn) "更新 / 解绑官方码" else "已经拿到官方码？", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "来源：" + when (id.codeSource) { "nfc" -> "NFC 读卡（${id.tagType.ifBlank { "未知卡片" }} · UID ${id.tagUid.ifBlank { "—" }}）"; "manual" -> "手动录入"; "official" -> "官方渠道"; else -> "未设置" } +
+                    "。把学校官方渠道显示的校园身份码 / 付款码原样录入，本机离线生成 Code128 条码与二维码展示。码值只保存在本机，不上传；失效后请重新读卡或录入更新。",
+                fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onOpenNfc,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) { Text("NFC 读卡", fontSize = 13.sp) }
+                Button(
+                    onClick = { showBind = true },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (id.loggedIn) "更新码值" else "录入官方码", fontSize = 13.sp) }
+                if (id.loggedIn) {
+                    OutlinedButton(
+                        onClick = {
+                            vm.setIdentity(id.copy(loggedIn = false, campusCode = "", paymentCode = "", codeUpdatedAt = 0L))
+                            vm.note("已解绑并清除本机保存的码值")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("解绑并清除", fontSize = 13.sp) }
+                }
+            }
+            if (id.codeUpdatedAt > 0L) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "码值更新时间：" + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(id.codeUpdatedAt)),
+                    fontSize = 11.sp, color = p.textDim,
+                )
+            }
+        }
+    }
+
+    val code = fullCode
+    if (code != null) {
+        FullscreenBarcode(code = code, label = fullLabel, onClose = { fullCode = null })
+    }
+    if (showBind) {
+        BindIdentityDialog(vm, id, onDismiss = { showBind = false })
+    }
+}
+
+@Composable
+private fun BindIdentityDialog(vm: AppViewModel, initial: IdentityInfo, onDismiss: () -> Unit) {
+    val p = PtuTheme.palette
+    var name by remember { mutableStateOf(initial.name) }
+    var studentNo by remember { mutableStateOf(initial.studentNo) }
+    var college by remember { mutableStateOf(initial.college) }
+    var major by remember { mutableStateOf(initial.major) }
+    var className by remember { mutableStateOf(initial.className) }
+    var campusCode by remember { mutableStateOf(initial.campusCode) }
+    var paymentCode by remember { mutableStateOf(initial.paymentCode) }
+    var err by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.surface,
+        title = { Text("录入官方码", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("只填写你从学校官方渠道实际拿到的内容，留空的项不会显示。", fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("姓名") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Row {
+                    OutlinedTextField(value = studentNo, onValueChange = { studentNo = it }, label = { Text("学号") }, singleLine = true, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    OutlinedTextField(value = college, onValueChange = { college = it }, label = { Text("学院") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(6.dp))
+                Row {
+                    OutlinedTextField(value = major, onValueChange = { major = it }, label = { Text("专业") }, singleLine = true, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    OutlinedTextField(value = className, onValueChange = { className = it }, label = { Text("班级") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = campusCode, onValueChange = { campusCode = it.filter { ch -> ch.code in 32..126 } },
+                    label = { Text("校园身份码（官方条码下方数字/字母）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = paymentCode, onValueChange = { paymentCode = it.trim() },
+                    label = { Text("付款二维码内容（可留空）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                if (err.isNotEmpty()) { Spacer(Modifier.height(6.dp)); Text(err, fontSize = 12.sp, color = p.danger) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val c = campusCode.trim()
+                val pay = paymentCode.trim()
+                when {
+                    name.isBlank() -> err = "请填写姓名"
+                    c.isEmpty() && pay.isEmpty() -> err = "身份码与付款码至少填一项"
+                    c.isNotEmpty() && c.length > 48 -> err = "身份码过长（Code128 最多 48 个 ASCII 字符）"
+                    else -> {
+                        vm.setIdentity(
+                            initial.copy(
+                                name = name.trim(), studentNo = studentNo.trim(), college = college.trim(),
+                                major = major.trim(), className = className.trim(),
+                                campusCode = c, paymentCode = pay,
+                                codeUpdatedAt = System.currentTimeMillis(), loggedIn = true,
+                                codeSource = "manual", tagType = "", tagUid = "", tagTech = "",
+                            )
+                        )
+                        vm.note("已保存官方码值")
+                        onDismiss()
+                    }
+                }
+            }) { Text("保存", color = p.accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = p.textDim) } },
+    )
+}
