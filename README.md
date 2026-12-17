@@ -277,6 +277,16 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ---
 
+## 💬 交流群
+
+使用问题、功能建议、Bug 反馈，欢迎加入 QQ 群交流：
+
+**QQ 群：586395070**
+
+进群请备注「PTU」+ 你的问题或建议，方便快速定位；也可以直接在 GitHub 提 Issue。
+
+---
+
 ## 🤝 贡献
 
 欢迎 Issue 与 PR：新增数据源、修复平台协议变更、适配新机型 / Android 版本、补充单元测试。
