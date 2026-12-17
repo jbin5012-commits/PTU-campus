@@ -1,0 +1,293 @@
+<div align="center">
+
+# PTU · 校园一站式客户端
+
+**莆田学院校园生活一站式 Android 应用** · 原生 Kotlin + Jetpack Compose
+
+课表 · 作业 · 考试 · 空教室 · 快递取件 · 完美校园水电 · 校园网自动认证 · 桌面小组件
+
+[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white)](#-快速开始)
+[![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)](#-技术栈)
+[![Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202024.09.03-4285F4?logo=jetpackcompose&logoColor=white)](#-技术栈)
+[![minSdk](https://img.shields.io/badge/minSdk-26%20%C2%B7%20targetSdk%2035-blue)](#-技术栈)
+[![Tests](https://img.shields.io/badge/unit%20tests-70%20passed-brightgreen)](#-测试)
+[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+[功能特性](#-功能特性) · [界面预览](#-界面预览) · [架构](#-项目结构) · [快速开始](#-快速开始) · [接口文档](#-接口逆向文档) · [测试](#-测试)
+
+</div>
+
+---
+
+## 这是什么
+
+**PTU** 是面向莆田学院学生的一款第三方校园聚合客户端。它把分散在教务系统、学习通、完美校园、快递 100、校园网认证页里的日常信息收进一个 App：打开就能看到本周课表、待交作业、考试倒计时、宿舍水电余量、在途快递和取件码；连上校园网 Wi-Fi 后自动完成 Portal 认证；所有数据本地存储，账号密码用 Android Keystore 加密。
+
+- **100% 原生**：Kotlin + Jetpack Compose，无 WebView 套壳（认证页除外），单 Activity，单模块。
+- **真实数据**：所有数据源均按线上协议接入，仓库不含演示数据；全新安装后课程、作业、包裹、水单全部为空，界面引导登录对应官方系统。
+- **深色 / 浅色 + 五套皮肤**：晴空蓝、樱粉、水墨书香、暮光紫、学院红，支持自定义头像、昵称与相册壁纸。
+- **后台与实时**：JobScheduler 周期同步 + 前台常驻实时同步服务 + 6 款桌面小组件 + 到期提醒。
+
+> 本项目为个人学习作品，非官方客户端；各平台接口可能随版本更新而变化。
+
+---
+
+## ✨ 功能特性
+
+### 📚 学习
+
+| 模块 | 能力 |
+| --- | --- |
+| **课表** | 周视图、单双周 / 散周、任意周切换、今日高亮、手动增删课程（同星期同节次同周次冲突检测）、JSON / CSV 导入 |
+| **正方教务** | 智慧莆院统一身份认证（SM2 加密账密 + 自动识别滑块拼图）→ WebVPN → 教务单点登录；拉取课表（含单双周与散周拆分）、考试、实践课；Cookie 持久化，会话过期自动重登一次 |
+| **学习通** | 账号密码直连（AES-128-CBC `fanyalogin`）或网页 Cookie 导入；同步课程、未交作业（含真实截止时间）、已发布考试；截止时间本地缓存，增量刷新 |
+| **作业聚合** | 按课程分组、剩余时间倒计时、标记已交 / 手动添加、到期前 1 小时通知直达 |
+| **考试安排** | 学期标签、可翻月日历、同日多场标记、开考倒计时与 1 小时提醒；支持手动添加 / 导入 / 教务读取 |
+| **空教室** | 紫霄 / 学园两校区，按周次、星期、节次、教学楼实时查询教务空闲教室；未登录时退回按已导入课表推算 |
+
+### 🚚 快递与取件
+
+| 模块 | 能力 |
+| --- | --- |
+| **物流查询** | 粘贴单号 → 快递 100 `autoComNum` 自动识别快递公司 → `query` 拉轨迹；顺丰等可补收件人手机后四位；最新轨迹到达驿站 / 菜鸟 / 丰巢 / 快递柜 / 代收点 → 自动标「待取件」，已签收 / 派件中 / 异常 / 退回分别标注 |
+| **快递 100 账号同步** | 手机号 + 图形验证码 + 短信验证码登录快递 100，`myquerylist` 拉取全平台（淘宝 / 拼多多 / 京东 / 顺丰…）绑定包裹列表并合并进本地，保留已有取件码与驿站信息 |
+| **包裹管理** | 平台筛选、单号搜索、按驿站聚合、待取 / 运输 / 签收统计、取件码全屏条码、标记已取件、删除 |
+| **平台取件码** | 菜鸟 / 淘宝 / 拼多多取件码，淘宝 / 拼多多 / 京东 / 小红书待取列表；7 条深链按「官方 App → 网页」降级，可钉到桌面 |
+
+### 🏠 校园生活
+
+| 模块 | 能力 |
+| --- | --- |
+| **完美校园** | 仅短信验证码登录（RSA 换钥 + 3DES + `campusSign`）；同一会话拉取智能水电 SWAE 真实数据：绑定房间、电 / 水剩余量、今日用量、自购 / 补贴余额、单价、表号、近 6 天用量、充值缴费记录（按月分组）、近两月逐日用量；授权会话复用 + 并发请求 |
+| **校园网自动认证** | 检测 Wi-Fi 状态与系统联网校验结果；未认证时动态发现 Captive Portal 并提交 Dr.COM 表单（账号密码 Keystore AES-256-GCM 保存）；支持前台守护服务、网络变化监听、应用内认证页手动兜底 |
+| **NFC 读卡** | ReaderMode 读取 NDEF 文本 / URI / 纯 UID（NTAG、MIFARE、校园卡、手环），写入身份码 / 付款码，保留读卡历史 |
+| **校园身份码** | Code128 条码全屏展示，离线可用 |
+| **付款码** | 完美校园校园码 QR 展示；支持深链打开官方 App 或录入码值 |
+
+### ⚙️ 同步、提醒与个性化
+
+| 模块 | 能力 |
+| --- | --- |
+| **实时同步** | 前台常驻服务 `RealtimeSyncService`（`dataSync` 类型），默认 60 秒一轮（可调 15–600 秒），串行轮询学习通 / 正方教务 / 在途快递，数据变化即刷新本地与界面 |
+| **周期同步** | JobScheduler 周期任务（1 / 2 / 4 / 6 / 12 小时，默认 2 小时，需联网且电量不低，重启后保持）；打开 App 距上次超过 15 分钟静默补一次 |
+| **桌面小组件** | 6 款：常用功能 4×2、今日课表列表 4×4、一周网格课表 4×4、明日预告 4×2、极简下节提醒 2×2、取件码快捷条 4×1；支持预览全部渲染效果 |
+| **提醒** | 作业 / 考试开考前 1 小时本地通知，点击直达对应页面 |
+| **五套皮肤** | 晴空蓝 · 樱粉 · 水墨书香 · 暮光紫 · 学院红；深色模式；自定义头像（相册裁剪）、昵称、壁纸；设置项即时生效并持久化 |
+| **数据管理** | 整库 JSON 备份导出到剪贴板 / 从剪贴板恢复 / 清空全部本地数据（二次确认） |
+
+---
+
+## 📱 界面预览
+
+| 首页 · 晴空蓝 | 课表 | 学习（作业 / 考试） | 快递 · 物流查询 + 账号同步 |
+| :---: | :---: | :---: | :---: |
+| <img src="screenshots/01-home-sky.png" width="220"> | <img src="screenshots/02-timetable.png" width="220"> | <img src="screenshots/03-assignments.png" width="220"> | <img src="screenshots/04-express.png" width="220"> |
+
+| 我的（自动同步 / 实时同步） | 樱粉 | 暮光紫 | 学院红 | 水墨书香 · 深色 |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="screenshots/05-me.png" width="200"> | <img src="screenshots/06-skin-sakura.png" width="200"> | <img src="screenshots/07-skin-dusk.png" width="200"> | <img src="screenshots/08-skin-campus.png" width="200"> | <img src="screenshots/09-skin-ink-dark.png" width="200"> |
+
+| 自定义壁纸 + 头像 |
+| :---: |
+| <img src="screenshots/10-custom-wallpaper.png" width="260"> |
+
+> 以上均为 Android 模拟器（Pixel 6，1080×2400）实机截图。
+
+---
+
+## 🏗 项目结构
+
+```
+ptu/
+├── app/src/main/java/com/ptu/campus/
+│   ├── MainActivity.kt          # 单 Activity 入口、路由、底部 6 Tab
+│   ├── PtuApp.kt                # Application：初始化仓库 / 小组件 / 提醒 / 同步 / 认证守护
+│   ├── data/                    # Models（AppData / Course / Exam / Assignment / Parcel / NetConfig / 完美校园…）
+│   │                            # Repository（SharedPreferences 全量 JSON + 乐观更新）、Crypto（Keystore AES-GCM）
+│   ├── net/                     # ChaoxingClient / ChaoxingParser      学习通
+│   │                            # JwClient / JwParser                  正方教务（SM2、WebVPN、滑块）
+│   │                            # WanxiaoClient / WanxiaoEnergyClient / WanxiaoSwae / WanxiaoEnergyParser  完美校园 + 智能水电
+│   │                            # ParcelTracker / Kd100Client          快递 100 物流查询 + 账号同步
+│   │                            # CampusNetService                     校园网前台守护
+│   ├── sync/                    # AutoSync（全量同步编排）、AutoSyncJobService、RealtimeSyncService
+│   ├── util/                    # CampusNetClient（Portal 探测 / Dr.COM 表单）、Code128、NfcParser、导入器、时间工具
+│   ├── ui/                      # AppViewModel、Theme（五套皮肤）、Wallpaper、Components、Route、NfcReader
+│   │   └── screens/             # 课表 / 学习 / 快递 / 我的 / 教务 / 学习通 / 完美校园 / 校园网 / 空教室 / NFC / 取件码 …
+│   ├── widget/                  # 6 款 AppWidgetProvider + 位图渲染
+│   ├── reminder/                # AlarmManager 提醒调度
+│   └── pickup/                  # 平台取件码深链、快捷方式、广播接收
+├── app/src/test/                # 8 个测试类，70 条 JVM 单元测试
+├── docs/                        # 接口逆向文档：chaoxing-api.md · jw-api.md · wanxiao-api.md
+├── tools/reverse/               # 抓包 / Frida Hook / 反编译 / 协议回归脚本（逆向工具箱）
+├── screenshots/                 # README 精选截图
+├── promo/                       # 宣传片生成脚本（PIL + ffmpeg + SAPI 旁白）
+└── dist/                        # 构建产物（APK、源码包）
+```
+
+---
+
+## 🧱 技术栈
+
+| 类别 | 选型 |
+| --- | --- |
+| 语言 | Kotlin 1.9.24（JVM target 17） |
+| UI | Jetpack Compose（BOM 2024.09.03）、Material 3、material-icons-extended |
+| 架构 | 单 Activity + `AppViewModel`（AndroidViewModel）+ StateFlow / Compose State + Repository 单一数据源 |
+| 网络 | OkHttp 4.12.0（手动 CookieJar、重定向控制、自定义超时） |
+| 加密 | AndroidKeyStore AES-256-GCM（本地账密）、BouncyCastle 1.77（SM2 公钥加密）、AES-CBC / AES-ECB（平台协议） |
+| 条码 | ZXing core 3.5.3（Code128 / QR） |
+| 后台 | JobScheduler、前台 Service、AlarmManager、AppWidgetProvider、ConnectivityManager.NetworkCallback |
+| 构建 | Gradle 8.13、Android Gradle Plugin 8.7.3、compileSdk / targetSdk 35、minSdk 26 |
+
+---
+
+## 🚀 快速开始
+
+### 环境要求
+
+- JDK 17 或更高（开发时使用 JDK 21）
+- Android SDK Platform 35 + Build-Tools
+- Android Studio Ladybug 或更新（可选，命令行即可构建）
+
+### 构建 Debug APK
+
+```bash
+# Windows
+set ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk
+gradlew.bat :app:assembleDebug --console=plain
+
+# macOS / Linux
+export ANDROID_HOME=$HOME/Android/Sdk
+./gradlew :app:assembleDebug --console=plain
+```
+
+产物：`app/build/outputs/apk/debug/app-debug.apk`
+
+也可以直接双击 `build-and-run.bat`（加 `--install` 会在构建后 `adb install -r` 并启动）。
+
+### 运行单元测试
+
+```bash
+gradlew.bat :app:testDebugUnitTest --offline --console=plain
+```
+
+测试报告：`app/build/reports/tests/testDebugUnitTest/index.html`
+
+### 安装到设备 / 模拟器
+
+```bash
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb shell am start -n com.ptu.campus/.MainActivity
+```
+
+### 首次使用
+
+1. 打开 App，底部导航为 **首页 · 课表 · 学习 · 生活 · 快递 · 我的**。
+2. **学习 → 学习通账号**：账号密码登录，或从已登录网页导入 Cookie。
+3. **生活 → 正方教务**：使用智慧莆院统一身份认证登录，自动拉取课表、考试与实践课。
+4. **生活 → 完美校园**：手机号 + 短信验证码登录，随后「同步水电数据」。
+5. **生活 → 校园网**：填写认证页地址（默认已预置 `http://192.168.115.8/a79.htm?...`）与账号密码，开启自动认证 / 后台守护。
+6. **快递 → 物流查询**：可直接粘贴单号查询，或使用「快递 100 账号同步」短信登录拉取全平台包裹。
+7. **我的 → 后台自动同步 / 实时同步**：按需开启并选择间隔。
+
+---
+
+## 🔐 数据与隐私
+
+- 所有业务数据保存在应用私有 `SharedPreferences`（`ptu_campus_store`，全量 JSON），不上传任何自建服务器。
+- 教务 / 学习通 / 完美校园 / 快递 100 的密码或会话 Cookie 分别存于各自命名空间，账号密码经 Android Keystore（AES-256-GCM，别名 `ptu_campus_net_key`）加密后再落盘。
+- 校园网认证仅在本机向认证页提交表单，不保存明文密码。
+- 备份导出为 JSON 文本（经剪贴板或文件）。
+- 请求直接发往各平台官方域名（`*.chaoxing.com`、`webvpn.ptu.edu.cn`、`172-16-9-206.webvpn.ptu.edu.cn`、`open.17wanxiao.com`、`xqh5.17wanxiao.com`、`m.kuaidi100.com`、`www.kuaidi100.com`）。
+
+---
+
+## 🧪 测试
+
+70 条 JVM 单元测试（不需要设备，`--offline` 可跑）：
+
+| 测试类 | 覆盖 |
+| --- | --- |
+| `ChaoxingProtocolTest` | 学习通课程 / 作业 / 考试 / 截止时间解析，AES 表单加密，Cookie 处理 |
+| `JwParserTest` | 正方课表、单双周 / 散周拆分、实践课、考试、空教室解析 |
+| `WanxiaoProtocolTest` | 完美校园签名、RSA / 3DES 封装、验证码流程 |
+| `WanxiaoEnergyTest` | SWAE 请求构造与 AES 往返、绑定房间、水电读数、充值、逐日用量、缓存编解码 |
+| `ParcelTrackerTest` | 快递状态映射（待取 / 签收 / 退回 / 异常 / 派件）、驿站名提取、合并逻辑 |
+| `Kd100SyncTest` | 快递 100 账号列表解析、去重、合并保留本地字段、公司名映射 |
+| `NfcParserTest` | NDEF 文本 / URI / UID 解析 |
+| `CoreLogicTest` | 课表周次、提醒、数据编解码等核心逻辑 |
+
+---
+
+## 🔄 同步机制
+
+```
+                    ┌───────────────────────────────────────────────┐
+                    │                AutoSync.runAll()              │
+                    │  学习通 → 正方教务 → 完美校园 → 在途快递 → 刷新 │
+                    └───────────────▲───────────────▲───────────────┘
+                                    │               │
+       ┌────────────────────────────┘               └─────────────────────────┐
+       │                                                                      │
+┌──────┴───────────────┐   ┌─────────────────────────┐   ┌──────────────────┴──────┐
+│ AutoSyncJobService   │   │ RealtimeSyncService     │   │ 前台打开 / 手动「立即同步」│
+│ JobScheduler 周期任务 │   │ 前台常驻，默认 60 s 一轮 │   │ 距上次 >15 min 静默补同步 │
+│ 1/2/4/6/12 h，有网   │   │ 15–600 s 可调            │   │                          │
+└──────────────────────┘   └─────────────────────────┘   └──────────────────────────┘
+```
+
+- **学习通**：课程列表并发拉取 → 每门课作业 / 考试列表并发 → 未提交作业截止时间先查本地缓存（`courseId|detailPath`），未命中才并发取详情页（每门课上限 16 个）。
+- **正方教务**：优先匹配当前学期 → 依次尝试最多 3 个学期 → 课表、考试、实践课一次同步。
+- **完美校园**：SWAE 授权会话内并发拉取房间绑定、首页读数、充值记录与近两月逐日用量。
+- **快递**：刷新在途 / 待取件包裹轨迹；到达驿站自动转「待取件」。
+
+---
+
+## 📖 接口逆向文档
+
+仓库 `docs/` 记录了各平台协议的实测结论（域名、路径、参数、加密方式、返回结构、样例数据已脱敏）：
+
+| 文档 | 内容 |
+| --- | --- |
+| [`docs/jw-api.md`](docs/jw-api.md) | 智慧莆院统一身份认证 SM2 + 滑块拼图、WebVPN 代理、正方教务课表 / 考试 / 空教室接口 |
+| [`docs/chaoxing-api.md`](docs/chaoxing-api.md) | 学习通 `passport2` 登录（AES 表单）、课程、作业、考试、截止时间接口 |
+| [`docs/wanxiao-api.md`](docs/wanxiao-api.md) | 完美校园短信登录（RSA + 3DES + campusSign）、智能水电 SWAE（AES-128-ECB 信封）授权与会话复用 |
+
+`tools/reverse/` 为配套逆向工具箱：APK 拉取与反编译（`pull_apk.ps1`、`decompile.ps1`）、接口与字符串扫描（`find_endpoints.ps1`、`dex_strings.py`）、Frida Hook（`hook_http.js`、`hook_sign.js`、`hook_webview.js`、`dump_classes.js`）、mitmproxy 抓包分析（`mitm_capture.py`、`analyze_flows.py`、`wx_*.py`）、线上回归（`wanxiao_live_regression.py`）。详见 [`tools/reverse/README.md`](tools/reverse/README.md)。
+
+---
+
+## 🎬 宣传片
+
+成品：`dist/PTU-promo-bgm.mp4`（1920×1080 · 30 fps · H.264 + AAC 192k · 33.6 s · 无旁白，纯配乐）。
+
+- `promo/make_video_silent.py`：当前使用。6 个分镜（首页 → 课表 → 快递 → 校园生活 → 五套皮肤 → 品牌收尾），只留功能标签，不放中文旁白；配乐为 numpy 程序合成的城市流行 / 未来贝司节拍（92 BPM，pad + 808 bass + 鼓组 + 拨弦琶音）。
+- `promo/make_video.py` + `promo/make_voice.ps1`：旧版带旁白 74 s 版本，保留脚本备用。
+
+重新生成：`python promo/make_video_silent.py`（需要 Pillow、NumPy、ffmpeg）。
+
+---
+
+## 📦 发布与更新
+
+- `dist/PTU-Campus-debug.apk`：可直接安装的 Debug 签名包。
+- `dist/ptu-campus-src.zip`：精简源码包（不含构建产物、截图过程文件、逆向抓包产物）。
+- `dist/PTU-promo-bgm.mp4`：无旁白配乐版宣传片成品。
+- `dist/icon/`：新图标预览与 512/1024 PNG；`tools/brand/make_icon.py` 为图标生成源（晴空蓝渐变 + 白课表卡片 + 樱粉待办圆点，与默认皮肤 sky 同色系）。
+
+---
+
+## 🤝 贡献
+
+欢迎 Issue 与 PR：新增数据源、修复平台协议变更、适配新机型 / Android 版本、补充单元测试。
+
+1. Fork 并创建分支 `feat/xxx` 或 `fix/xxx`
+2. 保持 `./gradlew :app:assembleDebug :app:testDebugUnitTest` 通过
+3. 涉及解析逻辑的改动请补充纯函数单元测试（参考 `app/src/test/`）
+
+---
+
+## 📄 许可证
+
+[MIT](LICENSE) © 2026 PTU Contributors
+

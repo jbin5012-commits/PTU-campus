@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_pickup_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="6dp">
+
+    <TextView
+        android:id="@+id/pickup_btn_cainiao"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="2dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_pickup_cainiao"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="菜鸟码"
+        android:textColor="#147848"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/pickup_btn_taobao"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="2dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_pickup_taobao"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="淘宝码"
+        android:textColor="#C24B12"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/pickup_btn_pdd"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="2dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_pickup_pinduoduo"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="拼多多码"
+        android:textColor="#BE233C"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/pickup_btn_taobao_pending"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="2dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_pickup_taobao"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="淘宝待取"
+        android:textColor="#B45D0D"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/pickup_btn_pdd_pending"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="2dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_pickup_pinduoduo"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="拼多多待取"
+        android:textColor="#BE233C"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/pickup_btn_jd"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="2dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_pickup_jd"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="京东待取"
+        android:textColor="#C0392B"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/pickup_btn_xhs"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/widget_pickup_xhs"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="小红书待取"
+        android:textColor="#D6336C"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+</LinearLayout>

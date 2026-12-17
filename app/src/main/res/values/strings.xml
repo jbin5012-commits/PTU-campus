@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_today_desc">今日课程与常用功能快捷入口</string>
+    <string name="widget_daily_desc">今日课表列表</string>
+    <string name="widget_week_desc">一周网格课表</string>
+    <string name="widget_tomorrow_desc">明日课程预告</string>
+    <string name="widget_next_desc">下一节课提醒</string>
+    <string name="app_name">PTU</string>
+    <string name="widget_refresh">刷新</string>
+    <string name="widget_pickup_desc">菜鸟、淘宝、拼多多取件码与各平台待取快递，一键直达</string>
+</resources>
