@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -57,7 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.ui.AppViewModel
+import com.ptu.campus.ui.AgreementFullScreen
 import com.ptu.campus.ui.PtuTheme
+import com.ptu.campus.ui.RemoteDialogs
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.screens.AboutScreen
 import com.ptu.campus.ui.screens.AssignmentsScreen
@@ -67,6 +72,7 @@ import com.ptu.campus.ui.screens.ChaoxingScreen
 import com.ptu.campus.ui.screens.ClassroomScreen
 import com.ptu.campus.ui.screens.ExamScreen
 import com.ptu.campus.ui.screens.ExpressScreen
+import com.ptu.campus.ui.screens.GradesScreen
 import com.ptu.campus.ui.screens.IdentityScreen
 import com.ptu.campus.ui.screens.ImportScreen
 import com.ptu.campus.ui.screens.JwScreen
@@ -76,6 +82,7 @@ import com.ptu.campus.ui.screens.MeScreen
 import com.ptu.campus.ui.screens.PerfectCampusScreen
 import com.ptu.campus.ui.screens.PickupScreen
 import com.ptu.campus.ui.screens.StudyScreen
+import com.ptu.campus.ui.screens.YktScreen
 import com.ptu.campus.pickup.PickupDestination
 import com.ptu.campus.pickup.PickupLauncher
 import com.ptu.campus.ui.screens.TimetableScreen
@@ -97,7 +104,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val data = vm.data
             PtuTheme(data.themeMode, data.uiStyle) {
-                AppRoot(vm, routeState, portalUrlState) { routeState = null; portalUrlState = "" }
+                RemoteDialogs(vm) {
+                    AppRoot(vm, routeState, portalUrlState) { routeState = null; portalUrlState = "" }
+                }
             }
         }
     }
@@ -138,6 +147,8 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "classrooms" -> pages.add(Route.Rooms)
                 "chaoxing" -> pages.add(Route.Chaoxing)
                 "jw" -> pages.add(Route.Jw)
+                "grades", "grade" -> pages.add(Route.Grades)
+                "ykt", "card" -> pages.add(Route.Ykt)
                 "nfc" -> pages.add(Route.Nfc)
                 "wanxiao", "perfectcampus" -> pages.add(Route.PerfectCampus)
                 "express", "parcels" -> pages.add(Route.Express)
@@ -149,13 +160,25 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
             onConsumeRoute()
         }
     }
-    BackHandler(enabled = pages.isNotEmpty()) { pages.removeAt(pages.lastIndex) }
+    val savedTabs = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    fun back() {
+        if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex)
+    }
+    fun open(route: Route) {
+        if (route is Route.Tab) {
+            if (route.index in TABS.indices) {
+                pages.clear()
+                tab = route.index
+            }
+        } else if (pages.lastOrNull() != route) pages.add(route)
+    }
+    BackHandler(enabled = pages.isNotEmpty()) { back() }
 
     com.ptu.campus.ui.WallpaperBackdrop(data = vm.data, modifier = Modifier.fillMaxSize()) {
         if (pages.isEmpty()) {
-            HomeScaffold(tab, onSelect = { tab = it }, vm = vm, onOpen = { pages.add(it) })
+            HomeScaffold(tab, onSelect = { tab = it }, vm = vm, onOpen = ::open, savedTabs = savedTabs)
         } else {
-            PageHost(pages.last(), vm = vm, onBack = { pages.removeAt(pages.lastIndex) }, onOpen = { pages.add(it) })
+            PageHost(pages.last(), vm = vm, onBack = ::back, onOpen = ::open)
         }
         val snack = vm.snack
         if (snack != null) {
@@ -187,22 +210,24 @@ private val TABS = listOf(
 )
 
 @Composable
-private fun HomeScaffold(tab: Int, onSelect: (Int) -> Unit, vm: AppViewModel, onOpen: (Route) -> Unit) {
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
-            when (tab) {
-                0 -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
-                1 -> TimetableScreen(vm, onOpen)
-                2 -> StudyScreen(vm, onOpen)
-                3 -> LifeScreen(vm, onOpen)
-                4 -> ExpressScreen(vm, onOpen)
-                else -> MeScreen(vm, onOpen)
+private fun HomeScaffold(tab: Int, onSelect: (Int) -> Unit, vm: AppViewModel, onOpen: (Route) -> Unit,
+    savedTabs: androidx.compose.runtime.saveable.SaveableStateHolder) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            savedTabs.SaveableStateProvider(tab) {
+                when (tab) {
+                    0 -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
+                    1 -> TimetableScreen(vm, onOpen, onSelectTab = onSelect)
+                    2 -> StudyScreen(vm, onOpen)
+                    3 -> LifeScreen(vm, onOpen)
+                    4 -> ExpressScreen(vm, onOpen)
+                    else -> MeScreen(vm, onOpen)
+                }
             }
         }
         BottomBar(
             tab = tab,
             onSelect = onSelect,
-            modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }
@@ -210,44 +235,63 @@ private fun HomeScaffold(tab: Int, onSelect: (Int) -> Unit, vm: AppViewModel, on
 @Composable
 private fun BottomBar(tab: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val p = PtuTheme.palette
+    val dark = p.dark
+    val shape = RoundedCornerShape(34.dp)
+    // 玻璃胶囊浮条：半透明渐变底 + 白色高光描边，悬浮于壁纸之上
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(26.dp),
-        color = if (p.dark) p.surfaceAlt.copy(alpha = 0.96f) else p.surface,
-        shadowElevation = 14.dp,
-        tonalElevation = 2.dp,
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        shape = shape,
+        color = Color.Transparent,
+        shadowElevation = if (dark) 0.dp else 6.dp,
+        tonalElevation = 0.dp,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+        Box(
+            Modifier
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            if (dark) Color(0xFF243056).copy(alpha = 0.86f) else Color.White.copy(alpha = 0.80f),
+                            if (dark) Color(0xFF1A2440).copy(alpha = 0.90f) else Color(0xFFE9F0FF).copy(alpha = 0.78f),
+                        )
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = if (dark) 0.10f else 0.85f), shape)
         ) {
-            TABS.forEachIndexed { i, spec ->
-                val sel = i == tab
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 2.dp)
-                        .background(if (sel) p.accentSoft else Color.Transparent, RoundedCornerShape(16.dp))
-                        .clickable { onSelect(i) }
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(
-                        if (sel) spec.iconSelected else spec.icon,
-                        contentDescription = spec.label,
-                        tint = if (sel) p.accent else p.textDim,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        spec.label,
-                        fontSize = 11.sp,
-                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (sel) p.accent else p.textDim,
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                TABS.forEachIndexed { i, spec ->
+                    val sel = i == tab
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 2.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(
+                                if (sel) p.accentSoft.copy(alpha = if (dark) 0.55f else 0.85f) else Color.Transparent,
+                            )
+                            .clickable { onSelect(i) }
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            if (sel) spec.iconSelected else spec.icon,
+                            contentDescription = null,
+                            tint = if (sel) p.accent else p.textDim,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            spec.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (sel) p.accent else p.textDim,
+                        )
+                    }
                 }
             }
         }
@@ -259,9 +303,11 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
     when (route) {
         is Route.Rooms -> ClassroomScreen(vm, onBack) { onOpen(Route.Jw) }
         is Route.CampusNet -> CampusNetScreen(vm, onBack) { url -> onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, url)) }
-        is Route.PerfectCampus -> PerfectCampusScreen(vm, onBack) { onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.WANXIAO)) }
+        is Route.PerfectCampus -> PerfectCampusScreen(vm, onBack, onLogin = { onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.WANXIAO)) }, onOpenYkt = { onOpen(Route.Ykt) })
         is Route.Chaoxing -> ChaoxingScreen(vm, onBack) { onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.CHAOXING)) }
-        is Route.Jw -> JwScreen(vm, onBack, onOpenRooms = { onOpen(Route.Rooms) }, onOpenTimetable = { onOpen(Route.Tab(1)) })
+        is Route.Jw -> JwScreen(vm, onBack, onOpenRooms = { onOpen(Route.Rooms) }, onOpenTimetable = { onOpen(Route.Tab(1)) }, onOpenGrades = { onOpen(Route.Grades) })
+        is Route.Grades -> GradesScreen(vm, onBack)
+        is Route.Ykt -> YktScreen(vm, onBack)
         is Route.Nfc -> NfcScreen(vm, onBack, onOpenIdentity = { onOpen(Route.Identity) })
         is Route.Identity -> IdentityScreen(vm, onBack, startOnPayment = false, onOpenNfc = { onOpen(Route.Nfc) })
         is Route.Payment -> IdentityScreen(vm, onBack, startOnPayment = true, onOpenNfc = { onOpen(Route.Nfc) })
@@ -274,6 +320,8 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.Express -> Column(Modifier.fillMaxSize()) { com.ptu.campus.ui.TopBar("快递物流", onBack = onBack); ExpressScreen(vm, onOpen = { onOpen(it) }) }
         is Route.WidgetPreview -> WidgetPreviewScreen(onBack)
         is Route.About -> AboutScreen(vm, onBack)
+        is Route.Agreement -> AgreementFullScreen(com.ptu.campus.ui.Agreement.ASSET_AGREEMENT, "用户协议", onBack)
+        is Route.Privacy -> AgreementFullScreen(com.ptu.campus.ui.Agreement.ASSET_PRIVACY, "隐私政策", onBack)
         is Route.WebLogin -> com.ptu.campus.ui.screens.WebLoginScreen(vm, route.kind, onBack, route.url)
         is Route.Tab -> Box(Modifier.fillMaxSize())
     }

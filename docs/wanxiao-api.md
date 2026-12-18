@@ -46,7 +46,7 @@ key 派生：对 timestamp 逐位 `n = (10*n + digit) % 8`；`n` 为奇数取 ti
 明文 JSON（紧凑、顺序固定）：
 
 ```json
-{"param":"{\"cmd\":\"h5_getstuindexpage\",\"account\":\"202600000000\",\"timestamp\":\"1796999999999\",\"roomverify\":\"100-00--000-000\"}","customercode":"1355","method":"h5_getstuindexpage","command":"JBSWaterElecService"}
+{"param":"{\"cmd\":\"h5_getstuindexpage\",\"account\":\"202600000000\",\"timestamp\":\"1796999999999\",\"roomverify\":\"000-00--000-101\"}","customercode":"1355","method":"h5_getstuindexpage","command":"JBSWaterElecService"}
 ```
 
 `param` 是**字符串**，里面 `cmd / account / timestamp` 在前，其余参数按序追加。
@@ -74,7 +74,7 @@ key 派生：对 timestamp 逐位 `n = (10*n + digit) % 8`；`n` 为奇数取 ti
 ```json
 {"result":"0","account_num":"00000000000","ver":2,"roomfullname":"示例校区_示例宿舍楼_1层_101房间","isshowsubsidy":"0","existflag":"1",
  "detaillist":[{"use":"36.3","odd":"7.5","businesstype":"1","status":"1"},{"use":"1085.6","odd":"77.5","businesstype":"0","status":"1"}],
- "message":"操作成功","roomverify":"100-00--000-000"}
+ "message":"操作成功","roomverify":"000-00--000-101"}
 ```
 
 - `existflag:"1"` 已绑定房间；`roomverify` 是后续命令的房间凭据。
@@ -82,7 +82,7 @@ key 派生：对 timestamp 逐位 `n = (10*n + digit) % 8`；`n` 为奇数取 ti
 
 ### 3.2 h5_getstuindexpage（extra：`roomverify`）
 
-`body.modlist[]` 每块表（实测 2 块：`mac 1000000 accode 51101` 电表 `DDS1354|DDS1351|DDSU1351电表`；`mac 210500316 accode 51201` 水表 `CJ/T188-2004水表`）：
+`body.modlist[]` 每块表（实测 2 块：`mac 1820357 accode 51101` 电表 `DDS1354|DDS1351|DDSU1351电表`；`mac 210500316 accode 51201` 水表 `CJ/T188-2004水表`）：
 
 | 字段 | 含义 |
 |---|---|
@@ -97,7 +97,7 @@ key 派生：对 timestamp 逐位 `n = (10*n + digit) % 8`；`n` 为奇数取 ti
 | `monthuselist[]` | 历史月用量：`{yearmonth:"2021.11", monthuse:4}` |
 | `isshowpay` / `charge_switch` / `moneyceiling` | 缴费入口开关与限额 |
 
-实测读数：电 `odd 77.5, todayuse 8, price 0.533, sumbuy 77.5, sumsub 0`；水 `odd 7.5, todayuse 0.4, price 2.9, sumbuy 4.3, sumsub 3.2`。`roomfullname` 为 `东区宿舍A栋-510房间`。
+实测读数：电 `odd 77.5, todayuse 8, price 0.533, sumbuy 77.5, sumsub 0`；水 `odd 7.5, todayuse 0.4, price 2.9, sumbuy 4.3, sumsub 3.2`。`roomfullname` 为 `示例宿舍楼-101房间`。
 
 ### 3.3 h5_getrechargelist（extra：`roomverify`）
 

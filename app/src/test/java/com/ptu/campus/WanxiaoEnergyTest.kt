@@ -61,7 +61,7 @@ class WanxiaoEnergyTest {
 
     @Test
     fun swae_build_request_fields_and_roundtrip() {
-        val fields = WanxiaoSwae.buildRequest("h5_getstuindexpage", "202600000000", "1796999999999", "ABCDEFGHIJ", listOf("roomverify" to "100-00--000-000"))
+        val fields = WanxiaoSwae.buildRequest("h5_getstuindexpage", "202600000000", "1796999999999", "ABCDEFGHIJ", listOf("roomverify" to "000-00--000-101"))
         assertEquals(listOf("encryptData", "randomStr", "timestamp", "method"), fields.keys.toList())
         assertEquals("h5_getstuindexpage", fields["method"])
         val inner = WanxiaoSwae.decrypt(fields["encryptData"]!!, "179699ABCDEFGHIJ")
@@ -72,7 +72,7 @@ class WanxiaoEnergyTest {
         val param = JSONObject(o.getString("param"))
         assertEquals("h5_getstuindexpage", param.getString("cmd"))
         assertEquals("202600000000", param.getString("account"))
-        assertEquals("100-00--000-000", param.getString("roomverify"))
+        assertEquals("000-00--000-101", param.getString("roomverify"))
     }
 
     @Test
@@ -81,7 +81,7 @@ class WanxiaoEnergyTest {
         assertTrue(env.optBoolean("result_"))
         val bind = WanxiaoEnergyParser.parseBindRoom(WanxiaoEnergyParser.unwrapBody(env))
         assertTrue(bind.exists)
-        assertEquals("100-00--000-000", bind.roomVerify)
+        assertEquals("000-00--000-101", bind.roomVerify)
         assertEquals("示例校区_示例宿舍楼_1层_101房间", bind.roomFullName)
         assertEquals(1085.6, bind.totalUse[0]!!, 1e-9)
         assertEquals(36.3, bind.totalUse[1]!!, 1e-9)
@@ -98,7 +98,7 @@ class WanxiaoEnergyTest {
         assertEquals(77.5, e.odd, 1e-9); assertEquals(0.533, e.price, 1e-9)
         assertEquals(8.0, e.todayUse, 1e-9); assertEquals(77.5, e.sumBuy, 1e-9); assertEquals(0.0, e.sumSub, 1e-9)
         assertEquals(1085.6, e.totalUse, 1e-9)
-        assertEquals("1000000", e.mac)
+        assertEquals("1820357", e.mac)
         assertEquals(6, e.week.size); assertEquals("12-11", e.week[0].date); assertEquals(10.0, e.week[0].use, 1e-9)
         assertEquals(6, e.months.size); assertEquals("2021.11", e.months[0].month)
         assertTrue(e.status.contains("一般送电"))
@@ -147,7 +147,7 @@ class WanxiaoEnergyTest {
     @Test
     fun codec_roundtrips_energy_cache_and_keeps_old_data() {
         val energy = WanxiaoEnergy(
-            updatedAt = "2026-12-17 18:30", roomFullName = "示例宿舍楼-101房间", roomVerify = "100-00--000-000", accountNum = "00000000000",
+            updatedAt = "2026-12-17 18:30", roomFullName = "示例宿舍楼-101房间", roomVerify = "000-00--000-101", accountNum = "00000000000",
             meters = listOf(WxMeter(kind = 0, name = "电", odd = 77.5, price = 0.533, todayUse = 8.0, sumBuy = 77.5, totalUse = 1085.6)),
             recharge = WanxiaoEnergyParser.parseRecharge(WanxiaoEnergyParser.unwrapBody(sample("wx_swae_2_h5_getrechargelist.json"))),
             useMonths = listOf(WanxiaoEnergyParser.parseUseDetail(WanxiaoEnergyParser.unwrapBody(lenient(sample("wx_swae_3_getusedetail.json"))), 0)),
@@ -155,7 +155,7 @@ class WanxiaoEnergyTest {
         val decoded = Codec.fromJson(Codec.toJson(AppData(wanxiaoEnergy = energy)))
         val e = decoded.wanxiaoEnergy
         assertEquals("2026-12-17 18:30", e.updatedAt)
-        assertEquals("100-00--000-000", e.roomVerify)
+        assertEquals("000-00--000-101", e.roomVerify)
         assertEquals(1, e.meters.size); assertEquals(77.5, e.meter(0)!!.odd, 1e-9)
         assertEquals(energy.recharge.size, e.recharge.size)
         assertEquals(energy.recharge[0].items.size, e.recharge[0].items.size)

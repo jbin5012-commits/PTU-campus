@@ -1,4 +1,4 @@
-﻿package com.ptu.campus.ui.screens
+package com.ptu.campus.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,7 +67,7 @@ import androidx.compose.material3.SliderDefaults
  *  - 已登录：显示同步结果，可刷新、重新同步、退出
  */
 @Composable
-fun JwScreen(vm: AppViewModel, onBack: () -> Unit, onOpenRooms: () -> Unit = {}, onOpenTimetable: () -> Unit = {}) {
+fun JwScreen(vm: AppViewModel, onBack: () -> Unit, onOpenRooms: () -> Unit = {}, onOpenTimetable: () -> Unit = {}, onOpenGrades: () -> Unit = {}) {
     val p = PtuTheme.palette
     val data = vm.data
     val jw = vm.jw
@@ -166,6 +166,17 @@ fun JwScreen(vm: AppViewModel, onBack: () -> Unit, onOpenRooms: () -> Unit = {},
                     ) { Text("重新同步", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                     OutlinedButton(onClick = onOpenTimetable, modifier = Modifier.weight(1f)) { Text("查看课表", fontSize = 13.sp, color = p.text) }
                     OutlinedButton(onClick = onOpenRooms, modifier = Modifier.weight(1f)) { Text("空教室", fontSize = 13.sp, color = p.text) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = onOpenGrades, modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accentSoft, contentColor = p.accent),
+                ) {
+                    Text(
+                        if (data.grades.isNotEmpty()) "查看成绩 · ${data.grades.size} 门" + (if (data.gradesTerm.isNotBlank()) " · ${data.gradesTerm}" else "") else "查询本学期成绩",
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    )
                 }
 
                 if (data.jwPracticeNames.isNotEmpty()) {

@@ -1,6 +1,7 @@
 package com.ptu.campus.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,309 +15,410 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.MeetingRoom
 import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.QrCodeScanner
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ptu.campus.data.AppData
+import com.ptu.campus.net.WeatherClient
 import com.ptu.campus.ui.AppViewModel
+import com.ptu.campus.ui.GlassCard
+import com.ptu.campus.ui.GlassIconButton
+import com.ptu.campus.ui.PagodaScene
 import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.UserAvatar
-import com.ptu.campus.ui.uiStyleOf
+import com.ptu.campus.ui.WeatherGlyph
 import com.ptu.campus.util.TimeUtils
-import java.time.LocalDate
+import java.time.LocalDateTime
 
-private data class QuickApp(val label: String, val icon: ImageVector, val tint: Color, val route: Route? = null, val tab: Int = -1)
+private data class QuickApp(
+    val label: String,
+    val icon: ImageVector,
+    val tint: Int,
+    val route: Route? = null,
+    val tab: Int = -1,
+)
+
+private val QUICK_APPS = listOf(
+    QuickApp("身份码", Icons.Outlined.Badge, 0xFF3E7BFA.toInt(), Route.Identity),
+    QuickApp("付款码", Icons.Outlined.QrCode2, 0xFFF08A2E.toInt(), Route.Payment),
+    QuickApp("取件码", Icons.Outlined.QrCodeScanner, 0xFF8B5CF6.toInt(), Route.PickupCodes),
+    QuickApp("教务系统", Icons.Outlined.School, 0xFF2563EB.toInt(), Route.Jw),
+    QuickApp("成绩查询", Icons.Outlined.Assessment, 0xFFF97316.toInt(), Route.Grades),
+    QuickApp("一卡通", Icons.Outlined.CreditCard, 0xFF14B8A6.toInt(), Route.Ykt),
+    QuickApp("学习通", Icons.Outlined.MenuBook, 0xFF6366F1.toInt(), Route.Chaoxing),
+    QuickApp("完美校园", Icons.Outlined.WaterDrop, 0xFF0EA5E9.toInt(), Route.PerfectCampus),
+    QuickApp("校园网", Icons.Outlined.Wifi, 0xFF3B82F6.toInt(), Route.CampusNet),
+    QuickApp("空教室", Icons.Outlined.MeetingRoom, 0xFFF59E0B.toInt(), Route.Rooms),
+    QuickApp("校历", Icons.Outlined.CalendarMonth, 0xFFEC4899.toInt(), Route.Calendar),
+    QuickApp("全部服务", Icons.Outlined.Apps, 0xFF64748B.toInt(), tab = 3),
+)
 
 @Composable
 fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) -> Unit) {
-    val p = PtuTheme.palette
     val data = vm.data
-    val style = uiStyleOf(data.uiStyle)
-    val today = LocalDate.now()
-    val week = TimeUtils.currentWeek(data)
-    val pending = TimeUtils.pendingAssignments(data)
-    val inTransit = data.parcels.count { it.status == "TRANSIT" || it.status == "DELIVERING" || it.status == "PICKUP" || it.status == "PROBLEM" }
-    val signed = data.parcels.count { it.status == "SIGNED" }
-    val submitted = data.assignments.count { it.submitted }
-    var query by remember { mutableStateOf("") }
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var weatherOpen by rememberSaveable { mutableStateOf(false) }
+    val wx = data.weather
 
-    val todayCourses = data.courses.filter { c ->
-        c.weekday == today.dayOfWeek.value && week in c.weekStart..c.weekEnd &&
-            when (c.parity) { "ODD" -> week % 2 == 1; "EVEN" -> week % 2 == 0; else -> true }
-    }.sortedBy { it.startPeriod }
+    LaunchedEffect(Unit) {
+        vm.refreshWeather(automatic = true)
+        while (true) {
+            kotlinx.coroutines.delay(60_000L - System.currentTimeMillis() % 60_000L)
+            now = LocalDateTime.now()
+        }
+    }
 
-    val nextExam = data.exams
-        .filter { (TimeUtils.examDateTime(it.date, it.start)?.isAfter(java.time.LocalDateTime.now()) ?: false) }
-        .sortedBy { it.date + it.start }.firstOrNull()
-    val nextDue = pending.minByOrNull { if (it.dueAt > 0) it.dueAt else Long.MAX_VALUE }
-
-    val apps = listOf(
-        QuickApp("学工服务", Icons.Outlined.Badge, p.accent, Route.Identity),
-        QuickApp("教务系统", Icons.Outlined.School, Color(0xFFDC2626), Route.Jw),
-        QuickApp("学习通", Icons.Outlined.MenuBook, Color(0xFF0EA5E9), Route.Chaoxing),
-        QuickApp("完美校园", Icons.Outlined.WaterDrop, Color(0xFF14B8A6), Route.PerfectCampus),
-        QuickApp("校园网", Icons.Outlined.Wifi, Color(0xFF3B82F6), Route.CampusNet),
-        QuickApp("空教室", Icons.Outlined.MeetingRoom, Color(0xFF8B5CF6), Route.Rooms),
-        QuickApp("取件码", Icons.Outlined.QrCodeScanner, Color(0xFFF59E0B), Route.PickupCodes),
-        QuickApp("全部服务", Icons.Outlined.Apps, p.textDim, null, tab = 3),
-    )
-    val shownApps = if (query.isBlank()) apps else apps.filter { it.label.contains(query.trim(), true) }
+    val agenda = remember(data, now) { agendaFor(data, now) }
+    val apps = remember(query) {
+        if (query.isBlank()) QUICK_APPS else
+            (QUICK_APPS + QuickApp("校园公告", Icons.Outlined.Campaign, 0xFFF08A2E.toInt()))
+                .filter { it.label.contains(query.trim(), ignoreCase = true) }
+    }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding()
-            .padding(bottom = 110.dp),
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // ---- 顶栏：校徽 + 校名 + 快捷图标 ----
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(40.dp).clip(CircleShape).background(p.surface)
-                    .then(Modifier.background(Brush.linearGradient(listOf(p.accent.copy(alpha = 0.18f), p.accent.copy(alpha = 0.05f))))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("莆", color = p.accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("莆田学院", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text)
-                Text("PUTIAN UNIVERSITY", fontSize = 8.sp, color = p.textDim, letterSpacing = 1.2.sp)
-            }
-            IconButton(onClick = { onOpen(Route.PickupCodes) }) {
-                Icon(Icons.Outlined.QrCodeScanner, contentDescription = "取件码", tint = p.text)
-            }
-            IconButton(onClick = { onOpen(Route.Assignments) }) {
-                Box {
-                    Icon(Icons.Outlined.NotificationsNone, contentDescription = "待办提醒", tint = p.text)
-                    if (pending.isNotEmpty()) {
-                        Box(
-                            Modifier.align(Alignment.TopEnd).size(8.dp).clip(CircleShape).background(p.danger),
-                        )
-                    }
-                }
-            }
-        }
-
-        // ---- 问候 Hero ----
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            UserAvatar(
-                name = data.nickname,
-                avatarUri = data.avatarUri,
-                size = 60.dp,
-                onClick = { onSelectTab(5) },
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "${TimeUtils.greeting().trimEnd('。', '，', '！', '!')}，${data.nickname}",
-                    fontSize = 22.sp, fontWeight = FontWeight.Bold, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    "${today.monthValue}月${today.dayOfMonth}日 ${TimeUtils.dayPrefix(today)} · 第${week}周 · ${data.campus}",
-                    fontSize = 12.sp, color = p.textDim,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "在莆院，遇见更好的自己 · ${style.name}",
-                    fontSize = 11.sp, color = p.accent, fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-
-        // ---- 搜索栏 ----
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            placeholder = { Text("搜索应用、服务…", fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = p.textDim) },
-            singleLine = true,
-            shape = RoundedCornerShape(50),
+        HomeTopBar(
+            nickname = data.nickname,
+            avatarUri = data.avatarUri,
+            verified = data.identity.loggedIn,
+            weather = wx?.let { "${WeatherClient.describe(it.code)}  ${it.temp.toInt()}°" },
+            busy = vm.announcementBusy,
+            onProfile = { onSelectTab(5) },
+            onWeather = { weatherOpen = !weatherOpen },
+            onAnnouncement = { vm.loadAnnouncement(true) },
         )
 
-        // ---- 数据概览 ----
-        PtuCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), padding = androidx.compose.foundation.layout.PaddingValues(vertical = 14.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                HomeStat(pending.size, "待办", "未交作业", p.accent)
-                HomeStat(inTransit, "进行中", "在途包裹", p.amber)
-                HomeStat(signed, "已签收", "已取快递", p.green)
-                HomeStat(submitted, "已完成", "已交作业", p.accent)
-            }
+        if (weatherOpen && wx != null) WeatherPanel(vm)
+
+        if (query.isBlank()) {
+            AgendaHero(agenda) { if (agenda.importNeeded) onOpen(Route.Import) else onSelectTab(1) }
+            StatusCards(agenda, onOpen, onSelectTab)
         }
 
-        // ---- 快捷应用 4 列 ----
-        PtuCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 14.dp)) {
-            if (shownApps.isEmpty()) {
-                Text("没有找到「${query.trim()}」相关的服务", fontSize = 12.sp, color = p.textDim, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), textAlign = TextAlign.Center)
-            } else {
-                shownApps.chunked(4).forEachIndexed { rowIdx, rowApps ->
-                    if (rowIdx > 0) Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth()) {
-                        rowApps.forEach { app ->
-                            Column(
-                                Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        val r = app.route
-                                        if (r != null) onOpen(r) else if (app.tab >= 0) onSelectTab(app.tab)
-                                    }
-                                    .padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Box(
-                                    Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(app.tint.copy(alpha = if (p.dark) 0.22f else 0.13f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(app.icon, contentDescription = app.label, tint = app.tint, modifier = Modifier.size(23.dp))
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                Text(app.label, fontSize = 12.sp, color = p.text, maxLines = 1)
-                            }
-                        }
-                        repeat(4 - rowApps.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
-        }
+        ServiceSearch(query, onQuery = { query = it })
+        ServiceGrid(apps, onOpen, onSelectTab) { vm.loadAnnouncement(true) }
 
-        // ---- 校园公告条 ----
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(14.dp)).background(p.accentSoft.copy(alpha = if (p.dark) 0.9f else 0.75f))
-                .clickable { onOpen(Route.Assignments) }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.Campaign, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (pending.isNotEmpty()) "校园公告 · 你有 ${pending.size} 项作业待完成，最近截止 ${nextDue?.let { TimeUtils.countdown(it.dueAt) } ?: "未标明"}"
-                else "校园公告 · 作业已全部完成，今天有 ${todayCourses.size} 节课",
-                fontSize = 12.sp, color = p.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = p.textDim, modifier = Modifier.size(16.dp))
+        if (query.isBlank() && agenda.today.isNotEmpty()) {
+            TodayCourses(agenda) { onSelectTab(1) }
         }
-
-        // ---- 今日课程 ----
-        PtuCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("今日课程", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f))
-                Text("更多 ›", fontSize = 12.sp, color = p.textDim, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onSelectTab(1) }.padding(4.dp))
-            }
-            Spacer(Modifier.height(8.dp))
-            if (todayCourses.isEmpty()) {
-                Text("今天没有课，好好休息或去图书馆自习吧", fontSize = 12.sp, color = p.textDim)
-            } else {
-                todayCourses.take(3).forEachIndexed { idx, c ->
-                    if (idx > 0) Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(3.dp).height(36.dp).clip(RoundedCornerShape(2.dp)).background(p.accent))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(c.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(3.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Schedule, contentDescription = null, tint = p.textDim, modifier = Modifier.size(12.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(TimeUtils.courseTimeLabel(c), fontSize = 11.sp, color = p.textDim)
-                                if (c.room.isNotBlank()) {
-                                    Spacer(Modifier.width(10.dp))
-                                    Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = p.textDim, modifier = Modifier.size(12.dp))
-                                    Spacer(Modifier.width(2.dp))
-                                    Text(c.room, fontSize = 11.sp, color = p.textDim, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (todayCourses.size > 3) {
-                    Spacer(Modifier.height(8.dp))
-                    Text("今天还有 ${todayCourses.size - 3} 节课", fontSize = 11.sp, color = p.textDim)
-                }
-            }
-        }
-
-        // ---- 校训 / 学院卡片 ----
-        Box(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(p.cardRadius))
-                .background(Brush.linearGradient(listOf(p.accent, p.accent.copy(alpha = 0.72f))))
-                .clickable { onSelectTab(1) }
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-        ) {
-            Column {
-                Text("莆田学院 · ${style.tagline}", fontSize = 11.sp, color = p.onAccent.copy(alpha = 0.85f))
-                Spacer(Modifier.height(6.dp))
-                Text("厚德博学 · 笃行创新", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = p.onAccent, letterSpacing = 1.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    when {
-                        nextExam != null -> "最近考试：${nextExam.name} · ${nextExam.date} ${nextExam.start}"
-                        nextDue != null -> "最近截止：${nextDue.subject}《${nextDue.title}》· ${TimeUtils.dueLabel(nextDue.dueAt)}"
-                        else -> "登录学习通与正方教务后，课表、作业、考试会自动出现在这里"
-                    },
-                    fontSize = 12.sp, color = p.onAccent.copy(alpha = 0.92f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "头像、昵称与壁纸可在「我的 → 个性化外观」里随时更换",
-            fontSize = 11.sp, color = p.textDim, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp), textAlign = TextAlign.Center,
-        )
+        Spacer(Modifier.height(4.dp))
     }
 }
 
 @Composable
-private fun HomeStat(count: Int, label: String, caption: String, tint: Color) {
+private fun HomeTopBar(
+    nickname: String,
+    avatarUri: String,
+    verified: Boolean,
+    weather: String?,
+    busy: Boolean,
+    onProfile: () -> Unit,
+    onWeather: () -> Unit,
+    onAnnouncement: () -> Unit,
+) {
     val p = PtuTheme.palette
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("$count", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text)
-        Spacer(Modifier.height(2.dp))
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = tint)
-        Text(caption, fontSize = 10.sp, color = p.textDim)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        UserAvatar(nickname, avatarUri, 42.dp, ring = true, onClick = onProfile)
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("莆田学院", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text)
+                Icon(Icons.Outlined.ChevronRight, null, tint = p.textDim, modifier = Modifier.size(16.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (verified) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(p.accent.copy(alpha = if (p.dark) 0.22f else 0.10f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) { Text("已实名", fontSize = 10.sp, color = p.accent, fontWeight = FontWeight.Medium) }
+                } else {
+                    Text(nickname, fontSize = 11.sp, color = p.textDim, maxLines = 1)
+                }
+            }
+        }
+        if (weather != null) {
+            Row(
+                Modifier.height(36.dp).clip(RoundedCornerShape(50))
+                    .background(Color.White.copy(alpha = if (p.dark) 0.10f else 0.62f))
+                    .border(1.dp, Color.White.copy(alpha = if (p.dark) 0.12f else 0.85f), RoundedCornerShape(50))
+                    .clickable(onClick = onWeather).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                WeatherGlyph(0, Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(weather, fontSize = 13.sp, color = p.text, maxLines = 1, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        GlassIconButton(
+            icon = Icons.Outlined.Campaign,
+            contentDescription = "校园公告",
+            onClick = onAnnouncement,
+            size = 38.dp,
+        )
+    }
+}
+
+/** 首页主视觉：玻璃大卡 + 右侧塔楼山水插画 + 今日课程 / 未导入课表引导。 */
+@Composable
+private fun AgendaHero(a: DailyAgenda, open: () -> Unit) {
+    val p = PtuTheme.palette
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = open,
+        padding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().height(172.dp)) {
+            PagodaScene(Modifier.align(Alignment.BottomEnd).width(196.dp).height(148.dp))
+            Column(Modifier.fillMaxWidth(0.70f).padding(start = 18.dp, top = 16.dp, bottom = 16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${a.date}  ${a.day}", fontSize = 13.sp, color = p.textDim, maxLines = 1)
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = if (p.dark) 0.12f else 0.66f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) { Text(a.week, fontSize = 11.sp, color = p.textDim, maxLines = 1) }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(a.heading, fontSize = 13.sp, color = p.accent, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    a.title, fontSize = 23.sp, lineHeight = 30.sp, color = p.text,
+                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                if (a.details.isNotBlank()) {
+                    Text(a.details, fontSize = 12.sp, color = p.textDim, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        a.details.ifBlank { if (a.importNeeded) "导入课表" else "查看完整课表" },
+                        fontSize = 13.sp, color = p.accent, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    )
+                    Icon(Icons.Outlined.ChevronRight, null, tint = p.accent, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+private data class StatusItem(val label: String, val value: String, val icon: ImageVector, val tint: Color, val open: () -> Unit)
+
+@Composable
+private fun statusItems(a: DailyAgenda, onOpen: (Route) -> Unit, onSelectTab: (Int) -> Unit) = listOf(
+    StatusItem("作业", a.work, Icons.Outlined.MenuBook, Color(0xFF3E7BFA)) { onOpen(Route.Assignments) },
+    StatusItem("快递", a.parcels, Icons.Outlined.LocalShipping, Color(0xFF3E7BFA)) { onSelectTab(4) },
+    StatusItem("考试", a.exam, Icons.Outlined.School, Color(0xFF3E7BFA)) { onOpen(Route.Exams) },
+)
+
+@Composable
+private fun StatusCards(a: DailyAgenda, onOpen: (Route) -> Unit, onSelectTab: (Int) -> Unit) {
+    val p = PtuTheme.palette
+    val items = statusItems(a, onOpen, onSelectTab)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items.take(2).forEach { item ->
+                GlassCard(Modifier.weight(1f), onClick = item.open, padding = androidx.compose.foundation.layout.PaddingValues(12.dp, 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusIcon(item.icon, item.tint)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.label, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(item.value, color = p.textDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+        items.drop(2).forEach { item ->
+            GlassCard(Modifier.fillMaxWidth(), onClick = item.open, padding = androidx.compose.foundation.layout.PaddingValues(12.dp, 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusIcon(item.icon, item.tint)
+                    Spacer(Modifier.width(10.dp))
+                    Text(item.label, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(item.value, modifier = Modifier.weight(1f), color = p.textDim, fontSize = 13.sp,
+                        textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Outlined.ChevronRight, null, tint = p.textDim, modifier = Modifier.padding(start = 4.dp).size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusIcon(icon: ImageVector, tint: Color) {
+    val p = PtuTheme.palette
+    Box(
+        Modifier.size(34.dp).clip(RoundedCornerShape(11.dp))
+            .background(Brush.verticalGradient(listOf(tint.copy(alpha = if (p.dark) 0.26f else 0.16f), tint.copy(alpha = if (p.dark) 0.12f else 0.06f)))),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp)) }
+}
+
+@Composable
+private fun ServiceSearch(query: String, onQuery: (String) -> Unit) {
+    val p = PtuTheme.palette
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier.fillMaxWidth().height(46.dp).clip(shape)
+            .background(Color.White.copy(alpha = if (p.dark) 0.08f else 0.55f))
+            .border(1.dp, Color.White.copy(alpha = if (p.dark) 0.12f else 0.80f), shape)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Search, null, tint = p.textDim, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text("搜索校园服务", fontSize = 14.sp, color = p.textDim)
+            BasicTextField(
+                value = query,
+                onValueChange = onQuery,
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 14.sp, color = p.text),
+                cursorBrush = SolidColor(p.accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Text("清除", fontSize = 13.sp, color = p.accent, fontWeight = FontWeight.Medium,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onQuery("") }.padding(horizontal = 4.dp, vertical = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun ServiceGrid(
+    apps: List<QuickApp>,
+    onOpen: (Route) -> Unit,
+    onSelectTab: (Int) -> Unit,
+    onAnnouncement: () -> Unit,
+) {
+    val p = PtuTheme.palette
+    if (apps.isEmpty()) {
+        Text("没有找到相关服务", color = p.textDim, modifier = Modifier.fillMaxWidth().padding(24.dp),
+            textAlign = TextAlign.Center)
+        return
+    }
+    val columns = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f) 3 else 4
+    GlassCard(Modifier.fillMaxWidth(), padding = androidx.compose.foundation.layout.PaddingValues(8.dp, 10.dp)) {
+        apps.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { app ->
+                    val tint = Color(app.tint)
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable {
+                            when {
+                                app.route != null -> onOpen(app.route)
+                                app.tab >= 0 -> onSelectTab(app.tab)
+                                else -> onAnnouncement()
+                            }
+                        }.padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(
+                                Brush.verticalGradient(listOf(
+                                    Color.White.copy(alpha = if (p.dark) 0.14f else 0.85f),
+                                    tint.copy(alpha = if (p.dark) 0.22f else 0.14f),
+                                ))
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(app.icon, null, tint = tint, modifier = Modifier.size(23.dp)) }
+                        Text(app.label, fontSize = 12.sp, color = p.text, modifier = Modifier.padding(top = 6.dp),
+                            textAlign = TextAlign.Center, maxLines = 1)
+                    }
+                }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayCourses(a: DailyAgenda, open: () -> Unit) {
+    val p = PtuTheme.palette
+    PtuCard(Modifier.fillMaxWidth(), onClick = open) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("今日课表", modifier = Modifier.weight(1f), color = p.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text("查看全部", color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        a.today.take(4).forEachIndexed { index, course ->
+            if (index > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp), color = p.line)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(TimeUtils.PERIOD_TIMES.getOrNull(course.startPeriod - 1)?.first.orEmpty(),
+                    color = if (course == a.highlight) p.accent else p.textDim, fontSize = 14.sp,
+                    fontFamily = FontFamily.Monospace, modifier = Modifier.width(52.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(course.name, color = p.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(course.room, color = p.textDim, fontSize = 13.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeatherPanel(vm: AppViewModel) {
+    val p = PtuTheme.palette
+    val wx = vm.data.weather ?: return
+    PtuCard(Modifier.fillMaxWidth(), onClick = { vm.refreshWeather() }) {
+        Text("体感 ${wx.feelsLike.toInt()}°  湿度 ${wx.humidity}%  风速 ${wx.windKph.toInt()} km/h",
+            color = p.text, fontSize = 15.sp)
+        wx.days.take(3).forEach { day ->
+            TimeUtils.parseDate(day.date)?.let { date ->
+                Text("${TimeUtils.cnDate(date)}  ${WeatherClient.describe(day.code)}  ${day.low.toInt()}° – ${day.high.toInt()}°",
+                    color = p.textDim, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
     }
 }

@@ -1,4 +1,4 @@
-﻿# ---- Gradle / build ----
+# ---- Gradle / build ----
 .gradle/
 build/
 app/build/
@@ -41,6 +41,7 @@ promo/*.srt
 shots/
 
 # ---- 本地密钥 / 备份 ----
+keystore.properties
 *.jks
 *.keystore
 *.p12
@@ -48,6 +49,9 @@ shots/
 
 # ---- 本地发布产物（由 build / promo 脚本重新生成）----
 dist/
+# ---- 本地探测脚本/会话快照（含个人数据，绝不入库）----
+.scratch/
+.kotlin/
 
 # ---- Python 缓存 / 日志 ----
 __pycache__/

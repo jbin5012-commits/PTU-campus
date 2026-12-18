@@ -1,5 +1,6 @@
 package com.ptu.campus.ui.screens
 
+import androidx.compose.material3.Button
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,6 +69,7 @@ import com.ptu.campus.ui.InfoRow
 import com.ptu.campus.ui.PillChip
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
+import com.ptu.campus.ui.UserAvatar
 import com.ptu.campus.ui.courseColors
 import com.ptu.campus.util.TimeUtils
 import java.time.LocalDate
@@ -77,12 +79,12 @@ private val TIME_COL = 40.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
+fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) -> Unit = {}) {
     val p = PtuTheme.palette
     val data = vm.data
     val today = LocalDate.now()
     val currentWeek = TimeUtils.currentWeek(data)
-    var week by remember(data.semesterStart, data.totalWeeks) { mutableStateOf(currentWeek) }
+    var week by androidx.compose.runtime.saveable.rememberSaveable(data.semesterStart, data.totalWeeks) { mutableStateOf(currentWeek) }
     var showSheet by remember { mutableStateOf(false) }
     var showWeekMenu by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
@@ -94,25 +96,25 @@ fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
-            .padding(bottom = 96.dp)
+            .padding(bottom = 16.dp)
     ) {
         // ---- header ----
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF0E2A55)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("莆", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            }
+            // 与首页同一个 UserAvatar：头像 / 昵称变更后这里同步联动（点击跳「我的」换头像）。
+            UserAvatar(
+                name = data.nickname,
+                avatarUri = data.avatarUri,
+                size = 42.dp,
+                shape = RoundedCornerShape(13.dp),
+                ring = false,
+                onClick = { onSelectTab(5) },
+            )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(TimeUtils.greeting(), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text)
+                Text("课程", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text)
                 Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(p.accent))
@@ -150,7 +152,7 @@ fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 Text(
                     "‹", fontSize = 22.sp,
                     color = if (week > 1) p.text else p.textDim.copy(alpha = 0.35f),
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = week > 1) { week -= 1 }.padding(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = week > 1) { week -= 1 }.padding(horizontal = 16.dp, vertical = 7.dp),
                 )
                 Box(contentAlignment = Alignment.Center) {
                     Column(
@@ -160,7 +162,7 @@ fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("${data.semesterName} · 第${week}周", fontSize = 12.sp, color = p.text, fontWeight = FontWeight.Medium)
+                        Text("第${week}周", fontSize = 16.sp, color = p.text, fontWeight = FontWeight.Medium)
                         Text(
                             if (week % 2 == 1) "单周" else "双周",
                             fontSize = 10.sp,
@@ -184,7 +186,7 @@ fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 Text(
                     "›", fontSize = 22.sp,
                     color = if (week < data.totalWeeks) p.text else p.textDim.copy(alpha = 0.35f),
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = week < data.totalWeeks) { week += 1 }.padding(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = week < data.totalWeeks) { week += 1 }.padding(horizontal = 16.dp, vertical = 7.dp),
                 )
             }
             Spacer(Modifier.width(8.dp))
@@ -205,39 +207,28 @@ fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             }
         }
 
-        TimetableGrid(
-            data = data,
-            week = week,
-            today = today,
-            onCourseClick = { detail = it },
-        )
-
-        // ---- footer hint ----
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "共 ${data.courses.map { it.name }.distinct().size} 门课 · ${data.courses.size} 个课表条目 · 单双周按周次自动校准",
-                fontSize = 11.sp,
-                color = p.textDim,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                "点击课程看详情",
-                fontSize = 11.sp,
-                color = p.accent,
-                modifier = Modifier.clickable { showSheet = true },
-            )
+        if (data.courses.isEmpty()) {
+            com.ptu.campus.ui.PtuCard(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("尚未导入课表", color = p.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(18.dp))
+                Button(onClick = { onOpen(Route.Jw) }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Text("从教务系统同步")
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(onClick = { onOpen(Route.Import) }) { Text("从文件导入") }
+                    TextButton(onClick = { showAdd = true }) { Text("手动添加") }
+                }
+            }
+        } else {
+            TimetableGrid(data = data, week = week, today = today, dark = p.dark, onCourseClick = { detail = it })
         }
     }
 
     if (showSheet) {
-        ModalBottomSheet(onDismissRequest = { showSheet = false }, sheetState = sheetState, containerColor = p.surface) {
+        ModalBottomSheet(onDismissRequest = { showSheet = false }, sheetState = sheetState, containerColor = p.surface.copy(alpha = 1f)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 30.dp)) {
                 Text("课表", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text)
                 Spacer(Modifier.height(4.dp))
-                Text("双来源自动导入 · 单双周按周次自动校准", fontSize = 12.sp, color = p.textDim)
                 Spacer(Modifier.height(10.dp))
                 SheetRow(Icons.Outlined.School, "登录正方教务 · 自动同步", "智慧莆院账号一键拉取课表、考试、实践课") {
                     showSheet = false; onOpen(Route.Jw)
@@ -314,11 +305,17 @@ private fun TimetableGrid(
     data: com.ptu.campus.data.AppData,
     week: Int,
     today: LocalDate,
+    dark: Boolean,
     onCourseClick: (Course) -> Unit,
 ) {
     val p = PtuTheme.palette
     val monday = TimeUtils.mondayOfWeek(data, week)
-    val inCurrentWeek = week == TimeUtils.weekOf(data, today)
+    // 一周的课程按星期分桶一次，避免每格 7×N 的重复过滤。
+    val byDay = remember(data.courses, week) {
+        Array(7) { d ->
+            data.courses.filter { it.weekday == d + 1 && it.activeInWeek(week) }.sortedBy { it.startPeriod }
+        }
+    }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
         // weekday header
@@ -333,7 +330,7 @@ private fun TimetableGrid(
                     Box(
                         modifier = Modifier
                             .size(24.dp)
-                            .clip(CircleShape)
+                            .clip(if (p.styleId == "dusk") CircleShape else RoundedCornerShape(p.cardRadius * 0.4f))
                             .background(if (isToday) p.accent else Color.Transparent),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -359,8 +356,8 @@ private fun TimetableGrid(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text("$i", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-                        Text(TimeUtils.PERIOD_TIMES[i - 1].first, fontSize = 8.sp, color = p.textDim)
-                        Text(TimeUtils.PERIOD_TIMES[i - 1].second, fontSize = 8.sp, color = p.textDim)
+                        Text(TimeUtils.PERIOD_TIMES[i - 1].first, fontSize = 10.sp, color = p.textDim)
+                        Text(TimeUtils.PERIOD_TIMES[i - 1].second, fontSize = 10.sp, color = p.textDim)
                     }
                 }
             }
@@ -373,7 +370,7 @@ private fun TimetableGrid(
                         .fillMaxHeight()
                         .padding(horizontal = 1.5.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (weekend) p.surfaceAlt.copy(alpha = 0.5f) else p.surface.copy(alpha = 0.55f))
+                        .background(if (monday.plusDays(d.toLong()) == today) p.accentSoft else if (weekend) p.surfaceAlt.copy(alpha = 0.5f) else p.surface.copy(alpha = 0.55f))
                 ) {
                     // hour separators
                     Column(Modifier.fillMaxSize()) {
@@ -383,11 +380,9 @@ private fun TimetableGrid(
                             }
                         }
                     }
-                    val dayCourses = data.courses
-                        .filter { it.weekday == d + 1 && it.activeInWeek(week) }
-                        .sortedBy { it.startPeriod }
+                    val dayCourses = byDay[d]
                     dayCourses.forEach { c ->
-                        val (bg, fg) = courseColors(c.colorIndex, p.dark)
+                        val (bg, fg) = courseColors(c.colorIndex, dark)
                         val top = ROW_H * (c.startPeriod - 1).coerceIn(0, 9)
                         val span = (c.endPeriod - c.startPeriod + 1).coerceAtLeast(1)
                         Box(
@@ -395,7 +390,7 @@ private fun TimetableGrid(
                                 .fillMaxWidth()
                                 .offset(y = top + 1.dp)
                                 .height((ROW_H * span) - 3.dp)
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(RoundedCornerShape(p.cardRadius * 0.42f))
                                 .background(bg)
                                 .clickable { onCourseClick(c) }
                                 .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -414,7 +409,7 @@ private fun TimetableGrid(
                                 if (span >= 2) {
                                     Text(
                                         "@${c.room}",
-                                        fontSize = 8.sp,
+                                        fontSize = 10.sp,
                                         lineHeight = 10.sp,
                                         color = fg.copy(alpha = 0.82f),
                                         maxLines = 2,

@@ -346,6 +346,21 @@ class JwClient private constructor(private val ctx: Context) {
         "/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155",
     )
 
+    /**
+     * 学生个人成绩查询（正方 N305005）：按学年 xnm / 学期 xqm 查，返回 JSON 文本（items 数组）。
+     * 页面入口 /cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005，查询动作 /cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005。
+     */
+    fun grades(xnm: String, xqm: String): String = postForm(
+        "/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005",
+        listOf(
+            "xnm" to xnm, "xqm" to xqm, "kcmc" to "", "sfzgcj" to "", "kcbj" to "", "kcbm" to "", "xsfs" to "",
+            "zscjl" to "", "zscjr" to "", "pkey" to "", "_search" to "false", "nd" to System.currentTimeMillis().toString(),
+            "queryModel.showCount" to "100", "queryModel.currentPage" to "1",
+            "queryModel.sortName" to "", "queryModel.sortOrder" to "asc", "time" to "0",
+        ),
+        "/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005",
+    )
+
     private fun postForm(pathAndQuery: String, params: List<Pair<String, String>>, refererPath: String): String {
         val form = FormBody.Builder().apply { params.forEach { add(it.first, it.second) } }.build()
         val req = Request.Builder().url(JWPROXY + "/jwglxt" + pathAndQuery)

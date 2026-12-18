@@ -1,6 +1,7 @@
 package com.ptu.campus.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,11 +20,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +53,10 @@ import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.DemoNote
 import com.ptu.campus.ui.EmptyHint
 import com.ptu.campus.ui.FullscreenBarcode
+import com.ptu.campus.ui.GlassButton
+import com.ptu.campus.ui.GlassCard
+import com.ptu.campus.ui.GlassIconButton
+import com.ptu.campus.ui.ParcelIllustration
 import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
@@ -60,39 +69,61 @@ fun ExpressScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
 
     val parcels = vm.data.parcels
     val pickup = parcels.count { it.status == "PICKUP" }
-    val transit = parcels.count { it.status == "TRANSIT" }
+    val transit = parcels.count { it.moving() }
     val signed = parcels.count { it.status == "SIGNED" }
-    var keyword by remember { mutableStateOf("") }
+    var keyword by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var fullPickup by remember { mutableStateOf<Parcel?>(null) }
     var showAdd by remember { mutableStateOf(false) }
     var platformFilter by remember { mutableStateOf<String?>(null) }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding()
-            .padding(horizontal = 16.dp).padding(bottom = 110.dp),
+            .padding(horizontal = 16.dp).padding(bottom = 16.dp),
     ) {
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("快递", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f))
-            Text("平台取件码", fontSize = 12.sp, color = p.accent, modifier = Modifier.clickable { onOpen(Route.PickupCodes) }.padding(4.dp))
+            GlassIconButton(
+                icon = Icons.Outlined.Refresh,
+                contentDescription = "刷新物流",
+                onClick = { vm.backgroundSyncNow() },
+                gradient = true,
+                size = 40.dp,
+            )
         }
-        Spacer(Modifier.height(10.dp))
-        // 快递页只做快递：顶部第二入口是「平台取件码」（菜鸟 / 淘宝 / 拼多多 / 京东 / 顺丰官方取件码与待取列表），不再是校园身份码
-        PtuCard(Modifier.fillMaxWidth(), onClick = { onOpen(Route.PickupCodes) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("平台取件码", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text, modifier = Modifier.weight(1f))
-                Text("菜鸟 / 淘宝 / 拼多多 / 京东 / 顺丰 一键直达 ›", fontSize = 11.sp, color = p.accent)
+
+        // 平台取件码 hero 卡：淡蓝渐变玻璃底 + 纸箱定位插画 + 蓝色渐变胶囊按钮
+        val heroShape = RoundedCornerShape(28.dp)
+        Box(
+            Modifier.fillMaxWidth().clip(heroShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            if (p.dark) p.surfaceAlt.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.78f),
+                            if (p.dark) p.surface.copy(alpha = 0.80f) else p.accentSoft.copy(alpha = 0.85f),
+                        )
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = if (p.dark) 0.10f else 0.80f), heroShape)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                ParcelIllustration(Modifier.fillMaxWidth().height(148.dp))
+                Text("平台取件码", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (pickup > 0) "$pickup" else "—",
+                    fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text,
+                )
+                Spacer(Modifier.height(10.dp))
+                GlassButton("查看取件码", onClick = { onOpen(Route.PickupCodes) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
         TrackCard(vm)
 
         Spacer(Modifier.height(10.dp))
         KdAccountCard(vm)
-
-        Spacer(Modifier.height(10.dp))
-        Text("快递与取件码由各平台官方 App / 网页提供；本页不预置包裹，手动录入或粘贴单号后查询物流，最新轨迹到达驿站/快递柜会自动标记为待取件。", fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp)
 
         Spacer(Modifier.height(12.dp))
         PtuCard(Modifier.fillMaxWidth()) {
@@ -215,39 +246,52 @@ private fun TrackCard(vm: AppViewModel) {
     var phone by remember { mutableStateOf("") }
     var showHistory by remember { mutableStateOf(false) }
 
-    PtuCard(Modifier.fillMaxWidth()) {
+    val inputColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = p.accent.copy(alpha = 0.70f),
+        unfocusedBorderColor = if (p.dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.90f),
+        focusedContainerColor = if (p.dark) p.surfaceAlt.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.72f),
+        unfocusedContainerColor = if (p.dark) p.surfaceAlt.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.60f),
+        focusedTextColor = p.text,
+        unfocusedTextColor = p.text,
+        cursorColor = p.accent,
+    )
+
+    GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(16.dp, 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("物流查询", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text, modifier = Modifier.weight(1f))
-            Text("快递100 自动识别公司 · 判到达", fontSize = 10.sp, color = p.textDim)
+            Text("物流查询", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.text, modifier = Modifier.weight(1f))
+            Text("快递100 自动识别 · 判到达", fontSize = 10.sp, color = p.textDim)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = number,
             onValueChange = { number = it.filter { ch -> ch.isLetterOrDigit() } },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("粘贴快递单号（如 7 开头的 15 位单号）", fontSize = 13.sp) },
+            placeholder = { Text("粘贴快递单号（如 7 开头的 15 位单号）", fontSize = 13.sp, color = p.textDim) },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = inputColors,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = phone,
             onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(4) },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("收件人手机后四位（仅顺丰等需要，可空）", fontSize = 13.sp) },
+            placeholder = { Text("收件人手机后四位（仅顺丰等需要，可空）", fontSize = 13.sp, color = p.textDim) },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = inputColors,
         )
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                onClick = { vm.trackParcel(number, "", phone) },
-                enabled = !t.busy,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-            ) { Text(if (t.busy) "查询中…" else "查询物流", fontSize = 13.sp) }
-            if (t.result != null || t.error.isNotBlank() || t.carriers.isNotEmpty()) {
-                OutlinedButton(onClick = { vm.clearTrack() }, shape = RoundedCornerShape(12.dp)) { Text("清除结果", fontSize = 12.sp) }
+        Spacer(Modifier.height(12.dp))
+        GlassButton(
+            text = if (t.busy) "查询中…" else "查询物流",
+            onClick = { vm.trackParcel(number, "", phone) },
+            enabled = !t.busy,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        )
+        if (t.result != null || t.error.isNotBlank() || t.carriers.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                TextButton(onClick = { vm.clearTrack() }) { Text("清除结果", fontSize = 12.sp, color = p.textDim) }
             }
         }
 

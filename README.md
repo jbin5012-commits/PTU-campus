@@ -10,7 +10,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)](#-技术栈)
 [![Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202024.09.03-4285F4?logo=jetpackcompose&logoColor=white)](#-技术栈)
 [![minSdk](https://img.shields.io/badge/minSdk-26%20%C2%B7%20targetSdk%2035-blue)](#-技术栈)
-[![Tests](https://img.shields.io/badge/unit%20tests-70%20passed-brightgreen)](#-测试)
+[![Tests](https://img.shields.io/badge/unit%20tests-102%20passed-brightgreen)](#-测试)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 [功能特性](#-功能特性) · [界面预览](#-界面预览) · [架构](#-项目结构) · [快速开始](#-快速开始) · [接口文档](#-接口逆向文档) · [测试](#-测试)
@@ -25,7 +25,8 @@
 
 - **100% 原生**：Kotlin + Jetpack Compose，无 WebView 套壳（认证页除外），单 Activity，单模块。
 - **真实数据**：所有数据源均按线上协议接入，仓库不含演示数据；全新安装后课程、作业、包裹、水单全部为空，界面引导登录对应官方系统。
-- **深色 / 浅色 + 五套皮肤**：晴空蓝、樱粉、水墨书香、暮光紫、学院红，支持自定义头像、昵称与相册壁纸。
+- **深色 / 浅色 + 两套全新设计**：**晴空蓝**（蓝白玻璃拟态）与**学院红**（红白撞色），支持自定义头像、昵称与相册壁纸。
+- **通知也跟随主题**：系统通知卡片、提醒弹窗、公告弹窗与底部玻璃胶囊导航全部使用当前主题的配色与圆角；切换皮肤或深浅色后常驻通知立即重绘。
 - **后台与实时**：JobScheduler 周期同步 + 前台常驻实时同步服务 + 6 款桌面小组件 + 到期提醒。
 
 > 本项目为个人学习作品，非官方客户端；各平台接口可能随版本更新而变化。
@@ -72,24 +73,28 @@
 | **周期同步** | JobScheduler 周期任务（1 / 2 / 4 / 6 / 12 小时，默认 2 小时，需联网且电量不低，重启后保持）；打开 App 距上次超过 15 分钟静默补一次 |
 | **桌面小组件** | 6 款：常用功能 4×2、今日课表列表 4×4、一周网格课表 4×4、明日预告 4×2、极简下节提醒 2×2、取件码快捷条 4×1；支持预览全部渲染效果 |
 | **提醒** | 作业 / 考试开考前 1 小时本地通知，点击直达对应页面 |
-| **五套皮肤** | 晴空蓝 · 樱粉 · 水墨书香 · 暮光紫 · 学院红；深色模式；自定义头像（相册裁剪）、昵称、壁纸；设置项即时生效并持久化 |
+| **两套设计** | 晴空蓝（蓝白玻璃拟态）· 学院红（红白撞色）；深色模式；自定义头像（相册裁剪）、昵称、壁纸；旧皮肤 ID 自动并入两套新设计，设置项即时生效并持久化 |
 | **数据管理** | 整库 JSON 备份导出到剪贴板 / 从剪贴板恢复 / 清空全部本地数据（二次确认） |
 
 ---
 
 ## 📱 界面预览
 
-| 首页 · 晴空蓝 | 课表 | 学习（作业 / 考试） | 快递 · 物流查询 + 账号同步 |
+**晴空蓝（默认）** · 蓝白玻璃拟态
+
+| 首页 | 课程 | 学习 | 快递 |
 | :---: | :---: | :---: | :---: |
-| <img src="screenshots/01-home-sky.png" width="220"> | <img src="screenshots/02-timetable.png" width="220"> | <img src="screenshots/03-assignments.png" width="220"> | <img src="screenshots/04-express.png" width="220"> |
+| <img src="screenshots/01-home-sky.png" width="220"> | <img src="screenshots/02-timetable.png" width="220"> | <img src="screenshots/03-study.png" width="220"> | <img src="screenshots/04-express.png" width="220"> |
 
-| 我的（自动同步 / 实时同步） | 樱粉 | 暮光紫 | 学院红 | 水墨书香 · 深色 |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="screenshots/05-me.png" width="200"> | <img src="screenshots/06-skin-sakura.png" width="200"> | <img src="screenshots/07-skin-dusk.png" width="200"> | <img src="screenshots/08-skin-campus.png" width="200"> | <img src="screenshots/09-skin-ink-dark.png" width="200"> |
+| 生活 | 我的（外观 / 壁纸 / 同步） | 深色模式 |
+| :---: | :---: | :---: |
+| <img src="screenshots/06-life.png" width="220"> | <img src="screenshots/05-me.png" width="220"> | <img src="screenshots/10-skin-sky-dark.png" width="220"> |
 
-| 自定义壁纸 + 头像 |
-| :---: |
-| <img src="screenshots/10-custom-wallpaper.png" width="260"> |
+**学院红** · 红白撞色
+
+| 首页 | 学习 | 快递 |
+| :---: | :---: | :---: |
+| <img src="screenshots/07-skin-campus-home.png" width="220"> | <img src="screenshots/08-skin-campus-study.png" width="220"> | <img src="screenshots/09-skin-campus-express.png" width="220"> |
 
 > 以上均为 Android 模拟器（Pixel 6，1080×2400）实机截图。
 
@@ -111,12 +116,12 @@ ptu/
 │   │                            # CampusNetService                     校园网前台守护
 │   ├── sync/                    # AutoSync（全量同步编排）、AutoSyncJobService、RealtimeSyncService
 │   ├── util/                    # CampusNetClient（Portal 探测 / Dr.COM 表单）、Code128、NfcParser、导入器、时间工具
-│   ├── ui/                      # AppViewModel、Theme（五套皮肤）、Wallpaper、Components、Route、NfcReader
+│   ├── ui/                      # AppViewModel、Theme（晴空蓝 / 学院红两套主题）、Wallpaper、Components、Route、NfcReader
 │   │   └── screens/             # 课表 / 学习 / 快递 / 我的 / 教务 / 学习通 / 完美校园 / 校园网 / 空教室 / NFC / 取件码 …
 │   ├── widget/                  # 6 款 AppWidgetProvider + 位图渲染
 │   ├── reminder/                # AlarmManager 提醒调度
 │   └── pickup/                  # 平台取件码深链、快捷方式、广播接收
-├── app/src/test/                # 8 个测试类，70 条 JVM 单元测试
+├── app/src/test/                # 12 个测试类，102 条 JVM 单元测试
 ├── docs/                        # 接口逆向文档：chaoxing-api.md · jw-api.md · wanxiao-api.md
 ├── tools/reverse/               # 抓包 / Frida Hook / 反编译 / 协议回归脚本（逆向工具箱）
 ├── screenshots/                 # README 精选截图
@@ -203,7 +208,7 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 🧪 测试
 
-70 条 JVM 单元测试（不需要设备，`--offline` 可跑）：
+102 条 JVM 单元测试（不需要设备，`--offline` 可跑）：
 
 | 测试类 | 覆盖 |
 | --- | --- |
@@ -215,6 +220,10 @@ adb shell am start -n com.ptu.campus/.MainActivity
 | `Kd100SyncTest` | 快递 100 账号列表解析、去重、合并保留本地字段、公司名映射 |
 | `NfcParserTest` | NDEF 文本 / URI / UID 解析 |
 | `CoreLogicTest` | 课表周次、提醒、数据编解码等核心逻辑 |
+| `AgendaRegressionTest` | 首页今日日程 / 待办聚合回归 |
+| `CrashLogAndPayTest` | 崩溃日志落盘与付款码逻辑 |
+| `FeatureLogicTest` | 功能逻辑回归（小组件指纹、身份码等） |
+| `RemoteFeatureTest` | 远程公告 / 更新弹窗队列与版本比较 |
 
 ---
 
@@ -269,9 +278,9 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 📦 发布与更新
 
-- **下载安装**：到 [Releases](https://github.com/jbin5012-commits/PTU-campus/releases) 下载最新版 APK 直接安装（Android 8.0+）。
+- **下载安装**：到 [Releases](https://github.com/jbin5012-commits/PTU-campus/releases) 下载最新版 APK 直接安装（Android 8.0+），正式签名包可覆盖升级。
 - **应用内更新**：新版本发布后，App 内会自动提示更新，也可在设置中手动检查。
-- **宣传片**：`promo/make_video_silent.py` 生成（无旁白配乐版）；图标生成源为 `tools/brand/make_icon.py`（晴空蓝渐变 + 白课表卡片 + 樱粉待办圆点，与默认皮肤 sky 同色系）。
+- **宣传片与图标**：`promo/make_video_silent.py` 生成宣传片；图标生成源为 `tools/brand/make_icon.py`（晴空蓝渐变 + 白课表卡片 + 樱粉待办圆点）。
 
 ---
 

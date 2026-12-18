@@ -41,12 +41,12 @@ class ParcelTrackerTest {
     @Test
     fun mergeUpdatesExistingByTrackingAndKeepsStation() {
         val old = Parcel(
-            id = "p1", platform = "淘宝", carrier = "ZTO", tracking = "773007548865988",
+            id = "p1", platform = "淘宝", carrier = "ZTO", tracking = "773000000000001",
             status = "TRANSIT", station = "紫霄校区菜鸟驿站（东区食堂旁）", pickupCode = "1-1-1001",
             summary = "运输中", timeText = "12-15 10:00",
         )
         val r = ParcelTracker.TrackResult(
-            ok = true, carrierCode = "shentong", carrierName = "申通快递", number = "773007548865988",
+            ok = true, carrierCode = "shentong", carrierName = "申通快递", number = "773000000000001",
             state = 3, status = "PICKUP", isCheck = true,
             events = listOf(
                 ParcelTracker.TrackEvent("2026-12-17 10:00", "快件已到达【紫霄校区菜鸟驿站】，请凭取件码领取"),
@@ -85,8 +85,8 @@ class ParcelTrackerTest {
 
     @Test
     fun failedResultDoesNotTouchList() {
-        val old = listOf(Parcel("p1", "淘宝", "ZTO", "773007548865988", "TRANSIT", "驿站"))
-        val r = ParcelTracker.TrackResult(false, number = "773007548865988", message = "暂无物流轨迹")
+        val old = listOf(Parcel("p1", "淘宝", "ZTO", "773000000000001", "TRANSIT", "驿站"))
+        val r = ParcelTracker.TrackResult(false, number = "773000000000001", message = "暂无物流轨迹")
         assertEquals(old, ParcelTracker.merge(old, r))
     }
 

@@ -17,12 +17,24 @@ import com.ptu.campus.net.CampusNetService
 import com.ptu.campus.reminder.ReminderScheduler
 import com.ptu.campus.sync.SyncScheduler
 import com.ptu.campus.sync.RealtimeSyncService
+import com.ptu.campus.util.CrashLog
 import com.ptu.campus.widget.Widgets
 
 class PtuApp : Application() {
     override fun onCreate() {
         super.onCreate()
         repository = Repository(this)
+        // 崩溃日志收集：任何未捕获异常都落盘，用户可随时在「我的 → 诊断」复制反馈
+        CrashLog.install(
+            this,
+            CrashLog.Meta(
+                version = BuildConfig.VERSION_NAME,
+                device = android.os.Build.BOARD,
+                model = android.os.Build.MODEL,
+                sdk = android.os.Build.VERSION.SDK_INT.toString(),
+                manufacturer = android.os.Build.MANUFACTURER,
+            ),
+        )
         Widgets.updateAll(this)
         ReminderScheduler.rescheduleAll(this)
         // 自动同步：按设置的间隔（默认 2 小时）周期同步学习通 / 正方教务 / 完美校园；仅在有网且电量不低时跑

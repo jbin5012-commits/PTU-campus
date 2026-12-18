@@ -50,7 +50,7 @@ import kotlinx.coroutines.withContext
 private const val WANXIAO_PKG = "com.newcapec.mobile.ncp"
 
 @Composable
-fun PerfectCampusScreen(vm: AppViewModel, onBack: () -> Unit, onLogin: () -> Unit = {}) {
+fun PerfectCampusScreen(vm: AppViewModel, onBack: () -> Unit, onLogin: () -> Unit = {}, onOpenYkt: () -> Unit = {}) {
     val p = PtuTheme.palette
     val ctx = LocalContext.current
     val data = vm.data
@@ -150,6 +150,10 @@ fun PerfectCampusScreen(vm: AppViewModel, onBack: () -> Unit, onLogin: () -> Uni
                     EnergyCard(energy)
                     Spacer(Modifier.height(10.dp))
                     RechargeCard(energy)
+                    Spacer(Modifier.height(10.dp))
+                    CloudPayCard(vm, outId)
+                    Spacer(Modifier.height(10.dp))
+                    YktQuickCard(vm, onOpenYkt)
                     Spacer(Modifier.height(10.dp))
                     UseMonthCard(energy, vm)
                     Spacer(Modifier.height(10.dp))
@@ -267,8 +271,120 @@ private fun RechargeCard(energy: WanxiaoEnergy) {
 }
 
 @Composable
-private fun UseMonthCard(energy: WanxiaoEnergy, vm: AppViewModel) {
+private fun CloudPayCard(vm: AppViewModel, outId: String) {
     val p = PtuTheme.palette
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val projects = vm.wanxiao.payProjects
+    var selected by remember { mutableStateOf<com.ptu.campus.net.CloudPayClient.PayProject?>(null) }
+    var amount by remember { mutableStateOf("50") }
+    PtuCard(Modifier.fillMaxWidth()) {
+        Text("购水 · 购电 · 充值（完美校园云缴费）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "真实流程：完美校园会话 → 云缴费下单 → 呼起官方收银台（微信支付等）。本应用不代收、不保存支付密码。",
+            fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        if (projects.isEmpty()) {
+            WanxiaoAction(if (vm.wanxiao.busy) "加载中…" else "加载缴费项目", true, Modifier.fillMaxWidth()) {
+                vm.wanxiaoPayProjects()
+            }
+        } else {
+            Text("选择缴费项目", fontSize = 12.sp, color = p.textDim)
+            Spacer(Modifier.height(4.dp))
+            for (proj in projects) {
+                val isSel = selected?.id == proj.id
+                Text(
+                    proj.name + (if (proj.payamt.isNotBlank()) "（默认 ¥${proj.payamt}）" else ""),
+                    fontSize = 13.sp, color = if (isSel) p.onAccent else p.text,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSel) p.accent else p.surfaceAlt)
+                        .clickable {
+                            selected = proj
+                            amount = proj.payamt.ifBlank { "50" }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+            val sel = selected
+            if (sel != null) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = amount, onValueChange = { amount = it }, modifier = Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("金额（元）") },
+                )
+                Spacer(Modifier.height(8.dp))
+                val isWaterOrElec = sel.name.contains("购水") || sel.name.contains("购电") || sel.txcode == "1" || sel.txcode == "2"
+                val account = if (isWaterOrElec) vm.data.wanxiaoEnergy.roomVerify else outId
+                val accountType = if (isWaterOrElec) "0" else "1"
+                val accountName = if (isWaterOrElec) vm.data.wanxiaoEnergy.roomFullName else outId
+                if (account.isBlank()) {
+                    Text("缺少缴费账户：请先同步水电绑定房间，或填写学号/工号。", fontSize = 11.sp, color = p.danger)
+                } else {
+                    Text("缴费账户：${accountName.ifBlank { account }}", fontSize = 11.sp, color = p.textDim)
+                    Spacer(Modifier.height(6.dp))
+                    WanxiaoAction(if (vm.wanxiao.busy) "下单中…" else "去支付 ¥${amount.trim()}", true, Modifier.fillMaxWidth()) {
+                        val yuan = amount.trim().toDoubleOrNull()
+                        if (yuan == null || yuan <= 0) {
+                            vm.note("金额填数字，大于 0")
+                        } else {
+                            scope.launch {
+                                val order = vm.wanxiaoCreateOrder(
+                                    projectId = sel.id, amountYuan = yuan,
+                                    thirdAccount = account, thirdAccountType = accountType, thirdAccountName = accountName,
+                                )
+                                if (order != null) {
+                                    val link = com.ptu.campus.net.CloudPayClient.cashDeskDeepLink(order.cashDeskData)
+                                    val ok = runCatching {
+                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        true
+                                    }.getOrDefault(false)
+                                    if (!ok) vm.note("已下单（${order.orderName} ¥${order.orderAmt}），但本机无法呼起完美校园收银台")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            WanxiaoAction("刷新缴费项目", false, Modifier.fillMaxWidth()) { vm.wanxiaoPayProjects() }
+        }
+        vm.wanxiao.error.takeIf { it.isNotBlank() }?.let {
+            Spacer(Modifier.height(6.dp)); Text("云缴费：$it", fontSize = 12.sp, color = p.danger)
+        }
+        vm.wanxiao.payOrder?.let { o ->
+            Spacer(Modifier.height(6.dp))
+            Text("最近订单：${o.orderName} · ¥${o.orderAmt} · ${o.orderNo}", fontSize = 11.sp, color = p.textDim)
+        }
+    }
+}
+
+/** 一卡通快捷入口：显示最近一次余额，点击进入余额/消费流水页。 */
+@Composable
+private fun YktQuickCard(vm: AppViewModel, onOpenYkt: () -> Unit) {
+    val p = PtuTheme.palette
+    val ykt = vm.data.ykt
+    PtuCard(Modifier.fillMaxWidth(), onClick = onOpenYkt) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("一卡通余额 / 消费记录", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                Spacer(Modifier.height(3.dp))
+                if (ykt.card.isBlank) {
+                    Text("点这里同步余额与近期消费流水（与完美校园同一登录态）", fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
+                } else {
+                    Text("余额 ¥${"%.2f".format(ykt.card.total)} · 已缓存 ${ykt.trades.size} 笔流水", fontSize = 11.sp, color = p.textDim)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("查看 ›", fontSize = 12.sp, color = p.accent)
+        }
+    }
+}
+
+@Composable
+private fun UseMonthCard(energy: WanxiaoEnergy, vm: AppViewModel) {    val p = PtuTheme.palette
     PtuCard(Modifier.fillMaxWidth()) {
         Text("逐日用量明细", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
         Spacer(Modifier.height(4.dp))

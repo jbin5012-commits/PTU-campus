@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import com.ptu.campus.MainActivity
 import com.ptu.campus.data.Repository
 import com.ptu.campus.net.JwClient
+import com.ptu.campus.notify.NotifTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -122,6 +123,7 @@ class RealtimeSyncService : Service() {
         val app = applicationContext
         while (currentCoroutineContext().isActive) {
             if (!RealtimeSync.isEnabled(app)) break
+            refreshIfThemeChanged()
             val cm = getSystemService(ConnectivityManager::class.java)
             val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
             // 只要系统给了 INTERNET 能力就尝试同步：校园网认证前通常也带 INTERNET（只是被强制门户劫持），
@@ -182,8 +184,25 @@ class RealtimeSyncService : Service() {
 
     private fun setText(text: String) {
         RealtimeState.lastText = text
+        lastThemeKey = themeKey(this)
         runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, buildNotification(text)) }
     }
+
+    /** 跟随系统深浅色时，系统切换深色模式后下一次轮询即重绘通知。 */
+    private fun themeKey(ctx: Context): String {
+        val t = NotifTheme.resolve(ctx)
+        return t.style + "|" + t.dark
+    }
+
+    private fun refreshIfThemeChanged() {
+        if (!RealtimeState.running) return
+        val key = themeKey(this)
+        if (key != lastThemeKey) {
+            setText(RealtimeState.lastText.ifBlank { "实时同步运行中" })
+        }
+    }
+
+    private var lastThemeKey: String = ""
 
     private fun createChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
@@ -192,23 +211,7 @@ class RealtimeSyncService : Service() {
         nm.createNotificationChannel(ch)
     }
 
-    private fun buildNotification(text: String): Notification {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pi = PendingIntent.getActivity(this, 1, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("校园数据实时同步")
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setContentIntent(pi)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
-    }
+    private fun buildNotification(text: String): Notification = buildNotification(this, text)
 
     override fun onDestroy() {
         loop?.cancel()
@@ -221,6 +224,32 @@ class RealtimeSyncService : Service() {
     companion object {
         private const val CHANNEL_ID = "ptu_realtime_sync"
         private const val NOTIF_ID = 4302
+
+        private fun buildNotification(ctx: Context, text: String): Notification {
+            val intent = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pi = PendingIntent.getActivity(ctx, 1, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            return NotifTheme.build(
+                ctx = ctx,
+                channelId = CHANNEL_ID,
+                title = "校园数据实时同步",
+                text = text,
+                contentIntent = pi,
+                ongoing = true,
+                silent = true,
+                onlyAlertOnce = true,
+                autoCancel = false,
+                foregroundImmediate = true,
+            )
+        }
+
+        /** 主题切换后立即按新主题重绘常驻通知（服务未运行时不动）。 */
+        fun refreshTheme(ctx: Context) {
+            if (!RealtimeState.running) return
+            val text = RealtimeState.lastText.ifBlank { "实时同步运行中" }
+            runCatching { ctx.getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, buildNotification(ctx.applicationContext, text)) }
+        }
 
         fun start(ctx: Context) {
             val app = ctx.applicationContext
