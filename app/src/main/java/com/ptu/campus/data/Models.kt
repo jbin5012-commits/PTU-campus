@@ -148,7 +148,19 @@ data class WxMeter(
     val status: String = "",
     val week: List<WxMeterDay> = emptyList(),
     val months: List<WxMeterMonth> = emptyList(),
-)
+    /** SWAE 首页 isshowpay=1 才显示「去缴费」；学校未开放时官方 H5 也不显示充值按钮。 */
+    val showPay: Boolean = false,
+    /** SWAE charge_switch=1 时 H5 显示电费说明弹窗（不等同于支付开关）。 */
+    val chargeSwitch: Boolean = false,
+    val projectCode: String = "",
+    val accode: String = "",
+    val ecardAccCode: String = "",
+    /** 单笔限额（分？仅在接口给出正数时有意义），0 表示未提供。 */
+    val moneyCeiling: Double = 0.0,
+) {
+    /** 官方 H5 是否对该房间展示线上购电/购水入口。 */
+    val canBuyOnline: Boolean get() = showPay
+}
 
 data class WxRecharge(
     val time: String = "",
@@ -179,6 +191,80 @@ data class WxUseMonth(
     val kind: Int = 0,
     val monthUse: Double = 0.0,
     val days: List<WxUseDay> = emptyList(),
+)
+
+/** 正方教务成绩（百分制 / 五级制原始文本均保留，展示时不做四舍五入丢精度）。 */
+data class Grade(
+    val id: String = "",
+    val name: String = "",
+    val code: String = "",
+    val credit: String = "",
+    val score: String = "",
+    val gpa: String = "",
+    val category: String = "",
+    val nature: String = "",
+    val term: String = "",
+    val examType: String = "",
+) {
+    val numericScore: Double? get() = score.trim().toDoubleOrNull()
+    val passed: Boolean? get() = numericScore?.let { it >= 60.0 } ?: when (score.trim()) {
+        "优秀", "良好", "中等", "及格", "合格", "通过" -> true
+        "不及格", "不合格", "未通过", "缺考", "旷考" -> false
+        else -> null
+    }
+}
+
+/** 完美校园一卡通余额与消费流水（官方 YKT H5 接口）。 */
+data class YktCard(
+    val mainFare: Double = 0.0,
+    val subsidyFare: Double = 0.0,
+    val outId: String = "",
+    val dpCode: String = "",
+    val status: String = "",
+    val holder: String = "",
+    val school: String = "",
+) {
+    val total: Double get() = mainFare + subsidyFare
+    val isBlank: Boolean get() = mainFare == 0.0 && subsidyFare == 0.0 && outId.isBlank() && status.isBlank()
+}
+
+data class YktTrade(
+    val id: String = "",
+    val time: String = "",
+    val name: String = "",
+    val amount: Double = 0.0,
+    val income: Boolean = false,
+    val channel: String = "",
+    val balanceAfter: String = "",
+    val remark: String = "",
+)
+
+data class YktAccount(
+    val card: YktCard = YktCard(),
+    val trades: List<YktTrade> = emptyList(),
+    val updatedAt: Long = 0L,
+    val warning: String = "",
+)
+
+/** 首页天气（Open-Meteo 免密钥接口，莆田校区）。 */
+data class WeatherDay(
+    val date: String = "",
+    val code: Int = 0,
+    val high: Double = 0.0,
+    val low: Double = 0.0,
+)
+
+data class WeatherNow(
+    val temp: Double = 0.0,
+    val feelsLike: Double = 0.0,
+    val humidity: Int = 0,
+    val windKph: Double = 0.0,
+    val code: Int = 0,
+    val isDay: Boolean = true,
+    val high: Double = 0.0,
+    val low: Double = 0.0,
+    val days: List<WeatherDay> = emptyList(),
+    val updatedAt: Long = 0L,
 )
 
 /** 完美校园智能水电（H5 SWAE 协议）最近一次同步结果；存本机，离线可看。 */
@@ -219,7 +305,7 @@ data class AppData(
     val totalWeeks: Int = 20,
     val semesterName: String = "2026-2027学年 第1学期",
     val themeMode: String = "system",           // system / light / dark
-    /** UI 皮肤：sky 晴空蓝 / sakura 樱粉 / ink 水墨书香 / dusk 暮光紫 / campus 学院红 */
+    /** UI 风格：sky 原生极简 / campus 青春校园；旧值加载时会自动映射。 */
     val uiStyle: String = "sky",
     /** 用户自定义昵称（首页问候与「我的」展示，可随时改） */
     val nickname: String = "PTUer",
@@ -266,6 +352,17 @@ data class AppData(
     val jwPracticeCount: Int = 0,
     /** 教务课表里没有星期节次的实践 / 网络课，只用于展示。 */
     val jwPracticeNames: List<String> = emptyList(),
+    /** 正方教务成绩缓存。 */
+    val grades: List<Grade> = emptyList(),
+    val gradesUpdatedAt: Long = 0L,
+    val gradesTerm: String = "",
+    /** 完美校园一卡通余额与近期消费。 */
+    val ykt: YktAccount = YktAccount(),
+    /** 作业 / 考试提醒提前量（分钟）；0 表示关闭该类提醒。 */
+    val assignmentLeadMinutes: Int = 60,
+    val examLeadMinutes: Int = 60,
+    /** 最近一次成功的首页天气（离线仍显示）。 */
+    val weather: WeatherNow? = null,
 ) {
     companion object {
         const val DEFAULT_PORTAL_URL =
@@ -352,6 +449,8 @@ object Codec {
         put("todayUse", m.todayUse); put("totalUse", m.totalUse); put("status", m.status)
         put("week", JSONArray().apply { m.week.forEach { put(JSONObject().apply { put("date", it.date); put("use", it.use) }) } })
         put("months", JSONArray().apply { m.months.forEach { put(JSONObject().apply { put("month", it.month); put("use", it.use) }) } })
+        put("showPay", m.showPay); put("chargeSwitch", m.chargeSwitch); put("projectCode", m.projectCode)
+        put("accode", m.accode); put("ecardAccCode", m.ecardAccCode); put("moneyCeiling", m.moneyCeiling)
     }
 
     fun meterFromJson(o: JSONObject): WxMeter {
@@ -366,8 +465,76 @@ object Codec {
             status = o.str("status"),
             week = arr("week").map { WxMeterDay(it.str("date"), it.optDouble("use", 0.0)) },
             months = arr("months").map { WxMeterMonth(it.str("month"), it.optDouble("use", 0.0)) },
+            showPay = o.optBoolean("showPay", false), chargeSwitch = o.optBoolean("chargeSwitch", false),
+            projectCode = o.str("projectCode"), accode = o.str("accode"), ecardAccCode = o.str("ecardAccCode"),
+            moneyCeiling = o.optDouble("moneyCeiling", 0.0).takeIf { !it.isNaN() } ?: 0.0,
         )
     }
+
+    fun gradeToJson(g: Grade) = JSONObject().apply {
+        put("id", g.id); put("name", g.name); put("code", g.code); put("credit", g.credit); put("score", g.score)
+        put("gpa", g.gpa); put("category", g.category); put("nature", g.nature); put("term", g.term); put("examType", g.examType)
+    }
+
+    fun gradeFromJson(o: JSONObject) = Grade(
+        id = o.str("id"), name = o.str("name"), code = o.str("code"), credit = o.str("credit"), score = o.str("score"),
+        gpa = o.str("gpa"), category = o.str("category"), nature = o.str("nature"), term = o.str("term"), examType = o.str("examType"),
+    )
+
+    fun yktToJson(y: YktAccount): JSONObject = JSONObject().apply {
+        put("updatedAt", y.updatedAt); put("warning", y.warning)
+        put("card", JSONObject().apply {
+            put("mainFare", y.card.mainFare); put("subsidyFare", y.card.subsidyFare); put("outId", y.card.outId)
+            put("dpCode", y.card.dpCode); put("status", y.card.status); put("holder", y.card.holder); put("school", y.card.school)
+        })
+        put("trades", JSONArray().apply {
+            y.trades.forEach { t ->
+                put(JSONObject().apply {
+                    put("id", t.id); put("time", t.time); put("name", t.name); put("amount", t.amount); put("income", t.income)
+                    put("channel", t.channel); put("balanceAfter", t.balanceAfter); put("remark", t.remark)
+                })
+            }
+        })
+    }
+
+    fun yktFromJson(o: JSONObject): YktAccount {
+        val c = o.optJSONObject("card") ?: JSONObject()
+        val arr = o.optJSONArray("trades") ?: JSONArray()
+        return YktAccount(
+            card = YktCard(
+                mainFare = c.optDouble("mainFare", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                subsidyFare = c.optDouble("subsidyFare", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                outId = c.str("outId"), dpCode = c.str("dpCode"), status = c.str("status"),
+                holder = c.str("holder"), school = c.str("school"),
+            ),
+            trades = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map { t ->
+                YktTrade(
+                    id = t.str("id"), time = t.str("time"), name = t.str("name"), amount = t.optDouble("amount", 0.0),
+                    income = t.optBoolean("income", false), channel = t.str("channel"), balanceAfter = t.str("balanceAfter"), remark = t.str("remark"),
+                )
+            },
+            updatedAt = o.optLong("updatedAt", 0L), warning = o.str("warning"),
+        )
+    }
+
+    fun weatherToJson(w: WeatherNow) = JSONObject().apply {
+        put("temp", w.temp); put("feelsLike", w.feelsLike); put("humidity", w.humidity); put("windKph", w.windKph)
+        put("code", w.code); put("isDay", w.isDay); put("high", w.high); put("low", w.low); put("updatedAt", w.updatedAt)
+        put("days", JSONArray().apply {
+            w.days.forEach { d -> put(JSONObject().apply { put("date", d.date); put("code", d.code); put("high", d.high); put("low", d.low) }) }
+        })
+    }
+
+    fun weatherFromJson(o: JSONObject) = WeatherNow(
+        temp = o.optDouble("temp", 0.0), feelsLike = o.optDouble("feelsLike", 0.0), humidity = o.optInt("humidity", 0),
+        windKph = o.optDouble("windKph", 0.0), code = o.optInt("code", 0), isDay = o.optBoolean("isDay", true),
+        high = o.optDouble("high", 0.0), low = o.optDouble("low", 0.0), updatedAt = o.optLong("updatedAt", 0L),
+        days = o.optJSONArray("days")?.let { a ->
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { d ->
+                WeatherDay(d.str("date"), d.optInt("code", 0), d.optDouble("high", 0.0), d.optDouble("low", 0.0))
+            }
+        } ?: emptyList(),
+    )
 
     fun energyToJson(e: WanxiaoEnergy): JSONObject = JSONObject().apply {
         put("updatedAt", e.updatedAt); put("roomFullName", e.roomFullName); put("roomVerify", e.roomVerify)
@@ -437,7 +604,7 @@ object Codec {
 
     fun toJson(d: AppData): String {
         val root = JSONObject()
-        root.put("schema", 5)
+        root.put("schema", 6)
         root.put("semesterStart", d.semesterStart)
         root.put("totalWeeks", d.totalWeeks)
         root.put("semesterName", d.semesterName)
@@ -497,6 +664,13 @@ object Codec {
         root.put("jwClassInfo", d.jwClassInfo)
         root.put("jwPracticeCount", d.jwPracticeCount)
         root.put("jwPracticeNames", JSONArray().apply { d.jwPracticeNames.forEach { put(it) } })
+        root.put("grades", JSONArray().apply { d.grades.forEach { put(gradeToJson(it)) } })
+        root.put("gradesUpdatedAt", d.gradesUpdatedAt)
+        root.put("gradesTerm", d.gradesTerm)
+        root.put("ykt", yktToJson(d.ykt))
+        root.put("assignmentLeadMinutes", d.assignmentLeadMinutes)
+        root.put("examLeadMinutes", d.examLeadMinutes)
+        d.weather?.let { root.put("weather", weatherToJson(it)) }
         val ov = JSONObject()
         d.classroomOverrides.forEach { (k, v) -> ov.put(k, v) }
         root.put("classroomOverrides", ov)
@@ -582,6 +756,15 @@ object Codec {
             jwPracticeNames = root.optJSONArray("jwPracticeNames")?.let { a ->
                 (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
             } ?: emptyList(),
+            grades = root.optJSONArray("grades")?.let { a ->
+                (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { gradeFromJson(it) }
+            } ?: emptyList(),
+            gradesUpdatedAt = root.optLong("gradesUpdatedAt", 0L),
+            gradesTerm = root.str("gradesTerm", ""),
+            ykt = root.optJSONObject("ykt")?.let { yktFromJson(it) } ?: YktAccount(),
+            assignmentLeadMinutes = root.optInt("assignmentLeadMinutes", 60).coerceIn(0, 7 * 24 * 60),
+            examLeadMinutes = root.optInt("examLeadMinutes", 60).coerceIn(0, 7 * 24 * 60),
+            weather = root.optJSONObject("weather")?.let { weatherFromJson(it) },
         )
     }
 }

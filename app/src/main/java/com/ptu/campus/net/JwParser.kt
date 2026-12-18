@@ -193,7 +193,48 @@ object JwParser {
         .mapNotNull { seg -> seg.substringAfter('/', "").trim().ifEmpty { null } }
         .joinToString(",")
 
+    // ---------------- 成绩 ----------------
+
+    /**
+     * 正方成绩查询 `/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005` 的 `items`。
+     * 字段兼容：kcmc 课程名、kch 课程号、xf 学分、cj/bfzcj 成绩、jd 绩点、kcxzmc 课程性质、kcbj 课程标记、
+     * xnmmc/xqmmc 学年学期、ksxz 考试性质。接口不返回成绩时 rows 为空，不抛异常。
+     */
+    fun parseGrades(json: String): ParseResult<JwGradeRow> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return ParseResult(emptyList(), 0)
+        val arr = root.optJSONArray("items") ?: return ParseResult(emptyList(), 0)
+        val out = ArrayList<JwGradeRow>()
+        var dropped = 0
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.str("kcmc").trim()
+            if (name.isEmpty()) { dropped++; continue }
+            val rawScore = o.str("bfzcj").trim().ifEmpty { o.str("cj").trim() }
+            val score = when {
+                rawScore.isEmpty() -> ""
+                rawScore.endsWith(".0") && rawScore.toDoubleOrNull() != null -> rawScore.dropLast(2)
+                else -> rawScore
+            }
+            val credit = o.str("xf").trim()
+            val code = o.str("kch").trim()
+            val term = o.str("xnmmc").trim().ifBlank { o.str("xnm").trim() }
+            val xqm = o.str("xqmmc").trim().ifBlank { o.str("xqm").trim() }
+            val id = code.ifBlank { name }.hashCode().toUInt().toString(16) + "-" + term + "-" + xqm
+            out += JwGradeRow(
+                id = id, name = name, code = code, credit = credit, score = score,
+                gpa = o.str("jd").trim(), category = o.str("kcxzmc").trim(), nature = o.str("kcbj").trim(),
+                term = listOf(term, xqm).filter { it.isNotBlank() }.joinToString(" "), examType = o.str("ksxz").trim(),
+            )
+        }
+        return ParseResult(out, dropped)
+    }
+
     // ---------------- 空教室 ----------------
+
+    data class JwGradeRow(
+        val id: String, val name: String, val code: String, val credit: String, val score: String,
+        val gpa: String, val category: String, val nature: String, val term: String, val examType: String,
+    )
 
     data class JwRoomRow(val name: String, val building: String, val category: String, val seats: Int, val campus: String, val code: String = "")
 

@@ -1,7 +1,26 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// ---- 正式签名：取项目根目录的 keystore.properties（该文件与 keystore 均不入库）----
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.isFile) {
+        keystorePropsFile.inputStream().reader(Charsets.UTF_8).use { load(it) }
+    }
+}
+val releaseStoreFileText = keystoreProps.getProperty("storeFile").orEmpty().trim()
+val releaseStoreFile = releaseStoreFileText.takeIf { it.isNotEmpty() }?.let { rootProject.file(it) }
+val releaseStorePassword = keystoreProps.getProperty("storePassword").orEmpty()
+val releaseKeyAlias = keystoreProps.getProperty("keyAlias").orEmpty().trim()
+// PKCS12 keystore 的 key 密码通常与 store 密码一致，缺省时自动复用 storePassword
+val releaseKeyPassword = keystoreProps.getProperty("keyPassword").orEmpty().ifEmpty { releaseStorePassword }
+val hasReleaseKeystore = keystorePropsFile.isFile &&
+    releaseStoreFile != null && releaseStoreFile.isFile &&
+    releaseStorePassword.isNotEmpty() && releaseKeyAlias.isNotEmpty()
 
 android {
     namespace = "com.ptu.campus"
@@ -11,14 +30,28 @@ android {
         applicationId = "com.ptu.campus"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // CI 用运行编号递增，保证每次发布都能升级安装。
+        versionCode = (providers.gradleProperty("versionCode").orNull ?: "3").toInt()
+        versionName = providers.gradleProperty("versionName").orNull ?: "1.2.0"
         vectorDrawables { useSupportLibrary = true }
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            // 发布包只走正式签名；没有 keystore 时仍可用 debug 与 release 构建，但 assembleRelease 会明确失败。
+            signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else null
         }
     }
     compileOptions {
@@ -40,6 +73,14 @@ android {
     }
 }
 
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" || it.name == "packageRelease" }.configureEach {
+    doFirst {
+        if (!hasReleaseKeystore) {
+            throw GradleException("Release 需要正式签名配置：请在项目根目录创建 keystore.properties（参考 keystore.properties.example）；否则无法发布。")
+        }
+    }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
@@ -55,10 +96,10 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3")
-    // 智慧莆院统一身份认证：SM2 公钥加密学号/密码（与官网登录页同算法）
+    // 手机端 L2 加密身份认证（与校园网登录页同方法）。
     implementation("org.bouncycastle:bcprov-jdk18on:1.77")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
-    // 单元测试在 JVM 上跑，android.jar 里的 org.json 只是桩；用真实实现替换
+    // 单测在 JVM 上跑；用 org.json 替代 Android.jar 里的 stub，实现真实解析。
     testImplementation("org.json:json:20240303")
 }

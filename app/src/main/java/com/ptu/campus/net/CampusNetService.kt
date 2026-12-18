@@ -23,6 +23,7 @@ import com.ptu.campus.MainActivity
 import com.ptu.campus.data.Crypto
 import com.ptu.campus.data.NetConfig
 import com.ptu.campus.data.Repository
+import com.ptu.campus.notify.NotifTheme
 import com.ptu.campus.util.CampusNetClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +65,7 @@ class CampusNetService : Service() {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var cm: ConnectivityManager? = null
     private var callback: ConnectivityManager.NetworkCallback? = null
+    private var lastThemeKey: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -114,6 +116,7 @@ class CampusNetService : Service() {
         while (currentCoroutineContext().isActive) {
             val cfg = Repository(this).load().net
             if (!cfg.autoLogin && !cfg.backgroundGuard) break
+            refreshIfThemeChanged()
             val caps = cm?.let { c -> c.getNetworkCapabilities(c.activeNetwork) }
             val onWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
@@ -188,7 +191,25 @@ class CampusNetService : Service() {
     private fun update(text: String, at: Long) {
         CampusNetRuntime.status = text
         CampusNetRuntime.lastCheckAt = at
+        lastThemeKey = themeKey(this)
         runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, buildNotification(text)) }
+    }
+
+    private fun themeKey(ctx: Context): String {
+        val t = NotifTheme.resolve(ctx)
+        return t.style + "|" + t.dark
+    }
+
+    /** 跟随系统深浅色时，系统切换深色模式后下一轮检查即重绘常驻通知。 */
+    private fun refreshIfThemeChanged() {
+        if (!CampusNetRuntime.running) return
+        val key = themeKey(this)
+        if (key != lastThemeKey) {
+            lastThemeKey = key
+            runCatching {
+                getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, buildNotification(CampusNetRuntime.status.ifBlank { "守护运行中" }))
+            }
+        }
     }
 
     /**
@@ -210,17 +231,18 @@ class CampusNetService : Service() {
             this, 2, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         ensurePortalChannel()
-        val n = NotificationCompat.Builder(this, PORTAL_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("校园网需要认证")
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$text\n认证页：$portalUrl"))
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_EVENT)
-            .setContentIntent(pi)
-            .addAction(0, "打开认证页", pi)
-            .build()
+        val n = NotifTheme.build(
+            ctx = this,
+            channelId = PORTAL_CHANNEL_ID,
+            title = "校园网需要认证",
+            text = text,
+            bigText = "$text\n认证页：$portalUrl",
+            contentIntent = pi,
+            priority = NotificationCompat.PRIORITY_HIGH,
+            category = NotificationCompat.CATEGORY_EVENT,
+            action = "打开认证页" to pi,
+            autoCancel = true,
+        )
         runCatching { nm.notify(PORTAL_NOTIF_ID, n) }
     }
 
@@ -241,26 +263,7 @@ class CampusNetService : Service() {
         }
     }
 
-    private fun buildNotification(text: String): Notification {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("route", "campusnet")
-        }
-        val pi = PendingIntent.getActivity(
-            this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("校园网自动守护")
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setContentIntent(pi)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
-    }
+    private fun buildNotification(text: String): Notification = buildNotification(this, text)
 
     override fun onDestroy() {
         callback?.let { cb -> runCatching { cm?.unregisterNetworkCallback(cb) } }
@@ -276,6 +279,35 @@ class CampusNetService : Service() {
         private const val PORTAL_CHANNEL_ID = "ptu_net_portal"
         private const val NOTIF_ID = 4301
         private const val PORTAL_NOTIF_ID = 4303
+
+        private fun buildNotification(ctx: Context, text: String): Notification {
+            val intent = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("route", "campusnet")
+            }
+            val pi = PendingIntent.getActivity(
+                ctx, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            return NotifTheme.build(
+                ctx = ctx,
+                channelId = CHANNEL_ID,
+                title = "校园网自动守护",
+                text = text,
+                contentIntent = pi,
+                ongoing = true,
+                silent = true,
+                onlyAlertOnce = true,
+                autoCancel = false,
+                foregroundImmediate = true,
+            )
+        }
+
+        /** 主题切换后立即按新主题重绘常驻守护通知（服务未运行时不动）。 */
+        fun refreshTheme(ctx: Context) {
+            if (!CampusNetRuntime.running) return
+            val text = CampusNetRuntime.status.ifBlank { "守护运行中" }
+            runCatching { ctx.getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, buildNotification(ctx.applicationContext, text)) }
+        }
 
         /** 按配置启动或停止守护：autoLogin 或 backgroundGuard 任一开启即运行。 */
         fun sync(ctx: Context, cfg: NetConfig) {

@@ -94,6 +94,12 @@ object WanxiaoEnergyParser {
                     status = statuses.joinToString(" · "),
                     week = week,
                     months = months,
+                    showPay = m.optString("isshowpay").trim() == "1" || m.optBoolean("isshowpay", false),
+                    chargeSwitch = m.optString("charge_switch").trim() == "1" || m.optBoolean("charge_switch", false),
+                    projectCode = m.optString("projectcode").trim(),
+                    accode = m.optString("accode").trim(),
+                    ecardAccCode = m.optString("ecardacccode").trim(),
+                    moneyCeiling = d(m, "moneyceiling"),
                 )
             )
         }

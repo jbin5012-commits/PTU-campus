@@ -158,11 +158,10 @@ object WidgetRenderer {
             typeface = Typeface.create(Typeface.DEFAULT, if (bold) Typeface.BOLD else Typeface.NORMAL)
         }
 
-    private fun coursesOn(data: AppData, date: LocalDate): List<Course> {
-        val week = TimeUtils.weekOf(data, date)
-        return data.courses
-            .filter { it.weekday == TimeUtils.weekdayIndex(date) && it.activeInWeek(week) }
-            .sortedBy { it.startPeriod }
+    private fun emptyMessage(data: AppData, list: List<Course>) = when {
+        data.courses.isEmpty() -> "尚未导入课表"
+        list.isEmpty() -> "今日无课"
+        else -> "今日课程已结束"
     }
 
     private fun header(c: Canvas, data: AppData, w: Int, s: Float, left: String, right: String) {
@@ -172,10 +171,10 @@ object WidgetRenderer {
 
     private fun drawToday(c: Canvas, data: AppData, w: Int, h: Int, s: Float) {
         val today = LocalDate.now()
-        val list = coursesOn(data, today)
-        header(c, data, w, s, "今天 / ${TimeUtils.dayPrefix(today)}", "第${TimeUtils.weekOf(data, today)}周")
+        val list = TimeUtils.coursesOn(data, today)
+        header(c, data, w, s, "今天 / ${TimeUtils.dayPrefix(today)}", TimeUtils.weekLabel(data, today))
         val lw = w * 0.60f
-        val next = list.firstOrNull()
+        val next = TimeUtils.currentOrNext(list, java.time.LocalTime.now())
         if (next != null) {
             c.drawText(next.name, 14 * s, 56 * s, paint(16f, INK, s, true))
             c.drawText(TimeUtils.courseTimeLabel(next), 14 * s, 78 * s, paint(12f, INK, s))
@@ -183,8 +182,7 @@ object WidgetRenderer {
             val others = list.size - 1
             c.drawText(if (others > 0) "其他 $others 节课" else "今日仅此一节", 14 * s, h - 14 * s, paint(10f, DIM, s))
         } else {
-            c.drawText("今日无课", 14 * s, 66 * s, paint(16f, INK, s, true))
-            c.drawText("好好休息，同学", 14 * s, 88 * s, paint(11f, DIM, s))
+            c.drawText(emptyMessage(data, list), 14 * s, 66 * s, paint(16f, INK, s, true))
         }
         // 2x2 shortcuts on the right
         val gap = 6 * s
@@ -208,10 +206,10 @@ object WidgetRenderer {
 
     private fun drawDaily(c: Canvas, data: AppData, w: Int, h: Int, s: Float) {
         val today = LocalDate.now()
-        val list = coursesOn(data, today)
-        header(c, data, w, s, "今天 / ${TimeUtils.dayPrefix(today)}", "第${TimeUtils.weekOf(data, today)}周")
+        val list = TimeUtils.coursesOn(data, today)
+        header(c, data, w, s, "今天 / ${TimeUtils.dayPrefix(today)}", TimeUtils.weekLabel(data, today))
         if (list.isEmpty()) {
-            c.drawText("今天没有课", 16 * s, h / 2f, paint(14f, DIM, s, true))
+            c.drawText(emptyMessage(data, list), 16 * s, h / 2f, paint(14f, DIM, s, true))
             return
         }
         val top = 36 * s
@@ -221,11 +219,11 @@ object WidgetRenderer {
             val t1 = paint(11f, INK, s, true)
             c.drawText(TimeUtils.courseTimeLabel(course).substringBefore("-"), 14 * s, y + rowH * 0.40f, t1)
             c.drawText(TimeUtils.courseTimeLabel(course).substringAfter("-"), 14 * s, y + rowH * 0.62f, paint(9f, DIM, s))
-            val barColor = PASTEL[course.colorIndex % PASTEL.size]
+            val barColor = PASTEL[Math.floorMod(course.colorIndex, PASTEL.size)]
             c.drawRoundRect(RectF(72 * s, y + rowH * 0.16f, 76 * s, y + rowH * 0.80f), 2 * s, 2 * s,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = barColor; })
             c.drawRoundRect(RectF(72 * s, y + rowH * 0.16f, 76 * s, y + rowH * 0.80f), 2 * s, 2 * s,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = PASTEL_FG[course.colorIndex % PASTEL_FG.size]; style = Paint.Style.FILL })
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = PASTEL_FG[Math.floorMod(course.colorIndex, PASTEL_FG.size)]; style = Paint.Style.FILL })
             c.drawText(course.name, 84 * s, y + rowH * 0.40f, paint(13f, INK, s, true))
             c.drawText("${course.room} · ${course.teacher}", 84 * s, y + rowH * 0.64f, paint(10f, DIM, s))
             if (i < list.take(4).size - 1) {
@@ -237,16 +235,16 @@ object WidgetRenderer {
     private fun drawWeek(c: Canvas, data: AppData, w: Int, h: Int, s: Float) {
         val today = LocalDate.now()
         val week = TimeUtils.weekOf(data, today)
-        header(c, data, w, s, "第${week}周", "${TimeUtils.cnDate(today)} ${TimeUtils.dayPrefix(today)}")
+        header(c, data, w, s, TimeUtils.weekLabel(data, today), "${TimeUtils.cnDate(today)} ${TimeUtils.dayPrefix(today)}")
         val left = 12 * s
         val top = 34 * s
         val colW = (w - left - 10 * s) / 7f
-        val cellH = ((h - top - 8 * s) / 8f)
+        val rows = TimeUtils.PERIOD_TIMES.size
+        val cellH = (h - top - 26 * s) / rows
         for (d in 0 until 7) {
             c.drawText(TimeUtils.WEEKDAY_CN[d], left + d * colW + colW / 2f, top + 12 * s, paint(10f, if (d + 1 == TimeUtils.weekdayIndex(today)) ACCENT else DIM, s, true, Paint.Align.CENTER))
         }
         val gridTop = top + 18 * s
-        val rows = 8
         for (r in 0 until rows) {
             for (d in 0 until 7) {
                 val x = left + d * colW
@@ -255,15 +253,15 @@ object WidgetRenderer {
                     Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SOFT })
             }
         }
-        data.courses.filter { it.activeInWeek(week) }.forEach { course ->
+        data.courses.filter { week in 1..data.totalWeeks && it.activeInWeek(week) }.forEach { course ->
             val col = (course.weekday - 1).coerceIn(0, 6)
             val r0 = (course.startPeriod - 1).coerceIn(0, rows - 1)
             val r1 = (course.endPeriod - 1).coerceIn(r0, rows - 1)
             val x = left + col * colW
             val y0 = gridTop + r0 * cellH
             val y1 = gridTop + (r1 + 1) * cellH
-            val bg = PASTEL[course.colorIndex % PASTEL.size]
-            val fg = PASTEL_FG[course.colorIndex % PASTEL_FG.size]
+            val bg = PASTEL[Math.floorMod(course.colorIndex, PASTEL.size)]
+            val fg = PASTEL_FG[Math.floorMod(course.colorIndex, PASTEL_FG.size)]
             c.drawRoundRect(RectF(x + 1 * s, y0 + 1 * s, x + colW - 1 * s, y1 - 1 * s), 4 * s, 4 * s,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bg })
             val label = course.name.take(if (colW > 28 * s) 4 else 2)
@@ -274,10 +272,10 @@ object WidgetRenderer {
 
     private fun drawTomorrow(c: Canvas, data: AppData, w: Int, h: Int, s: Float) {
         val date = LocalDate.now().plusDays(1)
-        val list = coursesOn(data, date)
+        val list = TimeUtils.coursesOn(data, date)
         header(c, data, w, s, "明天 / ${TimeUtils.dayPrefix(date)}", TimeUtils.compactDate(date))
         if (list.isEmpty()) {
-            c.drawText("明天没有课", 16 * s, 64 * s, paint(16f, INK, s, true))
+            c.drawText(if (data.courses.isEmpty()) "尚未导入课表" else "明天没有课", 16 * s, 64 * s, paint(16f, INK, s, true))
             c.drawText("可以安排自己的时间啦", 16 * s, 84 * s, paint(11f, DIM, s))
             return
         }
@@ -285,7 +283,7 @@ object WidgetRenderer {
             val y = 54 * s + i * 32 * s
             c.drawText(TimeUtils.courseTimeLabel(course), 14 * s, y, paint(10f, DIM, s))
             c.drawRoundRect(RectF(96 * s, y - 11 * s, 100 * s, y + 3 * s), 2 * s, 2 * s,
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PASTEL_FG[course.colorIndex % PASTEL_FG.size] })
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PASTEL_FG[Math.floorMod(course.colorIndex, PASTEL_FG.size)] })
             c.drawText(course.name, 108 * s, y, paint(13f, INK, s, true))
             c.drawText(course.room, 108 * s, y + 15 * s, paint(10f, DIM, s))
         }
@@ -296,12 +294,11 @@ object WidgetRenderer {
 
     private fun drawNext(c: Canvas, data: AppData, w: Int, h: Int, s: Float) {
         val today = LocalDate.now()
-        val list = coursesOn(data, today)
-        header(c, data, w, s, "今天 / ${TimeUtils.dayPrefix(today)}", "第${TimeUtils.weekOf(data, today)}周")
-        val next = list.firstOrNull()
+        val list = TimeUtils.coursesOn(data, today)
+        header(c, data, w, s, "今天 / ${TimeUtils.dayPrefix(today)}", TimeUtils.weekLabel(data, today))
+        val next = TimeUtils.currentOrNext(list, java.time.LocalTime.now())
         if (next == null) {
-            c.drawText("今日无课", 12 * s, h * 0.48f, paint(14f, INK, s, true))
-            c.drawText("下一节，明天见", 12 * s, h * 0.48f + 18 * s, paint(10f, DIM, s))
+            c.drawText(emptyMessage(data, list), 12 * s, h * 0.48f, paint(14f, INK, s, true))
             return
         }
         c.drawText(next.name, 12 * s, h * 0.44f, paint(13f, INK, s, true))

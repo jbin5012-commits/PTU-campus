@@ -19,19 +19,25 @@ import com.ptu.campus.data.Repository
 import com.ptu.campus.data.WanxiaoAuth
 import com.ptu.campus.net.CampusNetService
 import com.ptu.campus.net.ChaoxingClient
+import com.ptu.campus.net.CloudPayClient
 import com.ptu.campus.net.JwClient
 import com.ptu.campus.net.JwParser
 import com.ptu.campus.net.Kd100Client
 import com.ptu.campus.net.ParcelTracker
+import com.ptu.campus.net.AnnouncementChecker
+import com.ptu.campus.net.UpdateChecker
 import com.ptu.campus.net.WanxiaoClient
 import com.ptu.campus.net.WanxiaoEnergyClient
 import com.ptu.campus.net.WanxiaoEnergyParser
+import com.ptu.campus.net.WeatherClient
+import com.ptu.campus.net.YktClient
 import com.ptu.campus.sync.AutoSync
 import com.ptu.campus.sync.RealtimeState
 import com.ptu.campus.sync.RealtimeSync
 import com.ptu.campus.sync.RealtimeSyncService
 import com.ptu.campus.sync.SyncScheduler
 import com.ptu.campus.sync.SyncState
+import com.ptu.campus.util.CrashLog
 import com.ptu.campus.util.TimeUtils
 import org.json.JSONObject
 import com.ptu.campus.reminder.ReminderScheduler
@@ -71,6 +77,10 @@ data class WanxiaoPanelState(
     val busy: Boolean = false,
     val stage: String = "",
     val error: String = "",
+    /** 云缴费项目列表（购水/购电/充值等）。 */
+    val payProjects: List<com.ptu.campus.net.CloudPayClient.PayProject> = emptyList(),
+    /** 最近一次下单结果（含 cashDeskData，用于呼起官方收银台）。 */
+    val payOrder: com.ptu.campus.net.CloudPayClient.Order? = null,
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -78,6 +88,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var data by mutableStateOf(repo.load())
         private set
+
+    /** 本进程内本地写入的版本号（仅主线程读写）：异步重载落回主线程时，用来丢弃被新写入超越的旧快照。 */
+    private var dataRevision = 0L
 
     var snack by mutableStateOf<String?>(null)
         private set
@@ -120,10 +133,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun set(transform: (AppData) -> AppData) {
         val next = transform(data)
+        val widgetsDirty = widgetsFingerprint(next) != widgetsFingerprint(data)
         data = next
+        dataRevision++
         repo.save(next)
-        runCatching { Widgets.updateAll(getApplication()) }
+        // 只有课程 / 学期这类小组件真正展示的数据变化才重绘桌面小组件；改头像、昵称、皮肤不再连累它。
+        if (widgetsDirty) runCatching { Widgets.updateAll(getApplication()) }
     }
+
+    /** 小组件渲染只读取这些字段：课程列表与学期起止。 */
+    private fun widgetsFingerprint(d: AppData): Int =
+        listOf(d.courses, d.semesterStart, d.totalWeeks).hashCode()
 
     fun note(msg: String) {
         snack = msg
@@ -305,8 +325,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         note("学习通同步完成：${outcome.courses.size} 门课程，待做 $pending 项 / 已交 ${modelAssignments.size - pending} 项 · 耗时 ${client.lastElapsedMs}ms（详情取 ${client.lastDetailFetched} / 缓存命中 ${client.lastDetailCached}）")
     }
 
-    fun setTheme(mode: String) = set { it.copy(themeMode = mode) }
-    fun setUiStyle(id: String) = set { it.copy(uiStyle = id) }
+    fun setTheme(mode: String) {
+        set { it.copy(themeMode = mode) }
+        refreshNotificationTheme()
+    }
+
+    fun setUiStyle(id: String) {
+        set { it.copy(uiStyle = id) }
+        refreshNotificationTheme()
+    }
+
+    /** 主题 / 深浅切换后，让正在展示的常驻通知（实时同步、校园网守护）立即按新主题重绘。 */
+    private fun refreshNotificationTheme() {
+        val app = getApplication<Application>()
+        runCatching { com.ptu.campus.sync.RealtimeSyncService.refreshTheme(app) }
+        runCatching { com.ptu.campus.net.CampusNetService.refreshTheme(app) }
+    }
     fun setNickname(name: String) = set { it.copy(nickname = name.trim().ifBlank { "PTUer" }.take(20)) }
     fun setAvatarUri(uri: String) = set { it.copy(avatarUri = uri) }
     fun setWallpaperUri(uri: String) = set { it.copy(wallpaperUri = uri) }
@@ -482,7 +516,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) { runCatching { AutoSync.runAll(app) }.getOrElse { emptyList() } }
-            data = repo.load()
+            val rev = dataRevision
+            val loaded = withContext(Dispatchers.IO) { repo.load() }
+            if (rev != dataRevision) return@launch
+            val changed = widgetsFingerprint(loaded) != widgetsFingerprint(data)
+            data = loaded
+            if (changed) runCatching { Widgets.updateAll(app) }
             syncStamp = System.currentTimeMillis()
             val done = res.filter { it.message != "未登录，跳过" && it.message != "未绑定水电账号，跳过" }
             if (!silent && done.isNotEmpty()) {
@@ -507,7 +546,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 立即在后台线程跑一轮全量，避免等第一个周期
             viewModelScope.launch {
                 withContext(Dispatchers.IO) { runCatching { AutoSync.runAll(app) } }
-                data = repo.load()
+                val rev = dataRevision
+                val loaded = withContext(Dispatchers.IO) { repo.load() }
+                if (rev != dataRevision) return@launch
+                val changed = widgetsFingerprint(loaded) != widgetsFingerprint(data)
+                data = loaded
+                if (changed) runCatching { Widgets.updateAll(app) }
                 syncStamp = System.currentTimeMillis()
                 note("实时同步已开启：学习通 / 教务 / 水电 / 快递按周期自动刷新")
             }
@@ -524,7 +568,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 实时服务写盘后回调：ViewModel 重载数据让界面立刻刷新。 */
     private val realtimeListener: () -> Unit = {
         viewModelScope.launch(Dispatchers.Main) {
-            data = repo.load()
+            // JSON 解析放到 IO 线程，避免每轮实时同步在主线程上解析整库造成掉帧。
+            val rev = dataRevision
+            val loaded = withContext(Dispatchers.IO) { repo.load() }
+            if (rev != dataRevision) return@launch
+            val old = data
+            data = loaded
+            if (widgetsFingerprint(data) != widgetsFingerprint(old)) {
+                runCatching { Widgets.updateAll(getApplication()) }
+            }
             syncStamp = System.currentTimeMillis()
         }
     }
@@ -869,10 +921,348 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 云缴费：拉取当前完美校园账号的可用缴费项目（购水/购电/充值等）。 */
+    fun wanxiaoPayProjects() {
+        val d0 = data
+        val token = d0.wanxiaoAuth.token
+        if (token.isBlank()) {
+            wanxiao = WanxiaoPanelState(busy = false, error = "先登录完美校园，拿到会话 token 后再拉缴费项目")
+            return
+        }
+        if (wanxiao.busy) return
+        wanxiao = wanxiao.copy(busy = true, error = "", stage = "正在拉取缴费项目…")
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { CloudPayClient.payProjects(token) }
+                    .getOrElse { WanxiaoClient.Result(false, message = it.message ?: it.javaClass.simpleName) }
+            }
+            if (res.ok && res.value != null) {
+                wanxiao = wanxiao.copy(busy = false, stage = "", error = "", payProjects = res.value!!)
+                note("已拉取 ${res.value!!.size} 个缴费项目")
+            } else {
+                wanxiao = wanxiao.copy(busy = false, error = res.message.ifBlank { "拉取缴费项目失败" }, stage = "")
+            }
+        }
+    }
+
+    /**
+     * 云缴费下单：选择缴费项目 + 金额 → 下单 → 返回 cashDeskData，界面据此呼起官方收银台完成真实付款。
+     * 购水/购电用房间号（roomVerify）作为缴费账户，类型 0；通用缴费用学号/工号，类型 1。
+     */
+    suspend fun wanxiaoCreateOrder(
+        projectId: String,
+        amountYuan: Double,
+        thirdAccount: String,
+        thirdAccountType: String,
+        thirdAccountName: String,
+    ): com.ptu.campus.net.CloudPayClient.Order? {
+        val d0 = data
+        val token = d0.wanxiaoAuth.token
+        if (token.isBlank()) {
+            wanxiao = WanxiaoPanelState(busy = false, error = "先登录完美校园")
+            return null
+        }
+        if (wanxiao.busy) return null
+        var project: com.ptu.campus.net.CloudPayClient.PayProject? = null
+        for (p in wanxiao.payProjects) if (p.id == projectId) { project = p; break }
+        val interurl = project?.interurl?.ifBlank { "substituted_pay" } ?: "substituted_pay"
+        wanxiao = wanxiao.copy(busy = true, error = "", stage = "正在下单…")
+        val res = runCatching {
+            withContext(Dispatchers.IO) {
+                CloudPayClient.createOrder(
+                    token = token,
+                    projectId = projectId,
+                    subPayProId = project?.subPayProId ?: "",
+                    interurl = interurl,
+                    thirdAccount = thirdAccount,
+                    thirdAccountType = thirdAccountType,
+                    thirdAccountName = thirdAccountName,
+                    amountYuan = amountYuan,
+                )
+            }
+        }.getOrElse { WanxiaoClient.Result(false, message = it.message ?: it.javaClass.simpleName) }
+        if (res.ok && res.value != null) {
+            val order = res.value!!
+            wanxiao = wanxiao.copy(busy = false, stage = "", error = "", payOrder = order)
+            note("下单成功：${order.orderName} ¥${order.orderAmt.removePrefix("-")}，正在呼起收银台")
+            return order
+        }
+        wanxiao = wanxiao.copy(busy = false, error = res.message.ifBlank { "下单失败" }, stage = "")
+        return null
+    }
+
     fun setCampus(campus: String) = set { d -> d.copy(campus = campus) }
 
     fun setSemester(start: String, weeks: Int, name: String) = set { d ->
         d.copy(semesterStart = start, totalWeeks = weeks, semesterName = name)
+    }
+
+    // ---------------- 成绩查询（正方教务 N305005） ----------------
+
+    /** 拉取当前学期成绩并写入本地缓存；失败时保留上次成绩。 */
+    fun jwLoadGrades() {
+        if (!data.jwLoggedIn) { note("还没有登录教务系统"); return }
+        if (jw.busy) return
+        val app = getApplication<Application>()
+        val d0 = data
+        val xnm = d0.jwXnm.ifBlank { JwParser.termOptions().first().first }
+        val xqm = d0.jwXqm.ifBlank { JwParser.termOptions().first().second }
+        jw = jw.copy(busy = true, stage = "正在查询成绩…", error = "", hint = "")
+        viewModelScope.launch {
+            val res: Pair<JwParser.ParseResult<JwParser.JwGradeRow>, String> = withContext(Dispatchers.IO) {
+                runCatching {
+                    val client = JwClient.open(app)
+                    var raw = client.grades(xnm, xqm)
+                    var parsed = JwParser.parseGrades(raw)
+                    if (parsed.rows.isEmpty()) {
+                        // 会话可能过期：用本机保存的账号密码重登一次再查
+                        val pwd = Crypto.decrypt(d0.jwPasswordEnc)
+                        if (d0.jwUser.isNotBlank() && pwd.isNotBlank()) {
+                            val relogin = client.login(d0.jwUser, pwd)
+                            if (relogin.ok) {
+                                raw = client.grades(xnm, xqm)
+                                parsed = JwParser.parseGrades(raw)
+                            }
+                        }
+                    }
+                    parsed to ""
+                }.getOrElse { JwParser.ParseResult<JwParser.JwGradeRow>(emptyList(), 0) to (it.message ?: "成绩查询失败") }
+            }
+            val rows = res.first.rows
+            if (rows.isEmpty()) {
+                jw = jw.copy(busy = false, stage = "", error = res.second.ifBlank { "本学期暂无成绩，或成绩尚未公布" })
+                return@launch
+            }
+            val grades = rows.map {
+                com.ptu.campus.data.Grade(
+                    id = it.id, name = it.name, code = it.code, credit = it.credit, score = it.score,
+                    gpa = it.gpa, category = it.category, nature = it.nature, term = it.term, examType = it.examType,
+                )
+            }
+            set { d -> d.copy(grades = grades, gradesUpdatedAt = System.currentTimeMillis(), gradesTerm = grades.firstOrNull()?.term.orEmpty()) }
+            jw = jw.copy(busy = false, stage = "", error = "", hint = "成绩已更新：共 ${grades.size} 门")
+            note("成绩查询完成：${grades.size} 门课程")
+        }
+    }
+
+    /** 清空本地成绩缓存（不影响教务系统数据）。 */
+    fun clearGrades() = set { d -> d.copy(grades = emptyList(), gradesUpdatedAt = 0L, gradesTerm = "") }
+
+    // ---------------- 一卡通（完美校园 YKT 接口，只读） ----------------
+
+    var yktBusy by mutableStateOf(false)
+        private set
+    var yktError by mutableStateOf("")
+        private set
+
+    /** 同步一卡通余额与近期消费流水；未登录完美校园时提示。 */
+    fun yktSync() {
+        val token = data.wanxiaoAuth.token
+        if (token.isBlank()) { yktError = "先登录完美校园，才能查看一卡通余额与消费"; return }
+        if (yktBusy) return
+        yktBusy = true
+        yktError = ""
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { YktClient.account(token) }.getOrElse { WanxiaoClient.Result(false, message = it.message ?: it.javaClass.simpleName) }
+            }
+            val acc = res.value
+            if (res.ok && acc != null) {
+                set { d ->
+                    d.copy(
+                        ykt = com.ptu.campus.data.YktAccount(
+                            card = com.ptu.campus.data.YktCard(
+                                mainFare = acc.card.mainFare, subsidyFare = acc.card.subsidyFare,
+                                outId = acc.card.outId, dpCode = acc.card.dpCode, status = acc.card.status,
+                                holder = acc.card.holder, school = acc.card.school,
+                            ),
+                            trades = acc.trades.map {
+                                com.ptu.campus.data.YktTrade(
+                                    id = it.id, time = it.time, name = it.name, amount = it.amount,
+                                    income = it.income, channel = it.channel, balanceAfter = it.balanceAfter, remark = it.remark,
+                                )
+                            },
+                            updatedAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                yktBusy = false
+                note("一卡通已更新：余额 ¥${"%.2f".format(acc.card.total)}，${acc.trades.size} 笔流水")
+            } else {
+                yktBusy = false
+                yktError = res.message.ifBlank { "一卡通查询失败" }
+            }
+        }
+    }
+
+    // ---------------- 首页天气（Open-Meteo） ----------------
+
+    var weatherBusy by mutableStateOf(false)
+        private set
+
+    /** 刷新天气；失败静默保留旧缓存（界面不弹错误，只在卡片上标注离线时间）。 */
+    private var lastWeatherAttempt = 0L
+    fun refreshWeather(automatic: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (automatic && (now - (data.weather?.updatedAt ?: 0L) in 0L until 900_000L ||
+                now - lastWeatherAttempt in 0L until 60_000L)) return
+        if (weatherBusy) return
+        lastWeatherAttempt = now
+        weatherBusy = true
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { WeatherClient.fetch() }.getOrNull() }
+            weatherBusy = false
+            val v = res?.value ?: return@launch
+            set { d ->
+                d.copy(
+                    weather = com.ptu.campus.data.WeatherNow(
+                        temp = v.temp, feelsLike = v.feelsLike, humidity = v.humidity, windKph = v.windKph,
+                        code = v.code, isDay = v.isDay, high = v.high, low = v.low,
+                        days = v.days.map { com.ptu.campus.data.WeatherDay(it.date, it.code, it.high, it.low) },
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
+    // ---------------- 远程更新 / 公告 / 协议状态 ----------------
+
+    /** 待展示的新版本信息（有值时 RemoteDialogs 入队更新弹窗）。 */
+    var remoteUpdate: UpdateChecker.ReleaseInfo? by mutableStateOf(null)
+        private set
+    /** 待展示的公告（有值时 RemoteDialogs 入队公告弹窗）。 */
+    var remoteAnnouncement: AnnouncementChecker.Announcement? by mutableStateOf(null)
+        private set
+    /** 手动检查结果反馈（"" 无 / "已是最新" / "检查失败：…"）。 */
+    var remoteCheckStatus: String by mutableStateOf("")
+        private set
+    /** 是否正在检查，用于按钮置灰。 */
+    var remoteChecking by mutableStateOf(false)
+        private set
+
+    /**
+     * 检查更新。
+     * @param manual true 为设置页手动入口，不受 24 小时限制，结果写入 [remoteCheckStatus]。
+     */
+    fun checkUpdate(manual: Boolean) {
+        if (remoteChecking) return
+        val app = getApplication<Application>()
+        val current = com.ptu.campus.BuildConfig.VERSION_NAME
+        remoteChecking = true
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (manual) UpdateChecker.fetchLatest(current, manual = true)
+                    else UpdateChecker.autoCheck(app, current)
+                }.getOrElse { UpdateChecker.CheckResult.Failed(it.message ?: "网络错误") }
+            }
+            remoteChecking = false
+            when (result) {
+                is UpdateChecker.CheckResult.Update -> {
+                    remoteUpdate = result.info
+                    remoteCheckStatus = if (manual) "发现新版本 ${result.info.version}" else ""
+                }
+                is UpdateChecker.CheckResult.UpToDate -> {
+                    remoteUpdate = null
+                    remoteCheckStatus = if (manual) "已是最新版本" else ""
+                }
+                is UpdateChecker.CheckResult.Failed -> {
+                    remoteUpdate = null
+                    remoteCheckStatus = if (manual) "检查失败，请稍后重试" else ""
+                }
+            }
+        }
+    }
+
+    var announcementBusy by mutableStateOf(false)
+        private set
+    var announcementOffline by mutableStateOf(false)
+        private set
+    private var startupChecked = false
+
+    fun checkOnLaunch() {
+        if (startupChecked) return
+        startupChecked = true
+        if (remoteAnnouncement == null && remoteUpdate == null) loadAnnouncement(false)
+        if (remoteUpdate == null) checkUpdate(false)
+    }
+
+    fun loadAnnouncement(manual: Boolean) {
+        if (announcementBusy || remoteAnnouncement != null || remoteUpdate != null) return
+        announcementBusy = true
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { AnnouncementChecker.fetch(app, manual) }
+                        .getOrElse { AnnouncementChecker.Result.Failed("") }
+                }
+                when (result) {
+                    is AnnouncementChecker.Result.Show -> {
+                        announcementOffline = result.offline
+                        remoteAnnouncement = result.announcement
+                    }
+                    is AnnouncementChecker.Result.None -> if (manual) note("暂无公告")
+                    is AnnouncementChecker.Result.Failed -> if (manual) note("公告加载失败，请稍后重试")
+                }
+            } finally {
+                announcementBusy = false
+            }
+        }
+    }
+
+    /** 更新弹窗消失（用户选择稍后/跳过/关闭）。 */
+    fun dismissRemoteUpdate() { remoteUpdate = null }
+
+    /** 公告弹窗消失（用户点了「知道了」）：清状态并把该公告 id 记为已读，避免下次启动重复弹出。 */
+    fun dismissRemoteAnnouncement() {
+        val id = remoteAnnouncement?.id
+        remoteAnnouncement = null
+        if (id != null) AnnouncementChecker.markRead(getApplication(), id)
+    }
+
+    // ---------------- 提醒提前量 ----------------
+
+    /** 设置作业提醒提前量（分钟，0=关闭），保存后立即重排本地闹钟。 */
+    fun setAssignmentLead(minutes: Int) {
+        val v = minutes.coerceIn(0, 7 * 24 * 60)
+        set { d -> d.copy(assignmentLeadMinutes = v) }
+        rescheduleReminders()
+        note(if (v == 0) "作业提醒已关闭" else "作业提醒已改为提前 ${formatLead(v)}")
+    }
+
+    /** 设置考试提醒提前量（分钟，0=关闭），保存后立即重排本地闹钟。 */
+    fun setExamLead(minutes: Int) {
+        val v = minutes.coerceIn(0, 7 * 24 * 60)
+        set { d -> d.copy(examLeadMinutes = v) }
+        rescheduleReminders()
+        note(if (v == 0) "考试提醒已关闭" else "考试提醒已改为提前 ${formatLead(v)}")
+    }
+
+    private fun formatLead(min: Int): String = when {
+        min % 1440 == 0 -> "${min / 1440} 天"
+        min % 60 == 0 -> "${min / 60} 小时"
+        else -> "$min 分钟"
+    }
+
+    // ---------------- 诊断：崩溃日志 ----------------
+
+    fun crashLogText(): String = runCatching { CrashLog.readAll(getApplication()) }.getOrDefault("")
+    fun crashLogCount(): Int = runCatching { CrashLog.crashFileCount(getApplication()) }.getOrDefault(0)
+    fun clearCrashLogs(): Int = runCatching { CrashLog.clear(getApplication()) }.getOrDefault(0)
+    fun recordNonFatal(label: String, t: Throwable) {
+        runCatching {
+            CrashLog.record(
+                getApplication(),
+                CrashLog.Meta(
+                    version = com.ptu.campus.BuildConfig.VERSION_NAME,
+                    device = android.os.Build.BOARD, model = android.os.Build.MODEL,
+                    sdk = android.os.Build.VERSION.SDK_INT.toString(), manufacturer = android.os.Build.MANUFACTURER,
+                ),
+                t, label,
+            )
+        }
     }
 
     fun rescheduleReminders() {
@@ -886,6 +1276,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun importBackup(text: String): Boolean {
         val parsed = runCatching { Codec.fromJson(text.trim()) }.getOrNull() ?: return false
         data = parsed
+        dataRevision++
         repo.save(parsed)
         runCatching { Widgets.updateAll(getApplication()) }
         runCatching { CampusNetService.sync(getApplication(), parsed.net) }
@@ -897,6 +1288,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun resetAll() {
         repo.reset()
         data = repo.load()
+        dataRevision++
         runCatching { Widgets.updateAll(getApplication()) }
         runCatching { CampusNetService.stop(getApplication()) }
         runCatching { JwClient.open(getApplication()).logout() }

@@ -44,6 +44,25 @@ object TimeUtils {
     fun weekOf(data: AppData, date: LocalDate = today()): Int =
         (ChronoUnit.DAYS.between(semesterStart(data), date.with(DayOfWeek.MONDAY)) / 7).toInt() + 1
 
+    fun weekLabel(data: AppData, date: LocalDate): String {
+        val w = weekOf(data, date)
+        return when { w < 1 -> "未开学"; w > data.totalWeeks -> "学期已结束"; else -> "第${w}周" }
+    }
+
+    fun coursesOn(data: AppData, date: LocalDate): List<Course> {
+        val w = weekOf(data, date)
+        if (w !in 1..data.totalWeeks) return emptyList()
+        return data.courses.filter { it.weekday == weekdayIndex(date) && it.activeInWeek(w) }
+            .sortedBy { it.startPeriod }
+    }
+
+    /** Sorted timetable for one day. The course is no longer active at its end time. */
+    fun currentOrNext(sorted: List<Course>, time: LocalTime): Course? = sorted.firstOrNull {
+        val start = periodStart(it.startPeriod)
+        val end = periodEnd(it.endPeriod)
+        start != null && end != null && start < end && time < end
+    }
+
     fun currentWeek(data: AppData): Int = weekOf(data).coerceIn(1, data.totalWeeks)
 
     fun mondayOfWeek(data: AppData, week: Int): LocalDate =

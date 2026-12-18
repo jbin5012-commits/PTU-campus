@@ -1,0 +1,130 @@
+package com.ptu.campus
+
+import com.ptu.campus.net.AnnouncementChecker
+import com.ptu.campus.net.UpdateChecker
+import com.ptu.campus.ui.RemoteDialogKind
+import com.ptu.campus.ui.nextRemoteDialog
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.json.JSONArray
+import org.json.JSONObject
+
+class RemoteFeatureTest {
+
+    private fun releaseJson(version: String, tag: String, apkUrl: String, apkSize: Long): String {
+        val assets = JSONArray().put(
+            JSONObject()
+                .put("name", "app-$version.apk")
+                .put("browser_download_url", apkUrl)
+                .put("size", apkSize),
+        )
+        return JSONObject()
+            .put("tag_name", tag)
+            .put("name", "release")
+            .put("body", "notes")
+            .put("assets", assets)
+            .toString()
+    }
+
+    @Test
+    fun versionCompare_ignoresVAndPreRelease() {
+        assertTrue(UpdateChecker.isNewer("1.1.0", "1.1.1"))
+        assertTrue(UpdateChecker.isNewer("1.1.0", "v2.0.0"))
+        // 预发布段在比对时被剥离，1.1.0-beta 与 1.1.0 视为同一核心版本
+        assertTrue(!UpdateChecker.isNewer("1.1.0-beta", "1.1.0"))
+        assertTrue(UpdateChecker.isNewer("1.0.0", "1.1.0"))
+        assertTrue(!UpdateChecker.isNewer("1.1.0", "1.1.0"))
+        assertTrue(!UpdateChecker.isNewer("1.2.0", "1.1.0"))
+        assertEquals(0, UpdateChecker.compareVersions("1.1.0", "v1.1.0"))
+        // 返回值为 candidate - current：正数表示 candidate 更新
+        assertEquals(-1, UpdateChecker.compareVersions("1.2.0", "1.1.9"))
+        assertEquals(1, UpdateChecker.compareVersions("1.0.0", "1.1.0"))
+    }
+
+    @Test
+    fun parseRelease_picksFirstApkAsset() {
+        val info = UpdateChecker.parseRelease(releaseJson("1.1.1", "v1.1.1", "https://github.com/a.apk", 12345L))
+        assertNotNull(info)
+        assertEquals("1.1.1", info?.version)
+        assertEquals("v1.1.1", info?.tagName)
+        assertEquals("https://github.com/a.apk", info?.apkUrl)
+        assertEquals("12345", info?.apkSize?.toString())
+        assertEquals("12.1 KB", info?.sizeText())
+    }
+
+    @Test
+    fun parseRelease_noApkReturnsNull() {
+        val json = JSONObject()
+            .put("tag_name", "v1.0.0")
+            .put("assets", JSONArray())
+            .toString()
+        assertNull(UpdateChecker.parseRelease(json))
+    }
+
+    @Test
+    fun parseRelease_invalidJsonReturnsNull() {
+        assertNull(UpdateChecker.parseRelease("not json"))
+        assertNull(UpdateChecker.parseRelease(""))
+    }
+
+    @Test
+    fun announcement_parse_and_force_flags() {
+        val json = JSONObject()
+            .put("id", 7)
+            .put("title", "标题")
+            .put("content", "正文\n第二行")
+            .put("force", true)
+            .put("enabled", true)
+            .toString()
+        val ann = AnnouncementChecker.parse(json)
+        assertNotNull(ann)
+        assertEquals(7, ann?.id)
+        assertEquals("标题", ann?.title)
+        assertEquals("正文\n第二行", ann?.content)
+        assertTrue(ann?.force == true)
+        assertTrue(ann?.enabled == true)
+
+        assertNull(AnnouncementChecker.parse(""))
+        // id 是必填项；缺 id 或 id 非法返回 null
+        assertNull(AnnouncementChecker.parse(JSONObject().put("title", "无id").toString()))
+        assertNull(AnnouncementChecker.parse(JSONObject().put("id", -1).toString()))
+        // enabled=false 仍可解析，是否展示由 fetch 阶段过滤
+        val disabled = AnnouncementChecker.parse(JSONObject().put("id", 1).put("enabled", false).toString())
+        assertNotNull(disabled)
+        assertTrue(disabled?.enabled == false)
+    }
+
+    @Test
+    fun announcement_failureStates_and_successState() {
+        val show: AnnouncementChecker.Result.Show = AnnouncementChecker.Result.Show(
+            AnnouncementChecker.Announcement(1, "t", "c", force = false, enabled = true),
+        )
+        assertEquals(1, show.announcement.id)
+
+        val failed = AnnouncementChecker.Result.Failed("网络错误")
+        assertEquals("网络错误", failed.message)
+
+        assertEquals(AnnouncementChecker.Result.None, AnnouncementChecker.Result.None)
+    }
+
+    @Test
+    fun dialogPriority_agreementBeforeAnnouncementBeforeUpdate() {
+        // 三个都存在时，协议优先
+        assertEquals(RemoteDialogKind.AGREEMENT,
+            nextRemoteDialog(true, true, true))
+        // 协议已同意，公告优先于更新
+        assertEquals(RemoteDialogKind.ANNOUNCEMENT,
+            nextRemoteDialog(false, true, true))
+        // 只有更新
+        assertEquals(RemoteDialogKind.UPDATE,
+            nextRemoteDialog(false, false, true))
+        // 都没有
+        assertNull(nextRemoteDialog(false, false, false))
+        // 协议优先于更新
+        assertEquals(RemoteDialogKind.AGREEMENT,
+            nextRemoteDialog(true, false, true))
+    }
+}

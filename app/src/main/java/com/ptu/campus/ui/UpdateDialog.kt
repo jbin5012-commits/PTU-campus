@@ -1,0 +1,350 @@
+package com.ptu.campus.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import com.ptu.campus.BuildConfig
+import com.ptu.campus.net.AnnouncementChecker
+import com.ptu.campus.net.UpdateChecker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+
+// =====================================================================================
+// 共用队列
+// =====================================================================================
+
+/** 远程弹窗类型；优先级：协议 > 公告 > 更新。 */
+enum class RemoteDialogKind { AGREEMENT, ANNOUNCEMENT, UPDATE }
+
+/**
+ * 纯函数：按优先级挑选下一个应展示的弹窗；返回 null 表示当前没有待展示项。
+ * 三个弹窗共用这一份决策，保证同一时间只弹一个。
+ */
+fun nextRemoteDialog(needsAgreement: Boolean, hasAnnouncement: Boolean, hasUpdate: Boolean, waitingForAnnouncement: Boolean = false): RemoteDialogKind? = when {
+    needsAgreement -> RemoteDialogKind.AGREEMENT
+    hasAnnouncement -> RemoteDialogKind.ANNOUNCEMENT
+    hasUpdate && !waitingForAnnouncement -> RemoteDialogKind.UPDATE
+    else -> null
+}
+
+/**
+ * 远程能力总入口：MainActivity 只调用这一处。
+ *
+ * 1. 协议门禁：首次启动或 [Agreement.AGREEMENT_VERSION] 变化时，在 `content()` 渲染前拦截弹窗，
+ *    未同意前不渲染主界面，避免闪出首页；同意后写入 SharedPreferences 并渲染内容；不同意则 finish()。
+ * 2. 启动延迟 3 秒：自动检查更新（24 小时一次）+ 拉取公告（6 小时一次），都在 IO 线程执行。
+ * 3. 共用队列：协议由门禁独占；其后公告优先于更新；同一时间最多只弹一个。
+ *
+ * @param content 主界面内容，仅在协议已同意后渲染。
+ */
+@Composable
+fun RemoteDialogs(vm: AppViewModel, content: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+
+    // ---------- 协议门禁（最高优先级，同意前不渲染主界面） ----------
+    var agreed by remember { mutableStateOf(!Agreement.needsAgreement(ctx)) }
+    if (!agreed) {
+        var text by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(Unit) {
+            val a = Agreement.readAssetText(ctx, Agreement.ASSET_AGREEMENT)
+            val b = Agreement.readAssetText(ctx, Agreement.ASSET_PRIVACY)
+            text = if (a.isBlank() || b.isBlank()) "" else "用户协议\n\n$a\n\n隐私政策\n\n$b"
+        }
+        AgreementDialog(
+            text = text,
+            onAgree = {
+                Agreement.accept(ctx)
+                agreed = true
+            },
+            onDisagree = { ctx.findActivity()?.finish() },
+        )
+        return
+    }
+
+    // ---------- 主界面内容 ----------
+    content()
+
+    // ---------- 启动延迟 3 秒自动检查（节流在 checker 内部） ----------
+    LaunchedEffect(Unit) {
+        delay(3000)
+        vm.checkOnLaunch()
+    }
+
+    // ---------- 共用队列：公告 > 更新 ----------
+    val ann = vm.remoteAnnouncement
+    val upd = vm.remoteUpdate
+    val scope = rememberCoroutineScope()
+    val downloadState = remember { UpdateDownloadState() }
+    when (nextRemoteDialog(false, ann != null, upd != null, vm.announcementBusy)) {
+        RemoteDialogKind.ANNOUNCEMENT -> AnnouncementDialog(ann!!, vm.announcementOffline) { vm.dismissRemoteAnnouncement() }
+        RemoteDialogKind.UPDATE -> UpdateDialog(
+            info = upd!!,
+            state = downloadState,
+            scope = scope,
+            onLater = {
+                downloadState.reset()
+                vm.dismissRemoteUpdate()
+            },
+            onSkip = {
+                UpdateChecker.skipVersion(ctx, upd.version)
+                downloadState.reset()
+                vm.dismissRemoteUpdate()
+            },
+        )
+        else -> Unit
+    }
+}
+
+// =====================================================================================
+// 更新弹窗
+// =====================================================================================
+
+/** 下载/安装的瞬时状态；提升到队列层持有，公告抢占导致弹窗暂时离开组合时不丢失进度。 */
+@Stable
+class UpdateDownloadState {
+    var downloading by mutableStateOf(false)
+        private set
+    /** -1 表示总大小未知。 */
+    var progress by mutableStateOf(-1f)
+        private set
+    var downloaded by mutableStateOf<File?>(null)
+        private set
+    var error by mutableStateOf("")
+        private set
+    /** 本次下载完成后是否已自动调起过一次安装。 */
+    var autoInstallDone by mutableStateOf(false)
+        internal set
+
+    private var downloader: UpdateChecker.ApkDownloader? = null
+    private var job: Job? = null
+
+    fun start(ctx: Context, info: UpdateChecker.ReleaseInfo, scope: CoroutineScope) {
+        if (downloading) return
+        error = ""
+        downloaded = null
+        autoInstallDone = false
+        progress = -1f
+        val d = UpdateChecker.ApkDownloader.create(ctx, info.version)
+        downloader = d
+        downloading = true
+        job = scope.launch {
+            var last = -2
+            val ok = UpdateChecker.download(d, info.apkUrl) { p ->
+                val i = if (p < 0f) -1 else p.toInt().coerceIn(0, 100)
+                if (i != last) {
+                    last = i
+                    progress = i.toFloat()
+                }
+            }
+            downloading = false
+            if (ok && d.target.exists() && d.target.length() > 0L) {
+                progress = 100f
+                downloaded = d.target
+            } else {
+                progress = -1f
+                if (!d.cancelled) error = "下载失败，请检查网络后重试"
+            }
+        }
+    }
+
+    /** 取消下载并清理半成品。 */
+    fun cancel() {
+        downloader?.cancel()
+        job?.cancel()
+        job = null
+        downloading = false
+        progress = -1f
+    }
+
+    /** 关闭弹窗时重置全部状态。 */
+    fun reset() {
+        cancel()
+        downloaded = null
+        autoInstallDone = false
+        error = ""
+    }
+}
+
+/**
+ * 更新弹窗：显示新版本号、更新说明、安装包大小；「立即更新」「稍后提醒」「跳过此版本」。
+ * 下载时显示进度条与百分比，可取消；下载完成自动用 FileProvider URI 拉起系统安装器；
+ * 无「未知来源安装」权限时跳转设置页，返回后继续安装。
+ */
+@Composable
+fun UpdateDialog(
+    info: UpdateChecker.ReleaseInfo,
+    onLater: () -> Unit,
+    onSkip: () -> Unit,
+    state: UpdateDownloadState = remember { UpdateDownloadState() },
+    scope: CoroutineScope = rememberCoroutineScope(),
+) {
+    val p = PtuTheme.palette
+    val ctx = LocalContext.current
+    var installError by remember { mutableStateOf("") }
+    var pendingFile by remember { mutableStateOf<File?>(null) }
+
+    // 从「安装未知应用」设置页返回：已授权则继续安装。
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val f = pendingFile
+        pendingFile = null
+        if (f != null && f.exists()) {
+            installError = ""
+            when (UpdateChecker.install(ctx, f)) {
+                UpdateChecker.InstallState.Started -> Unit
+                UpdateChecker.InstallState.NeedPermission -> installError = "尚未授予安装权限，点「安装」后请在系统设置中允许"
+                UpdateChecker.InstallState.Failed -> installError = "无法调起系统安装器，请稍后重试"
+            }
+        }
+    }
+
+    fun requestInstall(file: File) {
+        installError = ""
+        when (UpdateChecker.install(ctx, file)) {
+            UpdateChecker.InstallState.Started -> Unit
+            UpdateChecker.InstallState.NeedPermission -> {
+                pendingFile = file
+                val ok = runCatching {
+                    permissionLauncher.launch(
+                        Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${ctx.packageName}"),
+                        )
+                    )
+                }.isSuccess
+                if (!ok) {
+                    pendingFile = null
+                    installError = "无法打开「安装未知应用」设置，请手动授权后重试"
+                }
+            }
+            UpdateChecker.InstallState.Failed -> installError = "无法调起系统安装器，请稍后重试"
+        }
+    }
+
+    val downloading = state.downloading
+    val downloaded = state.downloaded
+    val progress = state.progress
+
+    // 下载完成：自动调起一次系统安装器（被公告抢占后回来不重复弹）。
+    LaunchedEffect(downloaded?.absolutePath) {
+        val f = downloaded
+        if (f != null && f.exists() && !state.autoInstallDone) {
+            state.autoInstallDone = true
+            requestInstall(f)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            if (state.downloading) state.cancel()
+            onLater()
+        },
+        containerColor = p.surface.copy(alpha = 1f),
+        shape = RoundedCornerShape(p.cardRadius),
+        title = { Text("发现新版本 ${info.version}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("当前版本 ${BuildConfig.VERSION_NAME}", fontSize = 14.sp, color = p.textDim)
+                    Text("安装包 ${info.sizeText()}", fontSize = 14.sp, color = p.textDim)
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("更新说明", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    info.notes.ifBlank { "新版本已发布。" },
+                    fontSize = 16.sp, color = p.text, lineHeight = 25.sp,
+                    modifier = Modifier.weight(1f, fill = false).heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                )
+                if (downloading) {
+                    Spacer(Modifier.height(14.dp))
+                    if (progress >= 0f) {
+                        LinearProgressIndicator(
+                            progress = { (progress / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (progress >= 0f) "正在下载 ${progress.toInt()}%" else "正在下载…",
+                        fontSize = 14.sp, color = p.textDim,
+                    )
+                }
+                if (state.error.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(state.error, fontSize = 14.sp, color = p.danger)
+                }
+                if (downloaded != null && !downloading) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        if (installError.isBlank()) "安装包已下载完成，正在调起系统安装器…" else installError,
+                        fontSize = 14.sp, lineHeight = 18.sp,
+                        color = if (installError.isBlank()) p.green else p.danger,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                downloading -> TextButton(onClick = { state.cancel() }) { Text("取消下载", color = p.danger) }
+                downloaded != null -> Button(
+                    onClick = { requestInstall(downloaded) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                ) { Text(if (installError.isBlank()) "安装" else "重新安装") }
+                else -> Button(
+                    onClick = { state.start(ctx, info, scope) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                ) { Text("立即更新") }
+            }
+        },
+        dismissButton = {
+            if (!downloading) {
+                Row {
+                    TextButton(onClick = { state.reset(); onSkip() }) { Text("跳过此版本", fontSize = 14.sp, color = p.textDim) }
+                    TextButton(onClick = { state.reset(); onLater() }) { Text("稍后提醒", fontSize = 14.sp, color = p.textDim) }
+                }
+            }
+        },
+    )
+}

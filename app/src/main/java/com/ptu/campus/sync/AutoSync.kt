@@ -16,6 +16,7 @@ import com.ptu.campus.net.JwParser
 import com.ptu.campus.net.ParcelTracker
 import com.ptu.campus.net.WanxiaoClient
 import com.ptu.campus.net.WanxiaoEnergyClient
+import com.ptu.campus.net.YktClient
 import com.ptu.campus.reminder.ReminderScheduler
 import com.ptu.campus.data.Assignment
 import com.ptu.campus.data.Crypto
@@ -152,6 +153,19 @@ object AutoSync {
         }
         if (!attempt.ok) return Result("正方教务", false, attempt.message)
         val now = System.currentTimeMillis()
+
+        // 成绩查询：教务已登录，期末查成绩是刚需，随课表同步一起拉取；失败不影响课表。
+        var gradeRows: List<JwParser.JwGradeRow> = emptyList()
+        var gradeNote = ""
+        runCatching {
+            val gRaw = client.grades(attempt.xnm, attempt.xqm)
+            val g = JwParser.parseGrades(gRaw)
+            if (g.rows.isNotEmpty()) {
+                gradeRows = g.rows
+                gradeNote = "，${g.rows.size} 门成绩"
+            }
+        }.onFailure { gradeNote = "，成绩暂未公布或查询失败" }
+
         repo.update { cur ->
             val keep = cur.courses.filterNot { it.source == "正方教务" }
             val imported = attempt.rows.mapIndexed { i, r ->
@@ -175,9 +189,17 @@ object AutoSync {
                 jwStudentName = attempt.studentName, jwClassInfo = attempt.classInfo,
                 jwPracticeCount = attempt.practice.size,
                 jwPracticeNames = attempt.practice.map { it.name + " · " + it.weeks + if (it.teacher.isNotBlank()) " · " + it.teacher else "" },
+                grades = gradeRows.map {
+                    com.ptu.campus.data.Grade(
+                        id = it.id, name = it.name, code = it.code, credit = it.credit, score = it.score,
+                        gpa = it.gpa, category = it.category, nature = it.nature, term = it.term, examType = it.examType,
+                    )
+                },
+                gradesUpdatedAt = now,
+                gradesTerm = gradeRows.firstOrNull()?.term.orEmpty(),
             )
         }
-        return Result("正方教务", true, "${attempt.rows.size} 个课表条目，${attempt.exams.size} 场考试，${attempt.practice.size} 门实践课")
+        return Result("正方教务", true, "${attempt.rows.size} 个课表条目，${attempt.exams.size} 场考试，${attempt.practice.size} 门实践课$gradeNote")
     }
 
     private data class JwAttempt(
@@ -238,7 +260,31 @@ object AutoSync {
                 cur.copy(wanxiaoEnergy = energy, wanxiaoAuth = cur.wanxiaoAuth.copy(accountId = outId), wanxiaoAccount = cur.wanxiaoAccount.ifBlank { outId })
             }
             val e = energy.meter(0); val w = energy.meter(1)
-            return Result("完美校园", true, "电余 ${e?.odd ?: 0.0} kWh / 水余 ${w?.odd ?: 0.0} t · 耗时 ${WanxiaoEnergyClient.lastElapsedMs}ms" + if (WanxiaoEnergyClient.lastSessionReused) "（复用会话）" else "")
+            // 一卡通余额：用同一 token 顺带拉余额与流水，失败不影响水电结果
+            var yktNote = ""
+            val yktRes = runCatching { YktClient.account(token) }.getOrNull()
+            if (yktRes != null && yktRes.ok && yktRes.value != null) {
+                val acc = yktRes.value!!
+                repo.update { cur ->
+                    cur.copy(ykt = com.ptu.campus.data.YktAccount(
+                        card = com.ptu.campus.data.YktCard(
+                            mainFare = acc.card.mainFare, subsidyFare = acc.card.subsidyFare,
+                            outId = acc.card.outId, dpCode = acc.card.dpCode, status = acc.card.status,
+                            holder = acc.card.holder, school = acc.card.school,
+                        ),
+                        trades = acc.trades.map {
+                            com.ptu.campus.data.YktTrade(
+                                id = it.id, time = it.time, name = it.name, amount = it.amount,
+                                income = it.income, channel = it.channel, balanceAfter = it.balanceAfter, remark = it.remark,
+                            )
+                        },
+                        updatedAt = System.currentTimeMillis(),
+                    ))
+                }
+                yktNote = "，一卡通 ¥${"%.2f".format(acc.card.total)}"
+            }
+            val yktTail = if (yktNote.isNotBlank()) " · 一卡通余额已更新" else ""
+            return Result("完美校园", true, "电余 ${e?.odd ?: 0.0} kWh / 水余 ${w?.odd ?: 0.0} t · 耗时 ${WanxiaoEnergyClient.lastElapsedMs}ms" + if (WanxiaoEnergyClient.lastSessionReused) "（复用会话）" else "" + yktTail)
         }
         if (res.code == "AUTH") repo.update { it.copy(wanxiaoLoggedIn = false) }
         return Result("完美校园", false, res.message.ifBlank { "同步失败" })
