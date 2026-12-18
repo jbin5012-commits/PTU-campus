@@ -381,14 +381,18 @@ fun UpdateDialog(
                     Text("当前版本 ${BuildConfig.VERSION_NAME}", fontSize = 14.sp, color = p.textDim)
                     Text(
                         info?.let { "安装包 ${it.sizeText()}" }
-                            ?: "目标版本 ${minimumSupportedVersion.ifBlank { "最新版" }}",
+                            ?: if (forced) "最低支持版本 ${minimumSupportedVersion.ifBlank { "—" }}" else "目标版本 ${minimumSupportedVersion.ifBlank { "最新版" }}",
                         fontSize = 14.sp, color = p.textDim,
                     )
                 }
                 if (forced) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "目标版本 ${info?.version ?: minimumSupportedVersion.ifBlank { "最新版" }}",
+                        // 最新 Release 仍低于最低支持版时不把它当作目标；明确告知暂无可用安装包。
+                        when {
+                            info == null || blockedBelowMin -> "目标版本 暂无可用安装包（最低支持 ${minimumSupportedVersion.ifBlank { "—" }}）"
+                            else -> "目标版本 ${info.version}"
+                        },
                         fontSize = 14.sp, color = p.textDim,
                     )
                 }
