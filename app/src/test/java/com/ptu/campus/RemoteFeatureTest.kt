@@ -211,4 +211,39 @@ class RemoteFeatureTest {
             nextRemoteDialog(true, true, true, hasForcedUpdate = true),
         )
     }
+
+    @Test
+    fun foregroundGate_inRetryWindowIgnoredWithoutResettingTimer() {
+        // 退避等待期内：前台触发不放行（不取消、不重置计时）
+        assertTrue(!RemoteCheckPolicy.shouldAllowForegroundCheck(retryPending = true, forced = false, consecutiveFailures = 1))
+        assertTrue(!RemoteCheckPolicy.shouldAllowForegroundCheck(retryPending = true, forced = false, consecutiveFailures = 3))
+        // 无等待中的重试：首次启动和失败已耗尽后的前台触发按节流决定，由调用方继续判断
+        assertTrue(RemoteCheckPolicy.shouldAllowForegroundCheck(retryPending = false, forced = false, consecutiveFailures = 0))
+        assertTrue(!RemoteCheckPolicy.shouldAllowForegroundCheck(retryPending = false, forced = false, consecutiveFailures = RemoteCheckPolicy.RETRY_DELAYS_MS.size))
+        // 强制更新始终放行
+        assertTrue(RemoteCheckPolicy.shouldAllowForegroundCheck(retryPending = true, forced = true, consecutiveFailures = 9))
+    }
+
+    @Test
+    fun retryDelays_backoffAndCap() {
+        assertEquals(10_000L, RemoteCheckPolicy.retryDelayMs(1))
+        assertEquals(30_000L, RemoteCheckPolicy.retryDelayMs(2))
+        assertEquals(60_000L, RemoteCheckPolicy.retryDelayMs(3))
+        // 最多重试 3 次：第 4 次失败后不再等待
+        assertNull(RemoteCheckPolicy.retryDelayMs(4))
+    }
+
+    @Test
+    fun announcementOfflineCopy_isNotSuccess() {
+        // 离线副本允许展示，但客户端不得把它当作刷新成功
+        val offline = AnnouncementChecker.Result.Show(
+            AnnouncementChecker.Announcement(id = 1, title = "t", content = "b", force = false, enabled = true),
+            offline = true,
+        )
+        assertTrue(offline.offline)
+        val fresh = AnnouncementChecker.Result.Show(
+            AnnouncementChecker.Announcement(id = 1, title = "t", content = "b", force = false, enabled = true),
+        )
+        assertTrue(!fresh.offline)
+}
 }

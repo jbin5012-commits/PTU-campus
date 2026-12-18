@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.UI_STYLES
+import com.ptu.campus.ui.SectionLabel
 import com.ptu.campus.ui.normalizedStyleId
 
 /**
@@ -44,8 +46,29 @@ import com.ptu.campus.ui.normalizedStyleId
  * 朱砂丹青：宣纸底 + 朱砂标题条 + 竹青行条 + 仙鹤与印章。
  */
 @Composable
-internal fun StylePicker(selected: String, onPick: (String) -> Unit) {
+internal fun StylePicker(
+    selected: String,
+    onPick: (String) -> Unit,
+    mode: String? = null,
+    onModePick: ((String) -> Unit)? = null,
+) {
     val current = normalizedStyleId(selected)
+    if (onModePick != null && mode != null) {
+        val p = PtuTheme.palette
+        val accent = paletteAccent(current)
+        SectionLabel("明暗")
+        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (id, label) ->
+                val on = mode == id
+                Box(
+                    Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(if (on) accent else p.surfaceAlt)
+                        .selectable(on, role = Role.RadioButton) { onModePick(id) }.padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, color = if (on) p.onAccent else p.text, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         UI_STYLES.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -129,6 +152,14 @@ internal fun StylePicker(selected: String, onPick: (String) -> Unit) {
             }
         }
     }
+}
+
+/** 明暗切换使用的强调色，与四套主题令牌保持一致。 */
+private fun paletteAccent(styleId: String): Color = when (normalizedStyleId(styleId)) {
+    "campus" -> Color(0xFFD33A45)
+    "mochi" -> Color(0xFF5F8D63)
+    "crane" -> Color(0xFFB3261E)
+    else -> Color(0xFF3E7BFA)
 }
 
 /** 晴空蓝预览：白玻璃主面板 + 顶部蓝条与灰条 + 四个淡蓝小格 + 两条行条。 */

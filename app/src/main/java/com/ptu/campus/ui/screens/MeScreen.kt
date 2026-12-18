@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
@@ -44,6 +46,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,11 +60,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.BuildConfig
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.PtuCard
+import com.ptu.campus.ui.PageHeader
+import com.ptu.campus.ui.PtuListRow
+import com.ptu.campus.ui.PtuSwitch
+import com.ptu.campus.ui.PtuTextField
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.SectionLabel
@@ -79,6 +87,7 @@ import java.util.Locale
 @Composable
 fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
     val p = PtuTheme.palette
+    val t = PtuTheme.tokens
     val data = vm.data
     val id = data.identity
     var theme by remember(data.themeMode) { mutableStateOf(data.themeMode) }
@@ -121,8 +130,10 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding()
             .padding(horizontal = 16.dp).padding(bottom = 16.dp),
     ) {
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("我的", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f))
+        PageHeader(
+            title = "我的", eyebrow = "PROFILE & SETTINGS",
+            subtitle = "账号、外观、同步与数据管理",
+            actions = {
             com.ptu.campus.ui.GlassIconButton(
                 icon = Icons.Outlined.Notifications,
                 contentDescription = "消息通知",
@@ -138,10 +149,11 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 tint = p.text,
                 size = 40.dp,
             )
-        }
+            },
+        )
 
         // ---- 头像卡：大圆头像 + 昵称 + 实名徽章 + 小胶囊操作 + 状态副标题 ----
-        com.ptu.campus.ui.GlassCard(Modifier.fillMaxWidth(), padding = androidx.compose.foundation.layout.PaddingValues(16.dp, 16.dp)) {
+        PtuCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.ptu.campus.ui.UserAvatar(
                     name = data.nickname, avatarUri = data.avatarUri, size = 66.dp,
@@ -150,7 +162,7 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(data.nickname, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = p.text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                        Text(data.nickname, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         if (id.loggedIn) {
                             Spacer(Modifier.width(6.dp))
                             Row(
@@ -163,10 +175,9 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                             }
                         }
                         Spacer(Modifier.width(4.dp))
-                        Text(
-                            "✎", fontSize = 12.sp, color = p.accent,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { nameDraft = data.nickname; editingName = true }.padding(4.dp),
-                        )
+                        IconButton(onClick = { nameDraft = data.nickname; editingName = true }, modifier = Modifier.size(t.spacing.touch)) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "修改昵称", tint = p.accent)
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -181,37 +192,15 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             Spacer(Modifier.height(10.dp))
             Text(
                 if (id.loggedIn) "${id.name} · ${id.studentNo} · ${id.college}" else "未登录校园身份 · 点击右侧完成绑定",
-                fontSize = 11.sp, color = if (id.loggedIn) p.textDim else p.amber, maxLines = 1,
+                fontSize = 11.sp, color = if (id.loggedIn) p.textDim else p.amber, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpen(Route.Identity) }.padding(vertical = 2.dp),
             )
         }
 
         Spacer(Modifier.height(14.dp))
         SectionLabel("外观")
-        StylePicker(data.uiStyle, vm::setUiStyle)
+        StylePicker(data.uiStyle, vm::setUiStyle, mode = theme, onModePick = { theme = it; vm.setTheme(it) })
         Spacer(Modifier.height(10.dp))
-        // 模式切换胶囊条：半透明玻璃底
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(p.chipBg.copy(alpha = if (p.dark) 0.55f else 0.55f)).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            listOf("跟随系统", "浅色", "深色").forEachIndexed { index, label ->
-                val on = when (theme) { "light" -> index == 1; "dark" -> index == 2; else -> index == 0 }
-                Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(50))
-                        .background(if (on) p.accent else Color.Transparent)
-                        .clickable {
-                            val mode = when (index) { 1 -> "light"; 2 -> "dark"; else -> "system" }
-                            theme = mode
-                            vm.setTheme(mode)
-                        }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(label, fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) p.onAccent else p.textDim)
-                }
-            }
-        }
 
         Spacer(Modifier.height(14.dp))
         SectionLabel("壁纸")
@@ -253,8 +242,8 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     Box(
                         Modifier.size(54.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(Brush.linearGradient(listOf(p.chipBg.copy(alpha = 0.90f), p.accentSoft.copy(alpha = 0.85f))))
-                            .border(1.dp, Color.White.copy(alpha = 0.70f), androidx.compose.foundation.shape.CircleShape)
+                            .background(p.surfaceAlt)
+                            .border(1.dp, p.line, androidx.compose.foundation.shape.CircleShape)
                             .clickable { pickWallpaper() },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -266,10 +255,10 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             })
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            cells.chunked(4).forEach { row ->
+            cells.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     row.forEach { (_, content) -> Box(Modifier.weight(1f)) { content() } }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -288,7 +277,7 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("紫霄校区", "学园校区").forEach { c ->
                     Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                        Modifier.weight(1f).heightIn(min = t.spacing.touch).clip(RoundedCornerShape(t.radii.medium))
                             .background(if (campus == c) p.accent else p.surfaceAlt)
                             .clickable { campus = c; vm.setCampus(c) }
                             .padding(vertical = 10.dp),
@@ -505,11 +494,11 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
 @Composable
 private fun WallpaperThumb(id: String, label: String, selected: Boolean, colors: List<Color>, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val p = PtuTheme.palette
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.heightIn(min = PtuTheme.tokens.spacing.touch)) {
         Box(
             Modifier.size(54.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                .background(Brush.linearGradient(colors))
-                .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else Color.White.copy(alpha = 0.70f), androidx.compose.foundation.shape.CircleShape)
+                .background(colors.firstOrNull() ?: p.surfaceAlt)
+                .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.line, androidx.compose.foundation.shape.CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -520,7 +509,7 @@ private fun WallpaperThumb(id: String, label: String, selected: Boolean, colors:
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text(label, fontSize = 10.sp, color = if (selected) p.accent else p.textDim, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+        Text(label, fontSize = 10.sp, color = if (selected) p.accent else p.textDim, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -528,7 +517,7 @@ private fun WallpaperThumb(id: String, label: String, selected: Boolean, colors:
 private fun MiniPill(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     val p = PtuTheme.palette
     Box(
-        Modifier.clip(RoundedCornerShape(50)).background(p.accentSoft)
+        Modifier.heightIn(min = PtuTheme.tokens.spacing.touch).clip(RoundedCornerShape(50)).background(p.accentSoft)
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
@@ -565,7 +554,7 @@ private fun AutoSyncCard(vm: AppViewModel) {
                 Text("学习通作业/考试、正方课表/考试、完美校园水电；仅在有网且电量不低时运行，重启后保持。", fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
             }
             Spacer(Modifier.width(8.dp))
-            androidx.compose.material3.Switch(
+            PtuSwitch(
                 checked = enabled,
                 onCheckedChange = { on ->
                     enabled = on
@@ -746,7 +735,7 @@ private fun RealtimeSyncCard(vm: AppViewModel) {
                 )
             }
             Spacer(Modifier.width(8.dp))
-            androidx.compose.material3.Switch(
+            PtuSwitch(
                 checked = on,
                 onCheckedChange = { v ->
                     on = v
@@ -758,14 +747,14 @@ private fun RealtimeSyncCard(vm: AppViewModel) {
         Spacer(Modifier.height(8.dp))
         Text("学习通 / 快递轮询间隔（秒）", fontSize = 12.sp, color = p.textDim)
         Spacer(Modifier.height(4.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(30, 60, 120, 300).forEach { s ->
                 val sel = baseSec == s
                 Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                Modifier.heightIn(min = PtuTheme.tokens.spacing.touch).clip(RoundedCornerShape(10.dp))
                         .background(if (sel) p.accent else p.surfaceAlt)
                         .clickable { baseSec = s; vm.setRealtimeIntervalSec(s); tick++ }
-                        .padding(vertical = 7.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("${s}s", fontSize = 12.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = if (sel) p.onAccent else p.text)

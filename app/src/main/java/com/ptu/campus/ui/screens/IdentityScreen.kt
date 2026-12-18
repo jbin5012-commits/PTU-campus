@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +24,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Nfc
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,9 +45,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ptu.campus.data.IdentityInfo
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.BarcodeView
+import com.ptu.campus.ui.EmptyState
 import com.ptu.campus.ui.FullscreenBarcode
 import com.ptu.campus.ui.OfficialLinkButton
+import com.ptu.campus.ui.PageHeader
 import com.ptu.campus.ui.PtuCard
+import com.ptu.campus.ui.PtuTextField
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.QrCodeView
 import com.ptu.campus.ui.SectionLabel
@@ -57,7 +64,13 @@ import kotlinx.coroutines.delay
 @Composable
 fun IdentityScreen(vm: AppViewModel, onBack: () -> Unit, startOnPayment: Boolean, onOpenNfc: () -> Unit = {}) {
     Column(Modifier.fillMaxSize()) {
-        TopBar(if (startOnPayment) "付款二维码" else "校园身份码", onBack = onBack)
+        PageHeader(
+            title = if (startOnPayment) "付款二维码" else "校园身份码",
+            eyebrow = if (startOnPayment) "PAYMENT CODE" else "CAMPUS IDENTITY",
+            subtitle = "本机保存码值，白底黑码全屏展示",
+            onBack = onBack,
+            modifier = Modifier.statusBarsPadding(),
+        )
         IdentityBody(vm = vm, initialOnPayment = startOnPayment, modifier = Modifier.weight(1f), onOpenNfc = onOpenNfc)
     }
 }
@@ -70,6 +83,7 @@ fun IdentityBody(
     onOpenNfc: () -> Unit = {},
 ) {
     val p = PtuTheme.palette
+    val t = PtuTheme.tokens
     val id = vm.data.identity
     var page by remember { mutableStateOf(if (initialOnPayment) 1 else 0) }
     var fullCode by remember { mutableStateOf<String?>(null) }
@@ -95,7 +109,7 @@ fun IdentityBody(
 
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp).padding(bottom = 110.dp),
+            .padding(horizontal = t.spacing.page).padding(bottom = 110.dp),
     ) {
         Segmented(
             options = listOf("校园身份码", "付款二维码"),
@@ -117,9 +131,9 @@ fun IdentityBody(
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(id.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text)
-                            Text("${id.studentNo} · ${id.college}", fontSize = 12.sp, color = p.textDim)
-                            Text("${id.major} ${id.className}", fontSize = 12.sp, color = p.textDim)
+                            Text(id.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text("${id.studentNo} · ${id.college}", fontSize = 12.sp, color = p.textDim, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text("${id.major} ${id.className}", fontSize = 12.sp, color = p.textDim, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -129,7 +143,7 @@ fun IdentityBody(
                     ) {
                         BarcodeView(value = campusCode, modifier = Modifier.fillMaxWidth().height(96.dp))
                         Spacer(Modifier.height(10.dp))
-                        Text(campusCode, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827), letterSpacing = 1.sp)
+                    Text(campusCode, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111827), letterSpacing = 1.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(10.dp))
                     Text("轻触卡片全屏显示条码", fontSize = 11.sp, color = p.textDim)
@@ -137,25 +151,19 @@ fun IdentityBody(
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = { fullCode = campusCode; fullLabel = "莆田学院 · 校园身份码" },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                 ) { Text("全屏显示身份码", fontSize = 14.sp) }
             } else {
                 PtuCard(Modifier.fillMaxWidth()) {
-                    Text("校园身份码未开通", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "把校园卡贴到手机背面（NFC 感应区），读卡即可把卡里存的码值写入本页并生成条码；卡内没有 NDEF 文本时，也可以读 UID 作为身份码。也可以手动录入官方渠道显示的码值。",
-                        fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
+                    EmptyState(
+                        title = "尚未绑定校园身份码",
+                        message = "读取校园卡、手环或另一台手机的 NFC 标签；也可在下方手动录入官方码值。",
+                        actionLabel = "NFC 读卡写入",
+                        onAction = onOpenNfc,
+                        icon = Icons.Outlined.Nfc,
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = onOpenNfc,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                    ) { Text("NFC 读卡写入身份码", fontSize = 13.sp) }
                 }
                 Spacer(Modifier.height(10.dp))
                 PtuCard(Modifier.fillMaxWidth()) {
@@ -199,7 +207,7 @@ fun IdentityBody(
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = { fullCode = payCode; fullLabel = "莆田学院 · 校内付款码" },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                     ) { Text("全屏显示付款码", fontSize = 14.sp) }
@@ -215,17 +223,17 @@ fun IdentityBody(
                             fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
                         )
                         Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { WanxiaoLauncher.open(ctx, WanxiaoDestination.CAMPUS_CODE) },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
                             ) { Text("打开完美校园校园码", fontSize = 13.sp) }
                             OutlinedButton(
                                 onClick = { showBind = true },
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
                             ) { Text("录入校园码", fontSize = 13.sp) }
                         }
                     }
@@ -252,17 +260,17 @@ fun IdentityBody(
                 fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onOpenNfc,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
                 ) { Text("NFC 读卡", fontSize = 13.sp) }
                 Button(
                     onClick = { showBind = true },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
                 ) { Text(if (id.loggedIn) "更新码值" else "录入官方码", fontSize = 13.sp) }
                 if (id.loggedIn) {
                     OutlinedButton(
@@ -271,7 +279,7 @@ fun IdentityBody(
                             vm.note("已解绑并清除本机保存的码值")
                         },
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
                     ) { Text("解绑并清除", fontSize = 13.sp) }
                 }
             }
@@ -317,34 +325,30 @@ private fun BindIdentityDialog(vm: AppViewModel, initial: IdentityInfo, onDismis
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("只填写你从学校官方渠道实际拿到的内容，留空的项不会显示。", fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
                 Spacer(Modifier.height(6.dp))
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("姓名") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                PtuTextField(value = name, onValueChange = { name = it }, label = "姓名")
                 Spacer(Modifier.height(6.dp))
-                Row {
-                    OutlinedTextField(value = studentNo, onValueChange = { studentNo = it }, label = { Text("学号") }, singleLine = true, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(6.dp))
-                    OutlinedTextField(value = college, onValueChange = { college = it }, label = { Text("学院") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
+                PtuTextField(value = studentNo, onValueChange = { studentNo = it }, label = "学号")
                 Spacer(Modifier.height(6.dp))
-                Row {
-                    OutlinedTextField(value = major, onValueChange = { major = it }, label = { Text("专业") }, singleLine = true, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(6.dp))
-                    OutlinedTextField(value = className, onValueChange = { className = it }, label = { Text("班级") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
+                PtuTextField(value = college, onValueChange = { college = it }, label = "学院")
                 Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
+                PtuTextField(value = major, onValueChange = { major = it }, label = "专业")
+                Spacer(Modifier.height(6.dp))
+                PtuTextField(value = className, onValueChange = { className = it }, label = "班级")
+                Spacer(Modifier.height(6.dp))
+                PtuTextField(
                     value = campusCode, onValueChange = { campusCode = it.filter { ch -> ch.code in 32..126 } },
-                    label = { Text("校园身份码（官方条码下方数字/字母）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = "校园身份码（官方条码下方数字/字母）",
                 )
                 Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
+                PtuTextField(
                     value = paymentCode, onValueChange = { paymentCode = it.trim() },
-                    label = { Text("付款二维码内容（可留空）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = "付款二维码内容（可留空）",
                 )
                 if (err.isNotEmpty()) { Spacer(Modifier.height(6.dp)); Text(err, fontSize = 12.sp, color = p.danger) }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(modifier = Modifier.heightIn(min = PtuTheme.tokens.spacing.touch), onClick = {
                 val c = campusCode.trim()
                 val pay = paymentCode.trim()
                 when {
@@ -367,6 +371,6 @@ private fun BindIdentityDialog(vm: AppViewModel, initial: IdentityInfo, onDismis
                 }
             }) { Text("保存", color = p.accent) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = p.textDim) } },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = PtuTheme.tokens.spacing.touch)) { Text("取消", color = p.textDim) } },
     )
 }

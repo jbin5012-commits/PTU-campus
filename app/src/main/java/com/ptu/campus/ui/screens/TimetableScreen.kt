@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -68,7 +69,10 @@ import androidx.compose.ui.unit.sp
 import com.ptu.campus.data.Course
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.InfoRow
+import com.ptu.campus.ui.EmptyState
+import com.ptu.campus.ui.PageHeader
 import com.ptu.campus.ui.PillChip
+import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.UserAvatar
@@ -81,8 +85,14 @@ private val TIME_COL = 40.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) -> Unit = {}) {
+fun TimetableScreen(
+    vm: AppViewModel,
+    onOpen: (Route) -> Unit,
+    onSelectTab: (Int) -> Unit = {},
+    onBack: (() -> Unit)? = null,
+) {
     val p = PtuTheme.palette
+    val t = PtuTheme.tokens
     val data = vm.data
     val today = LocalDate.now()
     val currentWeek = TimeUtils.currentWeek(data)
@@ -98,51 +108,39 @@ fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .padding(bottom = 16.dp)
+            .padding(bottom = t.spacing.md)
     ) {
-        // ---- header ----
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 与首页同一个 UserAvatar：头像 / 昵称变更后这里同步联动（点击跳「我的」换头像）。
-            UserAvatar(
-                name = data.nickname,
-                avatarUri = data.avatarUri,
-                size = 42.dp,
-                shape = RoundedCornerShape(13.dp),
-                ring = false,
-                onClick = { onSelectTab(5) },
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("课程", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text)
-                Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(p.accent))
-                    Spacer(Modifier.width(5.dp))
-                    Text("${today.monthValue}月${today.dayOfMonth}日 ${TimeUtils.dayPrefix(today)} · ${data.campus}", fontSize = 12.sp, color = p.textDim)
-                }
-            }
-            IconButton(onClick = { vm.setTheme(if (p.dark) "light" else "dark") }) {
-                Icon(
-                    if (p.dark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                    contentDescription = "深浅主题切换",
-                    tint = p.text,
+        PageHeader(
+            title = "课程表",
+            eyebrow = "WEEKLY TIMETABLE",
+            subtitle = "${today.monthValue}月${today.dayOfMonth}日 ${TimeUtils.dayPrefix(today)} · ${data.campus}",
+            onBack = onBack,
+            actions = {
+                UserAvatar(
+                    name = data.nickname,
+                    avatarUri = data.avatarUri,
+                    size = t.spacing.touch,
+                    ring = false,
+                    onClick = { onSelectTab(3) },
                 )
-            }
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(p.accent)
-                    .clickable { showSheet = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = "添加课程", tint = p.onAccent)
-            }
-        }
+                IconButton(
+                    onClick = { vm.setTheme(if (p.dark) "light" else "dark") },
+                    modifier = Modifier.size(t.spacing.touch),
+                ) {
+                    Icon(
+                        if (p.dark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                        contentDescription = "深浅主题切换",
+                        tint = p.text,
+                    )
+                }
+                IconButton(
+                    onClick = { showSheet = true },
+                    modifier = Modifier.size(t.spacing.touch).clip(CircleShape).background(p.accent),
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "课表操作", tint = p.onAccent)
+                }
+            },
+        )
 
         // ---- week bar ----
         Row(
@@ -211,15 +209,20 @@ fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int
         }
 
         if (data.courses.isEmpty()) {
-            com.ptu.campus.ui.PtuCard(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text("尚未导入课表", color = p.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(18.dp))
-                Button(onClick = { onOpen(Route.Jw) }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-                    Text("从教务系统同步")
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(onClick = { onOpen(Route.Import) }) { Text("从文件导入") }
-                    TextButton(onClick = { showAdd = true }) { Text("手动添加") }
+            PtuCard(Modifier.fillMaxWidth().padding(t.spacing.page), padding = PaddingValues(0.dp)) {
+                EmptyState(
+                    title = "尚未导入课表",
+                    message = "从教务系统同步，或使用导出文件、手动录入安排这一周。",
+                    actionLabel = "从教务系统同步",
+                    onAction = { onOpen(Route.Jw) },
+                    icon = Icons.Outlined.CalendarMonth,
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = t.spacing.md).padding(bottom = t.spacing.sm),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    TextButton(onClick = { onOpen(Route.Import) }, modifier = Modifier.heightIn(min = t.spacing.touch)) { Text("从文件导入") }
+                    TextButton(onClick = { showAdd = true }, modifier = Modifier.heightIn(min = t.spacing.touch)) { Text("手动添加") }
                 }
             }
         } else {

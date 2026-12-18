@@ -26,8 +26,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +56,7 @@ import com.ptu.campus.ui.GlassCard
 import com.ptu.campus.ui.GlassIconButton
 import com.ptu.campus.ui.ParcelIllustration
 import com.ptu.campus.ui.PtuCard
+import com.ptu.campus.ui.PtuTextField
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.SectionLabel
@@ -128,13 +127,12 @@ fun ExpressScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
         Spacer(Modifier.height(12.dp))
         PtuCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                PtuTextField(
                     value = keyword,
                     onValueChange = { keyword = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("输入取件码 / 单号后四位", fontSize = 13.sp) },
+                    placeholder = "输入取件码 / 单号后四位",
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
                 )
                 Spacer(Modifier.width(8.dp))
                 Button(
@@ -246,15 +244,6 @@ private fun TrackCard(vm: AppViewModel) {
     var phone by remember { mutableStateOf("") }
     var showHistory by remember { mutableStateOf(false) }
 
-    val inputColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = p.accent.copy(alpha = 0.70f),
-        unfocusedBorderColor = if (p.dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.90f),
-        focusedContainerColor = if (p.dark) p.surfaceAlt.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.72f),
-        unfocusedContainerColor = if (p.dark) p.surfaceAlt.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.60f),
-        focusedTextColor = p.text,
-        unfocusedTextColor = p.text,
-        cursorColor = p.accent,
-    )
 
     GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(16.dp, 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -262,24 +251,20 @@ private fun TrackCard(vm: AppViewModel) {
             Text("快递100 自动识别 · 判到达", fontSize = 10.sp, color = p.textDim)
         }
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
+        PtuTextField(
             value = number,
             onValueChange = { number = it.filter { ch -> ch.isLetterOrDigit() } },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("粘贴快递单号（如 7 开头的 15 位单号）", fontSize = 13.sp, color = p.textDim) },
+            placeholder = "粘贴快递单号（如 7 开头的 15 位单号）",
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = inputColors,
         )
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
+        PtuTextField(
             value = phone,
             onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(4) },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("收件人手机后四位（仅顺丰等需要，可空）", fontSize = 13.sp, color = p.textDim) },
+            placeholder = "收件人手机后四位（仅顺丰等需要，可空）",
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            colors = inputColors,
         )
         Spacer(Modifier.height(12.dp))
         GlassButton(
@@ -460,23 +445,21 @@ private fun KdAccountCard(vm: AppViewModel) {
             }
             LaunchedEffect(vm.syncStamp) { syncing = false }
         } else {
-            OutlinedTextField(
+            PtuTextField(
                 value = phone,
                 onValueChange = { phone = it.filter { ch -> ch.isDigit() }.take(11) },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("手机号（快递100 登录账号）", fontSize = 13.sp) },
+                placeholder = "手机号（快递100 登录账号）",
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
             )
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                PtuTextField(
                     value = imageCode,
                     onValueChange = { imageCode = it.filter { ch -> ch.isLetterOrDigit() }.take(6) },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("图形验证码", fontSize = 13.sp) },
+                    placeholder = "图形验证码",
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
                 )
                 Box(
                     Modifier.size(width = 96.dp, height = 44.dp).clip(RoundedCornerShape(10.dp)).background(p.surfaceAlt)
@@ -500,13 +483,12 @@ private fun KdAccountCard(vm: AppViewModel) {
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                PtuTextField(
                     value = smsCode,
                     onValueChange = { smsCode = it.filter { ch -> ch.isDigit() }.take(6) },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("短信验证码", fontSize = 13.sp) },
+                    placeholder = "短信验证码",
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
                 )
                 OutlinedButton(
                     onClick = { sendSms() },
@@ -634,11 +616,11 @@ private fun AddParcelDialog(onDismiss: () -> Unit, onSave: (Parcel) -> Unit) {
         title = { Text("添加包裹", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(tracking, { tracking = it }, label = { Text("快递单号", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                PtuTextField(tracking, { tracking = it }, label = "快递单号", singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(code, { code = it }, label = { Text("取件码（如 1-1-1001）", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                PtuTextField(code, { code = it }, label = "取件码（如 1-1-1001）", singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(station, { station = it }, label = { Text("驿站 / 站点", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                PtuTextField(station, { station = it }, label = "驿站 / 站点", singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 Text("平台", fontSize = 11.sp, color = p.textDim)
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

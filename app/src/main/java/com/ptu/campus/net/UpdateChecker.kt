@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -100,8 +101,14 @@ object UpdateChecker {
         // 去掉预发布/构建元数据（如 1.1.0-beta.1）
         val core = v.substringBefore('-').substringBefore('+').trim()
         if (core.isBlank()) return null
-        return core.split('.').mapNotNull { it.trim().toIntOrNull() }
-            .takeIf { it.isNotEmpty() && it.size <= 4 }
+        val parts = core.split('.')
+        if (parts.isEmpty() || parts.size > 4) return null
+        return parts.map { part ->
+            val segment = part.trim()
+            // 任一段为空、含非数字或溢出，都让整个版本失效，不能丢段后继续比较。
+            if (segment.isEmpty() || segment.any { !it.isDigit() }) return null
+            segment.toIntOrNull() ?: return null
+        }
     }
 
     /** 候选版本是否比当前版本更新。 */
@@ -303,52 +310,95 @@ object UpdateChecker {
         downloader: ApkDownloader,
         url: String,
         onProgress: (Float) -> Unit,
+    ): DownloadResult = downloadDetailedInternal(downloader, url, expectedSize = null, onProgress)
+
+    /** 下载已知 Release；服务端未提供或提前截断 Content-Length 时也必须与声明大小一致。 */
+    suspend fun downloadDetailed(
+        downloader: ApkDownloader,
+        info: ReleaseInfo,
+        onProgress: (Float) -> Unit,
+    ): DownloadResult = downloadDetailedInternal(
+        downloader,
+        info.apkUrl,
+        expectedSize = info.apkSize.takeIf { it > 0L },
+        onProgress,
+    )
+
+    private suspend fun downloadDetailedInternal(
+        downloader: ApkDownloader,
+        url: String,
+        expectedSize: Long?,
+        onProgress: (Float) -> Unit,
     ): DownloadResult {
         return try {
-            withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 ensureActive()
+                if (downloader.cancelled) return@withContext DownloadResult.Cancelled
                 val req = Request.Builder().url(url).get().build()
                 http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         onProgress(-1f)
                         return@withContext DownloadResult.Failed("下载服务器返回 HTTP ${resp.code}")
                     }
-                    val total = resp.body?.contentLength() ?: -1L
-                    val input = resp.body?.byteStream()
+                    val body = resp.body
                         ?: return@withContext DownloadResult.Failed("下载响应为空")
-                    val out = FileOutputStream(downloader.target)
-                    try {
-                        val buf = ByteArray(8192)
+                    val total = body.contentLength().takeIf { it > 0L } ?: expectedSize ?: -1L
+                    body.byteStream().use { input ->
+                        val header = ByteArray(4)
+                        var headerSize = 0
                         var read = 0L
-                        while (true) {
-                            if (downloader.cancelled) {
-                                out.close()
-                                downloader.target.delete()
-                                return@withContext DownloadResult.Cancelled
+                        FileOutputStream(downloader.target).use { out ->
+                            val buf = ByteArray(8192)
+                            while (true) {
+                                if (downloader.cancelled) return@withContext DownloadResult.Cancelled
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                if (n == 0) continue
+                                val headerBytes = minOf(n, header.size - headerSize)
+                                if (headerBytes > 0) {
+                                    buf.copyInto(header, destinationOffset = headerSize, endIndex = headerBytes)
+                                    headerSize += headerBytes
+                                }
+                                out.write(buf, 0, n)
+                                read += n
+                                if (expectedSize != null && read > expectedSize) {
+                                    return@withContext DownloadResult.Failed(
+                                        "APK 大小不匹配：期望 $expectedSize 字节，实际超过 $read 字节",
+                                    )
+                                }
+                                if (total > 0L) onProgress(read * 100f / total) else onProgress(-1f)
                             }
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
-                            read += n
-                            if (total > 0) onProgress(read * 100f / total) else onProgress(-1f)
+                            out.flush()
                         }
-                        out.flush()
-                        out.close()
-                        DownloadResult.Success
-                    } catch (e: Exception) {
-                        runCatching { out.close() }
-                        downloader.target.delete()
-                        DownloadResult.Failed("下载中断：${e.message ?: e.javaClass.simpleName}")
-                    } finally {
-                        runCatching { input.close() }
+                        when {
+                            downloader.cancelled -> DownloadResult.Cancelled
+                            read == 0L -> DownloadResult.Failed("下载响应为空")
+                            expectedSize != null && read != expectedSize -> DownloadResult.Failed(
+                                "APK 大小不匹配：期望 $expectedSize 字节，实际 $read 字节",
+                            )
+                            !hasZipMagic(header, headerSize) ->
+                                DownloadResult.Failed("下载内容不是有效的 APK/ZIP 文件")
+                            else -> DownloadResult.Success
+                        }
                     }
                 }
             }
+            if (result !is DownloadResult.Success) runCatching { downloader.target.delete() }
+            if (downloader.cancelled) DownloadResult.Cancelled else result
         } catch (e: Exception) {
             runCatching { downloader.target.delete() }
-            if (downloader.cancelled) DownloadResult.Cancelled
-            else DownloadResult.Failed("下载失败：${e.message ?: e.javaClass.simpleName}")
+            when {
+                downloader.cancelled || e is CancellationException -> DownloadResult.Cancelled
+                else -> DownloadResult.Failed("下载失败：${e.message ?: e.javaClass.simpleName}")
+            }
         }
+    }
+
+    private fun hasZipMagic(header: ByteArray, size: Int): Boolean {
+        if (size < 4 || header[0] != 0x50.toByte() || header[1] != 0x4b.toByte()) return false
+        return (header[2] == 3.toByte() && header[3] == 4.toByte()) ||
+            (header[2] == 5.toByte() && header[3] == 6.toByte()) ||
+            (header[2] == 7.toByte() && header[3] == 8.toByte())
     }
 
     fun openReleasesPage(ctx: Context): Boolean = runCatching {
