@@ -1,6 +1,6 @@
 > ## 💬 QQ 交流群：**586395070**
 >
-> 使用问题、功能建议、Bug 反馈都欢迎进群交流。进群请备注「PTU」+ 你的问题或建议。
+> 使用问题、功能建议、Bug 反馈都欢迎进群交流.
 >
 > 📥 最新版下载：[GitHub Releases](https://github.com/jbin5012-commits/PTU-campus/releases/latest)
 
