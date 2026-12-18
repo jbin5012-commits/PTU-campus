@@ -51,6 +51,7 @@ data class CpdailySnapshot(
 object CpdailyManager {
     private const val TAG = "Cpdaily"
     private const val TTL_MS = 8000L
+    private const val SMS_RESEND_MS = 60_000L
     private val _ui = MutableStateFlow(CpdailyUiState())
     val ui: StateFlow<CpdailyUiState> = _ui.asStateFlow()
 
@@ -60,6 +61,8 @@ object CpdailyManager {
     @Volatile private var client: CpdailyClient? = null
     private var loginSession: CpdailyLoginSession? = null
     private val cycleMutex = Mutex()
+    /** 图形码、密码提交、短信发送与短信登录共用一把门闩：禁止并发 prepare 和重复提交。 */
+    private val loginMutex = Mutex()
     @Volatile private var lastSnapshot: CpdailySnapshot? = null
     @Volatile private var wasInWindow = false
 
@@ -195,11 +198,23 @@ object CpdailyManager {
         synchronized(this) {
             val cur = client
             if (cur != null && cur.cookie == cfg.cookie) return cur
+            var issuedCookie = cfg.cookie
             val c = CpdailyClient(cfg) { newCookie ->
                 // CAS 每次响应都可能续签 MOD_AUTH_CAS：立即写回，下次冷启动直接用新鲜值。
-                val updated = store.updateConfig { it.copy(cookie = newCookie) }
+                // 只接受从本客户端最近一次已保存 Cookie 续签的结果。若用户已通过短信/Cookie
+                // 登录换成新会话，旧客户端稍后返回的响应不得覆盖新凭据。
+                var accepted = false
+                val updated = synchronized(this) {
+                    store.updateConfig { saved ->
+                        if (canAcceptCookieRenewal(saved.cookie, issuedCookie, newCookie)) {
+                            issuedCookie = newCookie
+                            accepted = true
+                            saved.copy(cookie = newCookie)
+                        } else saved
+                    }
+                }
                 _ui.update { it.copy(config = updated) }
-                Log.d(TAG, "cookie 续签已写回（${newCookie.length} 字符）")
+                if (accepted) Log.d(TAG, "cookie 续签已写回（${newCookie.length} 字符）")
             }
             client = c
             return c
@@ -210,8 +225,124 @@ object CpdailyManager {
         synchronized(this) { client = null }
     }
 
-    // ------------------------------------------------------------------ 登录：IAP 密码 + 图形验证码
-    suspend fun login(usernameRaw: String, passwordRaw: String, captchaRaw: String): CpdailyLoginOutcome =
+    // ------------------------------------------------------------------ 登录：短信验证码（主）/ IAP 图形码（备用）
+    private fun loginBusyOutcome(): CpdailyLoginOutcome {
+        val msg = "正在登录或获取验证码，请稍候"
+        _ui.update { it.copy(message = msg) }
+        return CpdailyLoginOutcome(false, message = msg)
+    }
+
+    private fun smsFailure(e: Exception, prefix: String): String =
+        if (e is CpdailyLoginException) e.message ?: prefix else "$prefix：${e.message ?: e.javaClass.simpleName}"
+
+    /** 发送短信验证码；只有服务端确认受理后才开始 60 秒重发冷却。 */
+    suspend fun sendSmsCode(phoneRaw: String): CpdailyLoginOutcome {
+        ensure()
+        if (!loginMutex.tryLock()) return loginBusyOutcome()
+        return try {
+            withContext(Dispatchers.IO) {
+                val now = System.currentTimeMillis()
+                val wait = _ui.value.smsCooldownUntil - now
+                if (wait > 0) {
+                    val msg = "请在 ${(wait + 999) / 1000} 秒后重发验证码"
+                    _ui.update { it.copy(message = msg) }
+                    return@withContext CpdailyLoginOutcome(false, message = msg)
+                }
+                _ui.update { it.copy(smsBusy = true, message = "正在发送短信验证码…") }
+                try {
+                    val phone = phoneRaw.trim()
+                    CpdailySmsSession(store.config()).sendCode(phone)
+                    val deadline = System.currentTimeMillis() + SMS_RESEND_MS
+                    val msg = "验证码已发送至 ${CpdailySmsSession.maskPhone(phone)}，请查收短信"
+                    _ui.update { it.copy(smsCooldownUntil = deadline, message = msg) }
+                    CpdailyLoginOutcome(true, message = msg)
+                } catch (e: CpdailyLoginException) {
+                    val msg = smsFailure(e, "发送验证码失败")
+                    _ui.update { it.copy(message = msg) }
+                    CpdailyLoginOutcome(false, message = msg)
+                } catch (e: Exception) {
+                    val msg = smsFailure(e, "发送验证码失败")
+                    _ui.update { it.copy(message = msg) }
+                    CpdailyLoginOutcome(false, message = msg)
+                } finally {
+                    _ui.update { it.copy(smsBusy = false) }
+                }
+            }
+        } finally {
+            loginMutex.unlock()
+        }
+    }
+
+    /**
+     * 手机号 + 短信验证码登录。验证通过 → 换 MOD_AUTH_CAS → commit 写盘 → 替换内存客户端。
+     * 手机号作为账号保存；清除旧的 IAP 密码密文，避免下次退化成已失效的密码自动重登。
+     */
+    suspend fun loginBySms(phoneRaw: String, codeRaw: String): CpdailyLoginOutcome {
+        ensure()
+        if (!loginMutex.tryLock()) return loginBusyOutcome()
+        return try {
+            withContext(Dispatchers.IO) {
+                _ui.update { it.copy(loginBusy = true, message = "正在校验短信验证码…") }
+                try {
+                    val phone = phoneRaw.trim()
+                    val session = CpdailySmsSession(store.config())
+                    val result = session.login(phone, codeRaw.trim())
+                    val updated = try {
+                        store.updateConfigDurably {
+                            it.copy(
+                                username = phone,
+                                passwordEnc = "",
+                                cookie = result.cookie,
+                                tenantId = session.tenantId.ifBlank { it.tenantId },
+                            )
+                        }
+                    } catch (e: Exception) {
+                        // commit 失败时不能把未落盘的状态宣传为已保存；重置客户端以重新读取实际配置。
+                        resetClient()
+                        val msg = e.message ?: "保存登录 Cookie 失败，请重试"
+                        _ui.update { it.copy(config = store.config(), alive = null, authText = "登录成功，但 Cookie 未保存", message = msg) }
+                        return@withContext CpdailyLoginOutcome(false, message = msg)
+                    }
+                    loginSession = null
+                    resetClient()
+                    val msg = "登录成功，Cookie 已自动保存"
+                    _ui.update {
+                        it.copy(
+                            config = updated, captcha = null, alive = true, authText = "短信登录成功 · Cookie 已保存",
+                            tasks = emptyList(), smsCooldownUntil = 0L, message = msg,
+                        )
+                    }
+                    Log.i(TAG, "短信登录成功，Cookie 已持久化（${result.cookie.length} 字符）")
+                    CpdailyLoginOutcome(true, message = msg)
+                } catch (e: CpdailyLoginException) {
+                    val msg = smsFailure(e, "短信登录失败")
+                    _ui.update { it.copy(message = msg) }
+                    CpdailyLoginOutcome(false, message = msg)
+                } catch (e: Exception) {
+                    val msg = smsFailure(e, "短信登录失败")
+                    _ui.update { it.copy(message = msg) }
+                    CpdailyLoginOutcome(false, message = msg)
+                } finally {
+                    _ui.update { it.copy(loginBusy = false) }
+                }
+            }
+        } finally {
+            loginMutex.unlock()
+        }
+    }
+
+    /** 备用：IAP 密码 + 图形验证码。串行入口避免连点发起多个并行 prepare。 */
+    suspend fun login(usernameRaw: String, passwordRaw: String, captchaRaw: String): CpdailyLoginOutcome {
+        ensure()
+        if (!loginMutex.tryLock()) return loginBusyOutcome()
+        return try {
+            loginSerial(usernameRaw, passwordRaw, captchaRaw)
+        } finally {
+            loginMutex.unlock()
+        }
+    }
+
+    private suspend fun loginSerial(usernameRaw: String, passwordRaw: String, captchaRaw: String): CpdailyLoginOutcome =
         withContext(Dispatchers.IO) {
             ensure()
             val username = usernameRaw.trim()
@@ -238,7 +369,7 @@ object CpdailyManager {
                     return@withContext CpdailyLoginOutcome(false, needCaptcha = true, message = "请输入图形验证码")
                 }
                 val (cookie, tenant) = session.submit(password, captchaRaw)
-                val updated = store.updateConfig {
+                val updated = store.updateConfigDurably {
                     it.copy(
                         username = username,
                         passwordEnc = Crypto.encrypt(password),
@@ -251,7 +382,7 @@ object CpdailyManager {
                 _ui.update {
                     it.copy(
                         config = updated, captcha = null, alive = true, authText = "登录态有效",
-                        tasks = emptyList(), message = "登录成功，cookie 已保存",
+                        tasks = emptyList(), smsCooldownUntil = 0L, message = "登录成功，cookie 已自动保存",
                     )
                 }
                 CpdailyLoginOutcome(true, message = "登录成功")
@@ -259,26 +390,38 @@ object CpdailyManager {
                 loginSession = null
                 var newCaptcha: CpdailyCaptcha? = null
                 var need = false
-                if (e.reasonCode in setOf("CAPTCHA_NOTMATCH", "LT_NOTMATCH", "FAIL_UPNOTMATCH")) {
+                var refreshError = ""
+                val shouldReplace = e.reasonCode in setOf("CAPTCHA_NOTMATCH", "LT_NOTMATCH")
+                if (shouldReplace) {
                     try {
                         val s = CpdailyLoginSession(store.config(), username)
                         val ch = s.prepare()
                         loginSession = s
                         newCaptcha = ch.captcha
                         need = ch.needCaptcha
-                    } catch (_: Exception) {
+                    } catch (refresh: Exception) {
+                        // 自动换图只尝试一次并保留真正的错误原因；不递归、不在后台继续狂刷图形码。
+                        refreshError = refresh.message ?: "网络或接口异常"
                     }
                 }
-                val msg = when (e.reasonCode) {
-                    "CAPTCHA_NOTMATCH" -> "验证码错误或已过期，已换新图"
-                    "LT_NOTMATCH" -> "登录会话已过期，已换新图"
-                    "FAIL_UPNOTMATCH" -> "用户名或密码不对"
+                val base = when (e.reasonCode) {
+                    "CAPTCHA_NOTMATCH" -> "图形验证码错误或已过期"
+                    "LT_NOTMATCH" -> "登录会话已过期"
+                    "FAIL_UPNOTMATCH" -> "用户名或密码不对，可改用短信验证码登录"
                     else -> e.message ?: "登录失败"
+                }
+                val msg = when {
+                    !shouldReplace -> base
+                    refreshError.isNotEmpty() -> "$base；自动换图失败：$refreshError。请点「换一张」重试"
+                    newCaptcha != null -> "$base，已换新图"
+                    need -> "$base，但没取到新的图形码，请点「换一张」重试"
+                    else -> "$base，已重新检测登录方式，请再试一次"
                 }
                 _ui.update { it.copy(captcha = newCaptcha, message = msg) }
                 CpdailyLoginOutcome(false, need, msg)
             } catch (e: Exception) {
                 loginSession = null
+                resetClient()
                 val msg = "登录失败：${e.message ?: e.javaClass.simpleName}"
                 _ui.update { it.copy(message = msg) }
                 CpdailyLoginOutcome(false, message = msg)
@@ -287,8 +430,18 @@ object CpdailyManager {
             }
         }
 
-    /** 主动换一张图形验证码（作废旧 lt）。 */
-    suspend fun refreshCaptcha(usernameRaw: String): CpdailyLoginOutcome = withContext(Dispatchers.IO) {
+    /** 主动换一张图形验证码（作废旧 lt）；一次只允许一个请求在途。 */
+    suspend fun refreshCaptcha(usernameRaw: String): CpdailyLoginOutcome {
+        ensure()
+        if (!loginMutex.tryLock()) return loginBusyOutcome()
+        return try {
+            refreshCaptchaSerial(usernameRaw)
+        } finally {
+            loginMutex.unlock()
+        }
+    }
+
+    private suspend fun refreshCaptchaSerial(usernameRaw: String): CpdailyLoginOutcome = withContext(Dispatchers.IO) {
         ensure()
         val username = usernameRaw.trim()
         if (username.isEmpty()) return@withContext CpdailyLoginOutcome(false, message = "先填手机号/学号")
@@ -308,7 +461,7 @@ object CpdailyManager {
         }
     }
 
-    /** 自动重登：仅当服务端这次不要求图形验证码时可行；需要验证码则等用户到模块里登录。 */
+    /** 旧 IAP 账号的自动重登仅当无需图形码时可行；短信登录已清除旧密码密文，不会走这里。 */
     private fun tryAutoRelogin(cfg: CpdailyConfig): Boolean {
         val pwd = runCatching { Crypto.decrypt(cfg.passwordEnc) }.getOrDefault("")
         if (cfg.username.isBlank() || pwd.isBlank()) return false
@@ -320,7 +473,7 @@ object CpdailyManager {
                 return false
             }
             val (cookie, tenant) = s.submit(pwd, "")
-            val updated = store.updateConfig {
+            val updated = store.updateConfigDurably {
                 it.copy(cookie = cookie, tenantId = tenant.tenantId.ifBlank { it.tenantId })
             }
             resetClient()

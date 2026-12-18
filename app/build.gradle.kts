@@ -31,8 +31,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // CI 用运行编号递增，保证每次发布都能升级安装。
-        versionCode = (providers.gradleProperty("versionCode").orNull ?: "5").toInt()
-        versionName = providers.gradleProperty("versionName").orNull ?: "1.4.0"
+        versionCode = (providers.gradleProperty("versionCode").orNull ?: "6").toInt()
+        versionName = providers.gradleProperty("versionName").orNull ?: "1.5.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -100,6 +100,7 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.77")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     // 单测在 JVM 上跑；用 org.json 替代 Android.jar 里的 stub，实现真实解析。
     testImplementation("org.json:json:20240303")
 }

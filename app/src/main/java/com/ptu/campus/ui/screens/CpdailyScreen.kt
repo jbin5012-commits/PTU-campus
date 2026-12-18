@@ -68,6 +68,7 @@ import com.ptu.campus.cpdaily.CpdailyHistoryEntry
 import com.ptu.campus.cpdaily.CpdailyManager
 import com.ptu.campus.cpdaily.CpdailyPhotoInfo
 import com.ptu.campus.cpdaily.CpdailyProtocol
+import com.ptu.campus.cpdaily.CpdailySmsSession
 import com.ptu.campus.cpdaily.CpdailyTaskRow
 import com.ptu.campus.cpdaily.CpdailyUiState
 import com.ptu.campus.ui.CpdailyViewModel
@@ -84,14 +85,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 今日校园 · 自动查寝模块（v1.4.0）。
- * 凭据登录 / 手动 Cookie → 今日查寝任务 → 照片池 → 自动调度 → 历史记录。
+ * 今日校园 · 自动查寝模块（v1.5.0）。
+ * 短信验证码登录（主）/ 图形码或手动 Cookie（备用）→ 自动保存 → 今日查寝任务 → 照片池 → 自动调度。
  *
- * v1.4 交互 / 性能优化：
- *  - 顶栏固定、内容改 LazyColumn：任务、照片、历史按需组合与回收，长列表不再一次性全部测量布局；
- *  - 下次唤醒倒计时每秒刷新，不再停在进入页面那一刻；
- *  - 数字输入统一走数字键盘，账号表单支持 IME Next / Done 连续填写；
- *  - 调度参数错误就地红字提示；缩略图走 LruCache，滚动回来不重复解码。
+ * v1.5：短信登录验证通过后自动持久化 Cookie；图形码请求串行、失败只换图一次，
+ * 旧 IAP 登录与手动 Cookie 收进「其他登录方式」作为备用。
  */
 @Composable
 fun CpdailyScreen(onBack: () -> Unit) {
@@ -122,7 +120,7 @@ fun CpdailyScreen(onBack: () -> Unit) {
             Box(
                 Modifier.padding(end = 8.dp).clip(RoundedCornerShape(50)).background(p.accentSoft)
                     .padding(horizontal = 9.dp, vertical = 4.dp),
-            ) { Text("v1.4", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.accent) }
+            ) { Text("v1.5", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.accent) }
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
@@ -131,7 +129,7 @@ fun CpdailyScreen(onBack: () -> Unit) {
         ) {
             item(key = "intro") {
                 Text(
-                    "莆田学院 · 今日校园查寝签到。自动发现当天任务、取围栏坐标、上传照片并提交 first_v4 加密表单；cookie 由 CAS 续签自动写回。",
+                    "莆田学院 · 今日校园查寝签到。短信验证码登录后自动保存 Cookie，再自动发现当天任务、取围栏坐标、上传照片并提交 first_v4 加密表单；Cookie 由 CAS 续签自动写回。",
                     fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
                 )
             }
@@ -154,14 +152,14 @@ fun CpdailyScreen(onBack: () -> Unit) {
                 item(key = "tasks-empty") { EmptyTasksCard(ui.config.cookie.isBlank()) }
             } else {
                 items(tasks, key = { it.wid + '|' + it.signWid }) { t ->
-                    TaskRowCard(t, ui.busy || ui.loginBusy, onSign = { cvm.signNow(t.wid) })
+                    TaskRowCard(t, ui.busy || ui.loginBusy || ui.smsBusy, onSign = { cvm.signNow(t.wid) })
                 }
             }
             item(key = "photos") { PhotoPoolCard(ui, cvm, onPick = { pickPhoto.launch(arrayOf("image/*")) }) }
             item(key = "history") { HistoryCard(ui) }
             item(key = "footer") {
                 Text(
-                    "PTU v1.4.0 · 今日校园模块 · 协议来自 cpl-sign（first_v4 / AES-128-CBC + DES-CBC）",
+                    "PTU v1.5.0 · 今日校园模块 · 短信验证码登录 / 自动保存 Cookie · first_v4 加密签到",
                     fontSize = 10.5.sp, color = p.textDim, modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -274,7 +272,7 @@ private fun StatusCard(ui: CpdailyUiState, onRefresh: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Button(
-                onClick = onRefresh, enabled = !ui.busy && !ui.loginBusy,
+                onClick = onRefresh, enabled = !ui.busy && !ui.loginBusy && !ui.smsBusy,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
             ) { Text(if (ui.busy) "执行中…" else "刷新任务", fontSize = 13.sp) }
@@ -293,101 +291,176 @@ private fun AccountCard(ui: CpdailyUiState, cvm: CpdailyViewModel) {
     val p = PtuTheme.palette
     val cfg = ui.config
     val focus = LocalFocusManager.current
+    var phone by remember(cfg.username) {
+        mutableStateOf(if (CpdailySmsSession.isPhoneValid(cfg.username)) cfg.username else "")
+    }
+    var smsCode by remember { mutableStateOf("") }
+    var showFallback by remember { mutableStateOf(false) }
     var username by remember(cfg.username) { mutableStateOf(cfg.username) }
     var password by remember(cfg.username, cfg.passwordEnc) { mutableStateOf(CpdailyManager.decryptPassword()) }
     var userId by remember(cfg.userId) { mutableStateOf(cfg.userId) }
     var captchaText by remember { mutableStateOf("") }
     var cookieInput by remember { mutableStateOf("") }
     LaunchedEffect(ui.captcha) { captchaText = "" }
+    LaunchedEffect(cfg.cookie) { smsCode = ""; captchaText = "" }
+    val authBusy = ui.loginBusy || ui.smsBusy
+    val phoneOk = CpdailySmsSession.isPhoneValid(phone)
+    val smsLeft = rememberCountdown(ui.smsCooldownUntil)
 
     PtuCard(Modifier.fillMaxWidth()) {
         Text("账号与登录", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
         Spacer(Modifier.height(2.dp))
-        Text("学校统一身份认证（IAP）密码登录，或从手机抓包粘贴 MOD_AUTH_CAS。", fontSize = 11.5.sp, color = p.textDim)
-        Spacer(Modifier.height(8.dp))
+        Text("使用今日校园 App 的手机号 + 短信验证码登录。验证通过后自动保存登录态，下次启动无需重新登录。", fontSize = 11.5.sp, color = p.textDim, lineHeight = 17.sp)
+        Spacer(Modifier.height(10.dp))
         OutlinedTextField(
-            value = username, onValueChange = { username = it }, label = { Text("手机号 / 学号") },
-            singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-        )
-        Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
-            value = password, onValueChange = { password = it }, label = { Text("统一身份认证密码") },
-            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            value = phone,
+            onValueChange = { phone = it.filter(Char::isDigit).take(11) },
+            label = { Text("手机号") },
+            singleLine = true,
+            enabled = !authBusy,
             modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
         )
         Spacer(Modifier.height(6.dp))
-        OutlinedTextField(
-            value = userId, onValueChange = { userId = it }, label = { Text("学号 / userId（可选，设备指纹用）") },
-            singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-        )
-        Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                onClick = { cvm.login(username, password, captchaText) },
-                enabled = !ui.loginBusy,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-            ) { Text(if (ui.loginBusy) "登录中…" else "保存并登录", fontSize = 13.sp) }
+            OutlinedTextField(
+                value = smsCode,
+                onValueChange = { smsCode = it.filter(Char::isDigit).take(8) },
+                label = { Text("短信验证码") },
+                singleLine = true,
+                enabled = !authBusy,
+                modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+            )
             Spacer(Modifier.width(8.dp))
             OutlinedButton(
-                onClick = { cvm.saveAccount(username, password, userId) },
-                enabled = !ui.loginBusy, shape = RoundedCornerShape(12.dp),
-            ) { Text("仅保存账号", fontSize = 13.sp) }
-        }
-        val cap = ui.captcha
-        if (cap != null) {
-            Spacer(Modifier.height(10.dp))
-            Text("图形验证码（点图片换一张）", fontSize = 12.sp, color = p.textDim)
-            Spacer(Modifier.height(5.dp))
-            val bmp = remember(cap) {
-                runCatching { BitmapFactory.decodeByteArray(cap.bytes, 0, cap.bytes.size)?.asImageBitmap() }.getOrNull()
+                onClick = { cvm.sendSmsCode(phone) },
+                enabled = phoneOk && !authBusy && smsLeft <= 0L,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    when {
+                        ui.smsBusy -> "发送中…"
+                        smsLeft > 0L -> "${(smsLeft + 999L) / 1000L} 秒后重发"
+                        else -> "获取验证码"
+                    },
+                    fontSize = 12.sp, maxLines = 1,
+                )
             }
-            if (bmp != null) {
-                Box(
-                    Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, p.line, RoundedCornerShape(10.dp))
-                        .clickable { cvm.refreshCaptcha(username) },
-                ) { Image(bmp, contentDescription = "图形验证码，点击刷新", contentScale = ContentScale.Fit, modifier = Modifier.height(58.dp)) }
-            } else {
-                Text("验证码图解码失败，点右侧重取", fontSize = 11.sp, color = p.amber)
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = { cvm.loginBySms(phone, smsCode) },
+            enabled = phoneOk && smsCode.isNotBlank() && !authBusy,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+        ) { Text(if (ui.loginBusy) "验证中…" else "验证并登录", fontSize = 13.sp) }
+        Spacer(Modifier.height(4.dp))
+        Text("登录成功后自动保存 Cookie；无需输入统一身份认证密码。", fontSize = 10.5.sp, color = p.textDim, lineHeight = 15.sp)
+
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = { showFallback = !showFallback }) {
+            Text(if (showFallback) "收起备用登录方式" else "其他登录方式（图形验证码 / 手动 Cookie）", fontSize = 12.sp)
+        }
+        if (showFallback) {
+            Spacer(Modifier.height(2.dp))
+            Text("备用 · 学校统一身份认证（IAP）", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+            Spacer(Modifier.height(5.dp))
+            OutlinedTextField(
+                value = username, onValueChange = { username = it }, label = { Text("学号 / 统一身份认证账号") },
+                singleLine = true, enabled = !authBusy, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = password, onValueChange = { password = it }, label = { Text("统一身份认证密码") },
+                singleLine = true, enabled = !authBusy, visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = userId, onValueChange = { userId = it }, label = { Text("学号 / userId（可选，设备指纹用）") },
+                singleLine = true, enabled = !authBusy, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { cvm.login(username, password, captchaText) },
+                    enabled = !authBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                ) { Text(if (ui.loginBusy) "登录中…" else "保存并登录", fontSize = 13.sp) }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = { cvm.saveAccount(username, password, userId) },
+                    enabled = !authBusy, shape = RoundedCornerShape(12.dp),
+                ) { Text("仅保存账号", fontSize = 13.sp) }
+            }
+            val cap = ui.captcha
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (cap == null) "图形验证码（点下方「获取验证码」；不需要时可直接点上方「保存并登录」）"
+                else "图形验证码（点图片或「换一张」）",
+                fontSize = 12.sp, color = p.textDim,
+            )
+            if (cap != null) {
+                Spacer(Modifier.height(5.dp))
+                val bmp = remember(cap) {
+                    runCatching { BitmapFactory.decodeByteArray(cap.bytes, 0, cap.bytes.size)?.asImageBitmap() }.getOrNull()
+                }
+                if (bmp != null) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(10.dp)).border(1.dp, p.line, RoundedCornerShape(10.dp))
+                            .clickable(enabled = !authBusy) { cvm.refreshCaptcha(username) },
+                    ) { Image(bmp, contentDescription = "图形验证码，点击刷新", contentScale = ContentScale.Fit, modifier = Modifier.height(58.dp)) }
+                } else {
+                    Text("验证码图解码失败，请点「换一张」重取", fontSize = 11.sp, color = p.amber)
+                }
             }
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
-                    value = captchaText, onValueChange = { captchaText = it }, label = { Text("图中字符") },
-                    singleLine = true, modifier = Modifier.weight(1f),
+                    value = captchaText, onValueChange = { captchaText = it },
+                    label = { Text(if (cap == null) "图中字符（如需验证码）" else "图中字符") },
+                    singleLine = true, enabled = !authBusy, modifier = Modifier.weight(1f),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                 )
                 Spacer(Modifier.width(6.dp))
-                TextButton(onClick = { cvm.refreshCaptcha(username) }, enabled = !ui.loginBusy) { Text("换一张", fontSize = 12.sp) }
+                TextButton(
+                    onClick = { cvm.refreshCaptcha(username) },
+                    enabled = !authBusy && username.isNotBlank(),
+                ) {
+                    Text(if (ui.loginBusy) "获取中…" else if (cap == null) "获取验证码" else "换一张", fontSize = 12.sp)
+                }
             }
-            Text("填完验证码后再点上面的「保存并登录」。", fontSize = 11.sp, color = p.textDim)
-        }
-        Spacer(Modifier.height(12.dp))
-        Text("或手动 Cookie", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-        Spacer(Modifier.height(4.dp))
-        OutlinedTextField(
-            value = cookieInput, onValueChange = { cookieInput = it },
-            label = { Text("MOD_AUTH_CAS=…（手机抓包签到页请求头）") },
-            minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(
-                onClick = { cvm.saveCookie(cookieInput); cookieInput = "" },
-                enabled = cookieInput.isNotBlank(), shape = RoundedCornerShape(12.dp),
-            ) { Text("应用 Cookie", fontSize = 13.sp) }
-            Spacer(Modifier.width(8.dp))
-            TextButton(onClick = { cvm.saveCookie("") }) { Text("清除 Cookie", fontSize = 12.sp, color = p.textDim) }
-            Spacer(Modifier.weight(1f))
-            Text(
-                if (cfg.cookie.isBlank()) "未保存" else "已保存 ${cfg.cookie.length} 字符",
-                fontSize = 11.sp, color = p.textDim,
+            Text("填完验证码后再点上面的「保存并登录」。验证码错误或过期时只自动换一次图，不会循环刷新。", fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
+            Spacer(Modifier.height(12.dp))
+            Text("或手动 Cookie", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(
+                value = cookieInput, onValueChange = { cookieInput = it },
+                label = { Text("MOD_AUTH_CAS=…（签到页请求头）") },
+                minLines = 2, maxLines = 4, enabled = !authBusy, modifier = Modifier.fillMaxWidth(),
             )
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = { cvm.saveCookie(cookieInput); cookieInput = "" },
+                    enabled = cookieInput.isNotBlank() && !authBusy, shape = RoundedCornerShape(12.dp),
+                ) { Text("应用 Cookie", fontSize = 13.sp) }
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { cvm.saveCookie("") }, enabled = !authBusy) { Text("清除 Cookie", fontSize = 12.sp, color = p.textDim) }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (cfg.cookie.isBlank()) "未保存" else "已保存 ${cfg.cookie.length} 字符",
+                    fontSize = 11.sp, color = p.textDim,
+                )
+            }
         }
     }
 }

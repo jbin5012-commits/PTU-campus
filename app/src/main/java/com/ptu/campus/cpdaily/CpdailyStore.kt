@@ -29,6 +29,18 @@ class CpdailyStore(context: Context) {
         next
     }
 
+    /**
+     * 登录成功后的凭据必须确认已经写入磁盘，不能只留在 apply() 的内存缓存里。
+     * 仅在网络登录完成后的 IO 线程调用；失败时抛错，不假装已经保存。
+     */
+    fun updateConfigDurably(transform: (CpdailyConfig) -> CpdailyConfig): CpdailyConfig = synchronized(lock) {
+        val next = transform(config())
+        if (!prefs.edit().putString(KEY_CONFIG, next.toJson().toString()).commit()) {
+            throw IllegalStateException("保存登录 Cookie 失败，请检查存储空间后重试")
+        }
+        next
+    }
+
     fun state(): CpdailyState = synchronized(lock) {
         val raw = prefs.getString(KEY_STATE, null)
         if (raw == null) CpdailyState()
