@@ -1257,6 +1257,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val versionChanged = UpdateChecker.hasVersionChanged(app, current)
         val force = remoteUpdateForced ||
             RemoteCheckPolicy.shouldBypassThrottle(versionChanged, launchFailureCount)
+        // 启动/前台检查真正发出网络请求时，公告配置一并刷新：
+        // 远端把 min_supported_version 提高后，客户端最迟在下一次 30 分钟检查就能发现，而不是被 1 小时节流挡住。
+        val forceAnnouncement = force || UpdateChecker.shouldAutoCheck(
+            UpdateChecker.lastCheckMs(app), System.currentTimeMillis(), versionChanged = false, force = false,
+        )
         viewModelScope.launch {
             try {
                 coroutineScope {
@@ -1269,7 +1274,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             .getOrElse { UpdateChecker.CheckResult.Failed("网络请求失败：${it.message ?: it.javaClass.simpleName}") }
                     }
                     val announcementDeferred = async(Dispatchers.IO) {
-                        runCatching { AnnouncementChecker.fetch(app, manual = false, force = force) }
+                            runCatching { AnnouncementChecker.fetch(app, manual = false, force = forceAnnouncement) }
                             .getOrElse { AnnouncementChecker.Result.Failed(it.message ?: "网络错误") }
                     }
                     val updateResult = updateDeferred.await()
