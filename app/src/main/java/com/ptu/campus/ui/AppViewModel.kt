@@ -993,6 +993,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setCampus(campus: String) = set { d -> d.copy(campus = campus) }
 
+    fun setPeriodTimes(list: List<String>) = set { d -> d.copy(periodTimes = list.filter { it.isNotBlank() }) }
+
     fun setSemester(start: String, weeks: Int, name: String) = set { d ->
         d.copy(semesterStart = start, totalWeeks = weeks, semesterName = name)
     }

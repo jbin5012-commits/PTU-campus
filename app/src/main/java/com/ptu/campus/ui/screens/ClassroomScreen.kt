@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ptu.campus.data.AppData
 import com.ptu.campus.data.ClassroomData
 import com.ptu.campus.net.JwParser
 import com.ptu.campus.ui.AppViewModel
@@ -95,7 +96,7 @@ fun ClassroomScreen(vm: AppViewModel, onBack: () -> Unit, onLogin: () -> Unit = 
     var week by remember(data.semesterStart) { mutableStateOf(currentWeek) }
     var weekday by remember { mutableStateOf(TimeUtils.weekdayIndex(today)) }
     var quick by remember { mutableStateOf("当前大节") }
-    var periods by remember { mutableStateOf(currentPeriodSet()) }
+    var periods by remember(data.periodTimes) { mutableStateOf(currentPeriodSet(data)) }
     var buildingId by remember { mutableStateOf<String?>(null) }
     var category by remember { mutableStateOf("全部类别") }
     var expanded by remember { mutableStateOf<String?>(null) }
@@ -164,7 +165,7 @@ fun ClassroomScreen(vm: AppViewModel, onBack: () -> Unit, onLogin: () -> Unit = 
                             "下午" -> setOf(5, 6, 7, 8)
                             "晚上" -> setOf(9, 10)
                             "全天" -> (1..10).toSet()
-                            else -> setOf(currentPeriod())
+                            else -> setOf(currentPeriod(data))
                         }
                     })
                 }
@@ -246,7 +247,7 @@ fun ClassroomScreen(vm: AppViewModel, onBack: () -> Unit, onLogin: () -> Unit = 
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text("第$period", fontSize = 12.sp, color = if (sel) p.onAccent else p.text, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
-                                Text(TimeUtils.PERIOD_TIMES[period - 1].first, fontSize = 8.sp, color = if (sel) p.onAccent.copy(alpha = 0.8f) else p.textDim)
+                                Text(TimeUtils.periodTable(data).getOrNull(period - 1)?.first.orEmpty(), fontSize = 8.sp, color = if (sel) p.onAccent.copy(alpha = 0.8f) else p.textDim)
                             }
                         }
                     }
@@ -373,22 +374,23 @@ fun ClassroomScreen(vm: AppViewModel, onBack: () -> Unit, onLogin: () -> Unit = 
     }
 }
 
-private fun currentPeriod(): Int {
+private fun currentPeriod(data: AppData): Int {
     val now = LocalTime.now()
     val minutes = now.hour * 60 + now.minute
-    TimeUtils.PERIOD_TIMES.forEachIndexed { i, (s, e) ->
-        val sh = s.substring(0, 2).toInt() * 60 + s.substring(3, 5).toInt()
-        val eh = e.substring(0, 2).toInt() * 60 + e.substring(3, 5).toInt()
+    val table = TimeUtils.periodTable(data)
+    table.forEachIndexed { i, (s, e) ->
+        val sh = TimeUtils.minutesOf(s) ?: return@forEachIndexed
+        val eh = TimeUtils.minutesOf(e) ?: return@forEachIndexed
         if (minutes in sh..eh) return i + 1
     }
-    // before first period -> 1, after last -> 10, otherwise next upcoming period
-    val first = 8 * 60 + 30
+    // before first period -> 1, after last -> 最后一节, otherwise next upcoming period
+    val first = TimeUtils.minutesOf(table.firstOrNull()?.first ?: "08:30") ?: (8 * 60 + 30)
     if (minutes < first) return 1
-    TimeUtils.PERIOD_TIMES.forEachIndexed { i, (s, _) ->
-        val sh = s.substring(0, 2).toInt() * 60 + s.substring(3, 5).toInt()
+    table.forEachIndexed { i, (s, _) ->
+        val sh = TimeUtils.minutesOf(s) ?: return@forEachIndexed
         if (minutes < sh) return i + 1
     }
-    return 10
+    return table.size.coerceAtLeast(1)
 }
 
-private fun currentPeriodSet(): Set<Int> = setOf(currentPeriod())
+private fun currentPeriodSet(data: AppData): Set<Int> = setOf(currentPeriod(data))

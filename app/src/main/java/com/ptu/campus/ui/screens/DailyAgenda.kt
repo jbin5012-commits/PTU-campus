@@ -14,15 +14,16 @@ internal data class DailyAgenda(
     val heading: String, val title: String, val details: String, val importNeeded: Boolean,
     val today: List<Course>, val highlight: Course?, val progress: Float,
     val work: String, val exam: String, val parcels: String,
+    val periodTimes: List<Pair<String, String>> = emptyList(),
 )
 
 internal fun agendaFor(data: AppData, now: LocalDateTime): DailyAgenda {
     val date = now.toLocalDate()
     val today = TimeUtils.coursesOn(data, date)
     val time = now.toLocalTime()
-    val course = TimeUtils.currentOrNext(today, time)
-    val start = course?.let { TimeUtils.periodStart(it.startPeriod) }
-    val end = course?.let { TimeUtils.periodEnd(it.endPeriod) }
+    val course = TimeUtils.currentOrNext(today, time, data)
+    val start = course?.let { TimeUtils.periodStart(it.startPeriod, data) }
+    val end = course?.let { TimeUtils.periodEnd(it.endPeriod, data) }
     val running = start != null && end != null && time >= start
     val needsImport = data.courses.isEmpty()
     val work = TimeUtils.pendingAssignments(data)
@@ -43,7 +44,7 @@ internal fun agendaFor(data: AppData, now: LocalDateTime): DailyAgenda {
         when { running -> "正在上课"; course != null -> "下一节"; else -> "今日课程" },
         when { needsImport -> "尚未导入课表"; course != null -> course.name
             today.isEmpty() -> "今天没有课"; else -> "今日课程已结束" },
-        course?.let { listOf(TimeUtils.courseTimeLabel(it), it.room).filter(String::isNotBlank).joinToString("  ") }.orEmpty(),
+        course?.let { listOf(TimeUtils.courseTimeLabel(it, data), it.room).filter(String::isNotBlank).joinToString("  ") }.orEmpty(),
         needsImport, today, course,
         if (running) (Duration.between(start, time).seconds.toFloat() /
             Duration.between(start, end).seconds.coerceAtLeast(1)).coerceIn(0f,1f)
@@ -59,6 +60,7 @@ internal fun agendaFor(data: AppData, now: LocalDateTime): DailyAgenda {
         listOfNotNull(if (pickup > 0) "$pickup 件待取" else null, if (transit > 0) "$transit 件在途" else null,
             if (problem > 0) "$problem 件异常" else null).joinToString(" · ").ifEmpty {
             if (signed > 0) "$signed 件已签收" else "暂无包裹"
-        }
+        },
+        TimeUtils.periodTable(data),
     )
 }

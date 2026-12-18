@@ -57,9 +57,9 @@ object TimeUtils {
     }
 
     /** Sorted timetable for one day. The course is no longer active at its end time. */
-    fun currentOrNext(sorted: List<Course>, time: LocalTime): Course? = sorted.firstOrNull {
-        val start = periodStart(it.startPeriod)
-        val end = periodEnd(it.endPeriod)
+    fun currentOrNext(sorted: List<Course>, time: LocalTime, data: AppData? = null): Course? = sorted.firstOrNull {
+        val start = periodStart(it.startPeriod, data)
+        val end = periodEnd(it.endPeriod, data)
         start != null && end != null && start < end && time < end
     }
 
@@ -85,16 +85,90 @@ object TimeUtils {
         else -> "晚上好，同学。"
     }
 
-    fun periodTime(period: Int): String = PERIOD_TIMES.getOrNull(period - 1)?.let { "${it.first}–${it.second}" } ?: ""
+    fun periodTime(period: Int, data: AppData? = null): String =
+        periodTable(data).getOrNull(period - 1)?.let { if (it.first.isBlank()) "" else "${it.first}–${it.second}" } ?: ""
 
-    fun periodStart(period: Int): LocalTime? =
-        PERIOD_TIMES.getOrNull(period - 1)?.first?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+    fun periodStart(period: Int, data: AppData? = null): LocalTime? =
+        periodTable(data).getOrNull(period - 1)?.first?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
 
-    fun periodEnd(period: Int): LocalTime? =
-        PERIOD_TIMES.getOrNull(period - 1)?.second?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+    fun periodEnd(period: Int, data: AppData? = null): LocalTime? =
+        periodTable(data).getOrNull(period - 1)?.second?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
 
-    fun courseTimeLabel(c: Course): String =
-        "${PERIOD_TIMES.getOrNull(c.startPeriod - 1)?.first ?: ""}-${PERIOD_TIMES.getOrNull(c.endPeriod - 1)?.second ?: ""}"
+    fun courseTimeLabel(c: Course, data: AppData? = null): String {
+        val table = periodTable(data)
+        return "${table.getOrNull(c.startPeriod - 1)?.first ?: ""}-${table.getOrNull(c.endPeriod - 1)?.second ?: ""}"
+    }
+
+    // ---------- 自定义节次时间 ----------
+
+    /** 生效节次表：AppData.periodTimes 覆盖默认值，不足 / 空项回落到 PERIOD_TIMES。 */
+    fun periodTable(data: AppData?): List<Pair<String, String>> {
+        val custom = data?.periodTimes.orEmpty().mapNotNull { decodePeriod(it) }
+        if (custom.isEmpty()) return PERIOD_TIMES
+        val size = maxOf(PERIOD_TIMES.size, custom.size)
+        return (0 until size).map { i ->
+            custom.getOrNull(i) ?: PERIOD_TIMES.getOrNull(i) ?: ("" to "")
+        }
+    }
+
+    fun periodCount(data: AppData? = null): Int = periodTable(data).size
+
+    fun encodePeriod(start: String, end: String): String = "$start-$end"
+
+    fun decodePeriod(raw: String): Pair<String, String>? {
+        val s = raw.trim()
+        val cut = s.indexOf('-')
+        if (cut <= 0) return null
+        val a = minutesOf(s.substring(0, cut)) ?: return null
+        val b = minutesOf(s.substring(cut + 1)) ?: return null
+        return formatHm(a) to formatHm(b)
+    }
+
+    /** "HH:mm" -> 当日分钟数；格式不对或越界返回 null。 */
+    fun minutesOf(hm: String): Int? {
+        val t = hm.trim()
+        if (t.length != 5 || t[2] != ':') return null
+        val h = t.substring(0, 2).toIntOrNull() ?: return null
+        val m = t.substring(3, 5).toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        return h * 60 + m
+    }
+
+    fun formatHm(totalMinutes: Int): String {
+        val t = ((totalMinutes % 1440) + 1440) % 1440
+        return "%02d:%02d".format(t / 60, t % 60)
+    }
+
+    fun shiftHm(hm: String, deltaMin: Int): String = minutesOf(hm)?.let { formatHm(it + deltaMin) } ?: hm
+
+    /** 编辑面板用的字符串表：每个元素 "HH:mm-HH:mm"。 */
+    fun periodStrings(data: AppData?): List<String> =
+        periodTable(data).map { (s, e) -> if (s.isBlank()) "" else encodePeriod(s, e) }
+
+    /** 改第 index 节（0 起）的起点或终点：保持该节时长 / 只改时长，并把后面各节整体顺延 delta。 */
+    fun applyPeriodEdit(
+        rows: MutableList<Pair<String, String>>,
+        index: Int,
+        newStart: String,
+        newEnd: String,
+    ): Boolean {
+        val cur = rows.getOrNull(index) ?: return false
+        val oldStart = minutesOf(cur.first) ?: return false
+        val oldEnd = minutesOf(cur.second) ?: return false
+        val s = minutesOf(newStart) ?: return false
+        val e = minutesOf(newEnd)
+        if (e != null && s >= e) return false
+        val delta = s - oldStart
+        val duration = if (e != null) e - s else oldEnd - oldStart
+        rows[index] = formatHm(s) to formatHm(s + duration.coerceAtLeast(1))
+        if (delta != 0) {
+            for (j in index + 1 until rows.size) {
+                val (rs, re) = rows[j]
+                rows[j] = shiftHm(rs, delta) to shiftHm(re, delta)
+            }
+        }
+        return true
+    }
 
     /** Assignments sorted by due date; "未交" first. */
     fun pendingAssignments(data: AppData): List<Assignment> =

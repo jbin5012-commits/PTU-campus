@@ -56,6 +56,22 @@ fun PtuCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val p = PtuTheme.palette
+    if (p.isPaperTheme) {
+        val shape = RoundedCornerShape(p.cardRadius)
+        val paperColor = if (color == p.surface) p.surface else color
+        val border = androidx.compose.foundation.BorderStroke(if (p.isCrane) 1.dp else 1.2.dp, p.line.copy(alpha = if (p.dark) 0.9f else 0.85f))
+        val shadow = if (p.dark) 0.dp else if (p.isMochi) 3.dp else 1.dp
+        if (onClick != null) {
+            Surface(onClick = onClick, modifier = modifier, shape = shape, color = paperColor, border = border, shadowElevation = shadow) {
+                Column(Modifier.padding(padding), content = content)
+            }
+        } else {
+            Surface(modifier = modifier, shape = shape, color = paperColor, border = border, shadowElevation = shadow) {
+                Column(Modifier.padding(padding), content = content)
+            }
+        }
+        return
+    }
     val shape = RoundedCornerShape(p.cardRadius)
     val border = if (p.glass) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = if (p.dark) 0.10f else 0.65f)) else null
     if (onClick != null) {

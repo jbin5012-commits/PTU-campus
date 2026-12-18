@@ -49,6 +49,44 @@ private fun sceneFor(styleId: String, dark: Boolean, w: Float, h: Float): Scene 
         List(n) { Spark(rnd.nextFloat() * w, (yFrom + rnd.nextFloat() * (yTo - yFrom)) * h, 0.8f + rnd.nextFloat() * 2.2f, color, alpha * (0.5f + rnd.nextFloat() * 0.5f)) }
 
     return when (styleId) {
+        "mochi" -> if (!dark) Scene(
+            stops = intArrayOf(0xFFFDF3E1.toInt(), 0xFFFBEEDB.toInt(), 0xFFF7E7CE.toInt()),
+            blobs = listOf(
+                blob(0.12f, 0.10f, 0.52f, color = 0xFFFFFDF7.toInt(), alpha = 0.9f),
+                blob(0.90f, 0.20f, 0.44f, color = 0xFFDDEBD7.toInt(), alpha = 0.55f),
+                blob(0.06f, 0.62f, 0.42f, color = 0xFFF3E2C6.toInt(), alpha = 0.5f),
+                blob(0.78f, 0.86f, 0.50f, color = 0xFFFFEFD8.toInt(), alpha = 0.6f),
+                blob(0.52f, 0.04f, 0.30f, color = 0xFFF7E3C8.toInt(), alpha = 0.7f),
+            ),
+            sparks = sparks(10, 0xFFB08A5E.toInt(), 0.35f),
+            extra = "paw",
+        ) else Scene(
+            stops = intArrayOf(0xFF1D1611.toInt(), 0xFF251C16.toInt(), 0xFF2E231B.toInt()),
+            blobs = listOf(
+                blob(0.86f, 0.14f, 0.38f, color = 0xFF9DC79C.toInt(), alpha = 0.22f),
+                blob(0.14f, 0.58f, 0.44f, color = 0xFF6B5340.toInt(), alpha = 0.35f),
+            ),
+            sparks = sparks(20, 0xFFF0D8B4.toInt(), 0.55f),
+            extra = "paw",
+        )
+        "crane" -> if (!dark) Scene(
+            stops = intArrayOf(0xFFFBF3E9.toInt(), 0xFFF8EEE2.toInt(), 0xFFF3E6D6.toInt()),
+            blobs = listOf(
+                blob(0.18f, 0.12f, 0.50f, color = 0xFFFFFCF6.toInt(), alpha = 0.7f),
+                blob(0.92f, 0.44f, 0.44f, color = 0xFFE7D8C6.toInt(), alpha = 0.35f),
+                blob(0.40f, 0.92f, 0.55f, color = 0xFFF6ECDD.toInt(), alpha = 0.45f),
+            ),
+            sparks = emptyList(),
+            extra = "crane",
+        ) else Scene(
+            stops = intArrayOf(0xFF150F0D.toInt(), 0xFF1F1614.toInt(), 0xFF2A1D18.toInt()),
+            blobs = listOf(
+                blob(0.84f, 0.10f, 0.40f, color = 0xFFE4675A.toInt(), alpha = 0.18f),
+                blob(0.10f, 0.66f, 0.44f, color = 0xFF4A332D.toInt(), alpha = 0.4f),
+            ),
+            sparks = emptyList(),
+            extra = "crane",
+        )
         "sky" -> if (!dark) Scene(
             stops = intArrayOf(0xFFD7E4FF.toInt(), 0xFFE4EAFF.toInt(), 0xFFF4E8FF.toInt()),
             blobs = listOf(
@@ -253,6 +291,95 @@ private fun renderScene(styleId: String, dark: Boolean, w: Int, h: Int): Bitmap 
         }
         "arch" -> {
             // 学院红壁纸不再绘制拱门线条：保留纯渐变 + 柔光斑，避免与卡片/文字抢视觉。
+        }
+        "paw" -> {
+            // 奶油手账：角落脚印与细格纹，低透明度，不抢卡片。
+            val rnd = Random(if (dark) 233 else 91)
+            val ink = if (dark) 0xFFF0D8B4.toInt() else 0xFFB08A5E.toInt()
+            repeat(5) {
+                val x = W * (0.12f + rnd.nextFloat() * 0.76f)
+                val y = H * (0.10f + rnd.nextFloat() * 0.78f)
+                val k = (W * 0.030f) * (0.8f + rnd.nextFloat() * 0.5f)
+                val rot = rnd.nextFloat() * 60f - 30f
+                c.save()
+                c.rotate(rot, x, y)
+                val p = Paint().apply { color = ink; alpha = if (dark) 40 else 52; isAntiAlias = true }
+                c.drawOval(x - k * 0.62f, y - k * 0.52f, x + k * 0.62f, y + k * 0.52f, p)
+                for (i in 0 until 4) {
+                    val a = (-140f + i * 30f) * Math.PI.toFloat() / 180f
+                    val tx = x + kotlin.math.cos(a) * k * 1.15f
+                    val ty = y + kotlin.math.sin(a) * k * 1.05f
+                    c.drawCircle(tx, ty, k * 0.24f, p)
+                }
+                c.restore()
+            }
+            // 手账格纹（极淡）
+            val grid = Paint().apply { color = ink; alpha = if (dark) 14 else 20; strokeWidth = 1f }
+            var gy = H * 0.06f
+            while (gy < H) { c.drawLine(0f, gy, W, gy, grid); gy += H * 0.052f }
+        }
+        "crane" -> {
+            // 朱砂丹青：远山淡墨 + 竹枝 + 仙鹤剪影 + 朱砂印章。
+            fun ridge(baseY: Float, amp: Float, seed: Int, color: Int, alpha: Float) {
+                val rnd = Random(seed)
+                val path = Path()
+                path.moveTo(0f, H)
+                path.lineTo(0f, baseY)
+                var x = 0f
+                var y = baseY
+                while (x < W) {
+                    val nx = x + W / 4f + rnd.nextFloat() * W / 10f
+                    val ny = baseY - rnd.nextFloat() * amp
+                    path.quadTo((x + nx) / 2f, y - amp * 0.4f, nx, ny)
+                    x = nx
+                    y = ny
+                }
+                path.lineTo(W, H)
+                path.close()
+                c.drawPath(path, Paint().apply {
+                    this.color = color
+                    this.alpha = (alpha * 255).toInt().coerceIn(0, 255)
+                    isAntiAlias = true
+                })
+            }
+            ridge(H * 0.52f, H * 0.14f, 5, if (dark) 0xFF3A2C27.toInt() else 0xFFD9C9B8.toInt(), 0.5f)
+            ridge(H * 0.62f, H * 0.11f, 11, if (dark) 0xFF2A1F1B.toInt() else 0xFFC0AD9A.toInt(), 0.6f)
+            // 竹枝
+            val bamboo = Paint().apply {
+                color = if (dark) 0xFF86C3A2.toInt() else 0xFF4F7D68.toInt()
+                alpha = if (dark) 90 else 70
+                strokeWidth = W * 0.008f
+                isAntiAlias = true
+            }
+            val bx = W * 0.88f
+            c.drawLine(bx, H, bx - W * 0.02f, H * 0.24f, bamboo)
+            for (i in 0 until 5) {
+                val ly = H * (0.30f + i * 0.13f)
+                c.drawLine(bx - W * 0.012f, ly, bx - W * 0.075f, ly - H * 0.03f, bamboo)
+                c.drawOval(bx - W * 0.10f, ly - H * 0.036f, bx - W * 0.058f, ly - H * 0.016f, bamboo)
+            }
+            // 仙鹤剪影（右上）
+            val crane = Paint().apply {
+                color = if (dark) 0xFFF6EBE1.toInt() else 0xFF2C1E1C.toInt()
+                alpha = if (dark) 46 else 38
+                isAntiAlias = true
+            }
+            val cx = W * 0.70f
+            val cy = H * 0.16f
+            val cr = W * 0.055f
+            c.drawOval(cx - cr * 0.55f, cy - cr * 0.55f, cx + cr * 0.55f, cy + cr * 0.55f, crane)     // 头
+            c.drawOval(cx - cr * 1.5f, cy - cr * 0.2f, cx + cr * 0.9f, cy + cr * 1.1f, crane)        // 身
+            c.drawLine(cx + cr * 0.45f, cy - cr * 0.1f, cx + cr * 1.5f, cy - cr * 0.25f, crane)      // 喙
+            c.drawLine(cx - cr * 0.4f, cy + cr * 0.5f, cx - cr * 0.9f, cy + cr * 2.4f, crane)        // 腿
+            c.drawLine(cx + cr * 0.2f, cy + cr * 0.6f, cx + cr * 0.1f, cy + cr * 2.4f, crane)
+            // 朱砂印章
+            val seal = Paint().apply { color = if (dark) 0xFFE4675A.toInt() else 0xFFB3261E.toInt(); alpha = 150; isAntiAlias = true }
+            val ss = W * 0.062f
+            val sx = W * 0.10f
+            val sy = H * 0.80f
+            c.drawRoundRect(sx, sy, sx + ss, sy + ss, 3f, 3f, seal)
+            val cut = Paint().apply { color = if (dark) 0xFF17100F.toInt() else 0xFFF8F0E6.toInt(); isAntiAlias = true; strokeWidth = 2f; style = Paint.Style.STROKE }
+            c.drawRect(sx + ss * 0.22f, sy + ss * 0.22f, sx + ss * 0.78f, sy + ss * 0.78f, cut)
         }
     }
 

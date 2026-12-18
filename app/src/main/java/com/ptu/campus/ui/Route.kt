@@ -19,6 +19,7 @@ sealed class Route {
     object Assignments : Route()
     object Exams : Route()
     object PickupCodes : Route()
+    object Cpdaily : Route()
     object Express : Route()
     object Widgets : Route()
     object WidgetPreview : Route()

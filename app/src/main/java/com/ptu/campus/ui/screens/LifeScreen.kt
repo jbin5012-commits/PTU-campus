@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MeetingRoom
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -76,6 +77,7 @@ fun LifeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             LifeEntry("正方教务系统", Icons.Outlined.School, Color(0xFFE5484D), Route.Jw),
             LifeEntry("空闲教室查询", Icons.Outlined.MeetingRoom, p.accent, Route.Rooms),
             LifeEntry("校园网自动认证", Icons.Outlined.Wifi, Color(0xFF3B82F6), Route.CampusNet),
+            LifeEntry("今日校园·自动查寝", Icons.Outlined.FactCheck, Color(0xFF7C3AED), Route.Cpdaily),
             LifeEntry("完美校园·热水与水单", Icons.Outlined.WaterDrop, Color(0xFF0EA5E9), Route.PerfectCampus),
             LifeEntry("NFC 读卡", Icons.Outlined.Nfc, Color(0xFF8B5CF6), Route.Nfc),
             LifeEntry("校园身份码", Icons.Outlined.Badge, Color(0xFF10B981), Route.Identity),
@@ -127,4 +129,3 @@ private fun LifeIcon(icon: ImageVector, tint: Color) {
         contentAlignment = Alignment.Center,
     ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp)) }
 }
-

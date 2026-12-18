@@ -38,13 +38,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ptu.campus.ui.isCrane
+import com.ptu.campus.ui.isMochi
 
 /**
- * 玻璃拟态组件：半透明白卡 + 顶部高光描边 + 渐变胶囊按钮 + 代码绘制的校园插画。
- * 全部由 Canvas 绘制，不引入外部图片资源。
+ * 组件库：晴空蓝 / 学院红使用玻璃拟态（半透明白卡 + 顶部高光描边 + 渐变胶囊按钮）；
+ * 奶油手账 / 朱砂丹青切换为纸感卡片（不透明纸底 + 细线描边 / 浅投影、方角或小圆角），
+ * 插画按主题切换为手账小狗 / 丹青仙鹤。全部由 Canvas 绘制，不引入外部图片资源。
  */
 
-/** 玻璃卡片：半透明底、白色高光描边、大圆角。颜色取当前主题的 surface（已带 alpha）。 */
+/** 主题卡片：旧主题为玻璃卡；纸感主题为不透明纸卡 + 细线描边 / 浅投影。 */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
@@ -55,6 +58,22 @@ fun GlassCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val p = PtuTheme.palette
+    if (p.isPaperTheme) {
+        val shape = RoundedCornerShape(radius)
+        val paperColor = if (color == p.surface) p.surface else color
+        val border = BorderStroke(if (p.isCrane) 1.dp else 1.2.dp, p.line.copy(alpha = if (p.dark) 0.9f else 0.85f))
+        val shadow = if (p.dark) 0.dp else if (p.isMochi) 3.dp else 1.dp
+        if (onClick != null) {
+            Surface(onClick = onClick, modifier = modifier, shape = shape, color = paperColor, border = border, shadowElevation = shadow) {
+                Column(Modifier.padding(padding), content = content)
+            }
+        } else {
+            Surface(modifier = modifier, shape = shape, color = paperColor, border = border, shadowElevation = shadow) {
+                Column(Modifier.padding(padding), content = content)
+            }
+        }
+        return
+    }
     val shape = RoundedCornerShape(radius)
     val border = BorderStroke(1.dp, if (p.dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.78f))
     if (onClick != null) {
@@ -78,6 +97,23 @@ fun GlassButton(
     height: Dp = 46.dp,
 ) {
     val p = PtuTheme.palette
+    if (p.isPaperTheme) {
+        val shape = if (p.isMochi) RoundedCornerShape(50) else RoundedCornerShape(12.dp)
+        Box(
+            modifier
+                .height(height)
+                .clip(shape)
+                .background(
+                    if (enabled) Brush.horizontalGradient(listOf(p.accent, p.accentEnd))
+                    else Brush.horizontalGradient(listOf(p.line, p.line))
+                )
+                .clickable(enabled = enabled, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text, color = p.onAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = if (p.isCrane) 2.sp else 0.sp)
+        }
+        return
+    }
     val shape = RoundedCornerShape(50)
     Box(
         modifier
@@ -106,6 +142,22 @@ fun GlassIconButton(
     gradient: Boolean = false,
 ) {
     val p = PtuTheme.palette
+    if (p.isPaperTheme) {
+        val shape = if (p.isMochi) CircleShape else RoundedCornerShape(10.dp)
+        Box(
+            modifier
+                .height(size)
+                .clip(shape)
+                .background(if (gradient) Brush.linearGradient(listOf(p.accent, p.accentEnd)) else Brush.linearGradient(listOf(p.surface, p.surface)))
+                .border(1.dp, if (p.isCrane) p.line else Color.White.copy(alpha = if (p.dark) 0.12f else 0.9f), shape)
+                .clickable(onClick = onClick)
+                .padding((size - 22.dp) / 2),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = contentDescription, tint = if (gradient) p.onAccent else tint)
+        }
+        return
+    }
     val shape = CircleShape
     Box(
         modifier
@@ -139,6 +191,8 @@ fun GlassDivider(modifier: Modifier = Modifier) {
 @Composable
 fun PagodaScene(modifier: Modifier = Modifier) {
     val p = PtuTheme.palette
+    if (p.isMochi) { MochiDogScene(modifier); return }
+    if (p.isCrane) { CraneHeroScene(modifier); return }
     val dark = p.dark
     Canvas(modifier) {
         // 200 x 150 设计坐标

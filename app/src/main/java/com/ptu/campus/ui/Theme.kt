@@ -7,6 +7,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -27,17 +28,23 @@ data class PtuPalette(
 
 data class UiStyle(val id: String, val name: String, val tagline: String, val swatch: List<Color>)
 
-/** 两套新版设计：晴空蓝（蓝白玻璃拟态）与学院红（红白撞色）。沿用旧 ID，已有设置不失效。 */
+/** 四套设计：晴空蓝（蓝白玻璃拟态）、学院红（红白撞色）、奶油手账（暖调纸感）、朱砂丹青（国风宣纸）。沿用旧 ID，已有设置不失效。 */
 val UI_STYLES = listOf(
     UiStyle("sky", "晴空蓝", "蓝白玻璃拟态 · 清透柔和",
         listOf(Color(0xFFDCE9FF), Color(0xFF3E7BFA), Color(0xFF7FB0FF))),
     UiStyle("campus", "学院红", "红白撞色 · 明快利落",
         listOf(Color(0xFFFFE9E8), Color(0xFFD33A45), Color(0xFFF27A86))),
+    UiStyle("mochi", "奶油手账", "暖调奶油纸感 · 手账萌宠",
+        listOf(Color(0xFFFFF3E0), Color(0xFF5F8D63), Color(0xFF9CC49A))),
+    UiStyle("crane", "朱砂丹青", "宣纸朱砂 · 水墨仙鹤",
+        listOf(Color(0xFFF8F0E6), Color(0xFFB3261E), Color(0xFF4F7D68))),
 )
 
-/** 旧主题自动并入两套新设计。 */
+/** 旧主题自动并入两套新版设计；奶油手账 / 朱砂丹青各自独立，不并入旧主题。 */
 fun normalizedStyleId(id: String): String = when (id) {
     "campus", "sakura", "ink", "dusk" -> "campus"
+    "mochi" -> "mochi"
+    "crane" -> "crane"
     else -> "sky"
 }
 
@@ -91,10 +98,67 @@ val CampusDark = PtuPalette(
     cardRadius = 26.dp, glass = true, accentEnd = Color(0xFFFF8F8F),
 )
 
+/** 奶油手账：暖奶油纸底 + 鼠尾草绿主色 + 焦糖点缀。不透明纸卡、大圆角、无玻璃高光。 */
+val MochiLight = PtuPalette(
+    styleId = "mochi", dark = false,
+    bg = Color(0xFFFBF1E0), surface = Color(0xFFFFFBF3), surfaceAlt = Color(0xFFF5E9D5),
+    text = Color(0xFF4A382A), textDim = Color(0xFF9A8469), line = Color(0xFFE9D9BE),
+    accent = Color(0xFF5F8D63), accentSoft = Color(0xFFDDEBD7), onAccent = Color.White,
+    chipBg = Color(0xFFF3E7D2), chipText = Color(0xFF6B5540),
+    danger = Color(0xFFD0584F), dangerSoft = Color(0xFFFBE2DC),
+    green = Color(0xFF4E9A6E), greenSoft = Color(0xFFD9F0E1),
+    amber = Color(0xFFD98E4F), amberSoft = Color(0xFFFBE8D2),
+    cardRadius = 28.dp, glass = false, accentEnd = Color(0xFF9CC49A),
+)
+
+val MochiDark = PtuPalette(
+    styleId = "mochi", dark = true,
+    bg = Color(0xFF211915), surface = Color(0xFF2F241D), surfaceAlt = Color(0xFF3B2E25),
+    text = Color(0xFFF8ECDC), textDim = Color(0xFFC4AF96), line = Color(0xFF524033),
+    accent = Color(0xFF9DC79C), accentSoft = Color(0xFF34443A), onAccent = Color(0xFF15241A),
+    chipBg = Color(0xFF3B2E25), chipText = Color(0xFFE9D7C0),
+    danger = Color(0xFFFF9387), dangerSoft = Color(0xFF46241F),
+    green = Color(0xFF7FD0A0), greenSoft = Color(0xFF1D3A2C),
+    amber = Color(0xFFF0B271), amberSoft = Color(0xFF43301C),
+    cardRadius = 28.dp, glass = false, accentEnd = Color(0xFFC9DFA9),
+)
+
+/** 朱砂丹青：宣纸米白底 + 朱砂红主色 + 竹青 / 赭金点缀。纸卡直角小圆角、细线描边。 */
+val CraneLight = PtuPalette(
+    styleId = "crane", dark = false,
+    bg = Color(0xFFF8F0E6), surface = Color(0xFFFFFBF5), surfaceAlt = Color(0xFFF5E8DA),
+    text = Color(0xFF2C1E1C), textDim = Color(0xFF8C7571), line = Color(0xFFE6D2C3),
+    accent = Color(0xFFB3261E), accentSoft = Color(0xFFF9E2DC), onAccent = Color(0xFFFFF8F0),
+    chipBg = Color(0xFFF3E5D8), chipText = Color(0xFF6E4A44),
+    danger = Color(0xFFB3261E), dangerSoft = Color(0xFFF9E0DB),
+    green = Color(0xFF4F7D68), greenSoft = Color(0xFFDCEBE2),
+    amber = Color(0xFFC1964B), amberSoft = Color(0xFFF6EAD0),
+    cardRadius = 16.dp, glass = false, accentEnd = Color(0xFFD9583F),
+)
+
+val CraneDark = PtuPalette(
+    styleId = "crane", dark = true,
+    bg = Color(0xFF17100F), surface = Color(0xFF241917), surfaceAlt = Color(0xFF31221E),
+    text = Color(0xFFF6EBE1), textDim = Color(0xFFC3ABA0), line = Color(0xFF4A332D),
+    accent = Color(0xFFE4675A), accentSoft = Color(0xFF43231F), onAccent = Color(0xFF1E0F0D),
+    chipBg = Color(0xFF31221E), chipText = Color(0xFFEBD8CB),
+    danger = Color(0xFFFF8E80), dangerSoft = Color(0xFF45211E),
+    green = Color(0xFF86C3A2), greenSoft = Color(0xFF1D3A2E),
+    amber = Color(0xFFE6BE7C), amberSoft = Color(0xFF3E2F18),
+    cardRadius = 16.dp, glass = false, accentEnd = Color(0xFFEF8F6F),
+)
+
 fun paletteFor(styleId: String, dark: Boolean): PtuPalette = when (normalizedStyleId(styleId)) {
     "campus" -> if (dark) CampusDark else CampusLight
+    "mochi" -> if (dark) MochiDark else MochiLight
+    "crane" -> if (dark) CraneDark else CraneLight
     else -> if (dark) SkyDark else SkyLight
 }
+
+/** 两套纸感新主题的判定（旧主题一律返回 false，旧外观分支保持原样）。 */
+val PtuPalette.isMochi: Boolean get() = styleId == "mochi"
+val PtuPalette.isCrane: Boolean get() = styleId == "crane"
+val PtuPalette.isPaperTheme: Boolean get() = isMochi || isCrane
 
 val LightPalette = SkyLight
 val DarkPalette = SkyDark
@@ -121,6 +185,22 @@ private val CampusCourseDark = listOf(
     Color(0xFF4A2228) to Color(0xFFFFC4C8), Color(0xFF3E2A1C) to Color(0xFFFFD2AE),
     Color(0xFF3A2440) to Color(0xFFEBC6EE), Color(0xFF232B45) to Color(0xFFC7D3F5),
 )
+private val MochiCourseLight = listOf(
+    Color(0xFFE3EFD9) to Color(0xFF3F6B47), Color(0xFFFBE6D4) to Color(0xFF9A5626),
+    Color(0xFFFDE7E1) to Color(0xFFA34E3D), Color(0xFFECE6F5) to Color(0xFF5A4A8A),
+)
+private val MochiCourseDark = listOf(
+    Color(0xFF33473A) to Color(0xFFC3E3C4), Color(0xFF4A3524) to Color(0xFFF5C79A),
+    Color(0xFF4A2F29) to Color(0xFFF6B6A6), Color(0xFF363152) to Color(0xFFCDC2F0),
+)
+private val CraneCourseLight = listOf(
+    Color(0xFFFBE3DE) to Color(0xFF9E221B), Color(0xFFE7EFE8) to Color(0xFF35614C),
+    Color(0xFFF6ECD6) to Color(0xFF816021), Color(0xFFEEE8E3) to Color(0xFF4D3B37),
+)
+private val CraneCourseDark = listOf(
+    Color(0xFF4A2320) to Color(0xFFFFC0B3), Color(0xFF203A2E) to Color(0xFFB7DCC7),
+    Color(0xFF44351C) to Color(0xFFF0D49A), Color(0xFF302421) to Color(0xFFD8C6BC),
+)
 
 @Composable
 fun courseColors(index: Int, dark: Boolean = PtuTheme.palette.dark): Pair<Color, Color> {
@@ -128,6 +208,10 @@ fun courseColors(index: Int, dark: Boolean = PtuTheme.palette.dark): Pair<Color,
     val list = when {
         p.styleId == "campus" && dark -> CampusCourseDark
         p.styleId == "campus" -> CampusCourseLight
+        p.styleId == "mochi" && dark -> MochiCourseDark
+        p.styleId == "mochi" -> MochiCourseLight
+        p.styleId == "crane" && dark -> CraneCourseDark
+        p.styleId == "crane" -> CraneCourseLight
         dark -> SkyCourseDark
         else -> SkyCourseLight
     }
@@ -138,25 +222,35 @@ fun courseColors(index: Int, dark: Boolean = PtuTheme.palette.dark): Pair<Color,
 fun PtuTheme(mode: String, styleId: String = "sky", content: @Composable () -> Unit) {
     val dark = when (mode) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
     val p = paletteFor(styleId, dark)
-    val scheme = if (dark) darkColorScheme(
-        primary = p.accent, onPrimary = p.onAccent, background = p.bg, surface = p.surface,
-        onBackground = p.text, onSurface = p.text, surfaceVariant = p.surfaceAlt,
-        onSurfaceVariant = p.textDim, outline = p.line, error = p.danger,
-    ) else lightColorScheme(
-        primary = p.accent, onPrimary = p.onAccent, background = p.bg, surface = p.surface,
-        onBackground = p.text, onSurface = p.text, surfaceVariant = p.surfaceAlt,
-        onSurfaceVariant = p.textDim, outline = p.line, error = p.danger,
-    )
-    val typography = Typography(
-        headlineMedium = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
-        headlineSmall = TextStyle(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
-        titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-        titleSmall = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
-        bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
-        bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
-        bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
-        labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
-    )
+    // v1.4：配色与字体只在主题 / 明暗真正变化时各构建一次，重组不再重复分配整套 Typography、ColorScheme。
+    val scheme = remember(dark, p) {
+        if (dark) darkColorScheme(
+            primary = p.accent, onPrimary = p.onAccent, background = p.bg, surface = p.surface,
+            onBackground = p.text, onSurface = p.text, surfaceVariant = p.surfaceAlt,
+            onSurfaceVariant = p.textDim, outline = p.line, error = p.danger,
+        ) else lightColorScheme(
+            primary = p.accent, onPrimary = p.onAccent, background = p.bg, surface = p.surface,
+            onBackground = p.text, onSurface = p.text, surfaceVariant = p.surfaceAlt,
+            onSurfaceVariant = p.textDim, outline = p.line, error = p.danger,
+        )
+    }
+    val typography = remember(p.styleId) {
+        val titleTracking = when (p.styleId) {
+            "crane" -> 1.sp
+            "mochi" -> 0.2.sp
+            else -> (-0.3).sp
+        }
+        Typography(
+            headlineMedium = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = titleTracking),
+            headlineSmall = TextStyle(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
+            titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+            titleSmall = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+            bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
+            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+            bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
+            labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+        )
+    }
     CompositionLocalProvider(LocalPtu provides p) {
         val view = androidx.compose.ui.platform.LocalView.current
         if (!view.isInEditMode) androidx.compose.runtime.SideEffect {

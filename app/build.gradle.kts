@@ -31,8 +31,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // CI 用运行编号递增，保证每次发布都能升级安装。
-        versionCode = (providers.gradleProperty("versionCode").orNull ?: "3").toInt()
-        versionName = providers.gradleProperty("versionName").orNull ?: "1.2.0"
+        versionCode = (providers.gradleProperty("versionCode").orNull ?: "5").toInt()
+        versionName = providers.gradleProperty("versionName").orNull ?: "1.4.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
