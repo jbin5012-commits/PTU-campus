@@ -56,15 +56,22 @@ import java.io.File
 // 共用队列
 // =====================================================================================
 
-/** 远程弹窗类型；优先级：协议 > 公告 > 更新。 */
-enum class RemoteDialogKind { AGREEMENT, ANNOUNCEMENT, UPDATE }
+/** 远程弹窗类型；优先级：协议 > 强制更新 > 公告 > 普通更新。 */
+enum class RemoteDialogKind { AGREEMENT, FORCE_UPDATE, ANNOUNCEMENT, UPDATE }
 
 /**
  * 纯函数：按优先级挑选下一个应展示的弹窗；返回 null 表示当前没有待展示项。
  * 三个弹窗共用这一份决策，保证同一时间只弹一个。
  */
-fun nextRemoteDialog(needsAgreement: Boolean, hasAnnouncement: Boolean, hasUpdate: Boolean, waitingForAnnouncement: Boolean = false): RemoteDialogKind? = when {
+fun nextRemoteDialog(
+    needsAgreement: Boolean,
+    hasAnnouncement: Boolean,
+    hasUpdate: Boolean,
+    waitingForAnnouncement: Boolean = false,
+    hasForcedUpdate: Boolean = false,
+): RemoteDialogKind? = when {
     needsAgreement -> RemoteDialogKind.AGREEMENT
+    hasForcedUpdate -> RemoteDialogKind.FORCE_UPDATE
     hasAnnouncement -> RemoteDialogKind.ANNOUNCEMENT
     hasUpdate && !waitingForAnnouncement -> RemoteDialogKind.UPDATE
     else -> null
@@ -134,7 +141,25 @@ fun RemoteDialogs(vm: AppViewModel, content: @Composable () -> Unit) {
     }
     val scope = rememberCoroutineScope()
     val downloadState = remember { UpdateDownloadState() }
-    when (nextRemoteDialog(false, ann != null, upd != null, vm.announcementBusy && !announcementWaitExpired)) {
+    when (nextRemoteDialog(
+        false, ann != null, upd != null, vm.announcementBusy && !announcementWaitExpired,
+        hasForcedUpdate = vm.remoteUpdateForced,
+    )) {
+        RemoteDialogKind.FORCE_UPDATE -> UpdateDialog(
+            info = upd,
+            forced = true,
+            forceMessage = vm.forceUpdateMessage,
+            minimumSupportedVersion = vm.minimumSupportedVersion,
+            forceOffline = vm.forceUpdateOffline,
+            forceError = vm.forceUpdateError,
+            checking = vm.remoteChecking || vm.announcementBusy,
+            onForcedRetry = {
+                if (upd == null) downloadState.reset()
+                vm.checkOnLaunch()
+            },
+            state = downloadState,
+            scope = scope,
+        )
         RemoteDialogKind.ANNOUNCEMENT -> AnnouncementDialog(ann!!, vm.announcementOffline) { vm.dismissRemoteAnnouncement() }
         RemoteDialogKind.UPDATE -> UpdateDialog(
             info = upd!!,
@@ -188,7 +213,7 @@ class UpdateDownloadState {
         downloading = true
         job = scope.launch {
             var last = -2
-            val ok = UpdateChecker.download(d, info.apkUrl) { p ->
+            val result = UpdateChecker.downloadDetailed(d, info.apkUrl) { p ->
                 val i = if (p < 0f) -1 else p.toInt().coerceIn(0, 100)
                 if (i != last) {
                     last = i
@@ -196,12 +221,21 @@ class UpdateDownloadState {
                 }
             }
             downloading = false
-            if (ok && d.target.exists() && d.target.length() > 0L) {
-                progress = 100f
-                downloaded = d.target
-            } else {
-                progress = -1f
-                if (!d.cancelled) error = "下载失败，请检查网络后重试"
+            when (result) {
+                UpdateChecker.DownloadResult.Success -> {
+                    if (d.target.exists() && d.target.length() > 0L) {
+                        progress = 100f
+                        downloaded = d.target
+                    } else {
+                        progress = -1f
+                        error = "下载文件为空或已损坏，请重试"
+                    }
+                }
+                UpdateChecker.DownloadResult.Cancelled -> progress = -1f
+                is UpdateChecker.DownloadResult.Failed -> {
+                    progress = -1f
+                    error = result.message
+                }
             }
         }
     }
@@ -231,12 +265,20 @@ class UpdateDownloadState {
  */
 @Composable
 fun UpdateDialog(
-    info: UpdateChecker.ReleaseInfo,
-    onLater: () -> Unit,
-    onSkip: () -> Unit,
+    info: UpdateChecker.ReleaseInfo?,
+    forced: Boolean = false,
+    forceMessage: String = "",
+    minimumSupportedVersion: String = "",
+    forceOffline: Boolean = false,
+    forceError: String = "",
+    checking: Boolean = false,
+    onForcedRetry: () -> Unit = {},
+    onLater: () -> Unit = {},
+    onSkip: () -> Unit = {},
     state: UpdateDownloadState = remember { UpdateDownloadState() },
     scope: CoroutineScope = rememberCoroutineScope(),
 ) {
+    if (info == null && !forced) return
     val p = PtuTheme.palette
     val ctx = LocalContext.current
     var installError by remember { mutableStateOf("") }
@@ -294,23 +336,48 @@ fun UpdateDialog(
 
     AlertDialog(
         onDismissRequest = {
+            if (forced) return@AlertDialog
             if (state.downloading) state.cancel()
             onLater()
         },
+        properties = DialogProperties(
+            dismissOnBackPress = !forced,
+            dismissOnClickOutside = !forced,
+        ),
         containerColor = p.surface.copy(alpha = 1f),
         shape = RoundedCornerShape(p.cardRadius),
-        title = { Text("发现新版本 ${info.version}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text) },
+        title = {
+            Text(
+                if (forced) "需要更新 PTU Campus" else "发现新版本 ${info!!.version}",
+                fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text,
+            )
+        },
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("当前版本 ${BuildConfig.VERSION_NAME}", fontSize = 14.sp, color = p.textDim)
-                    Text("安装包 ${info.sizeText()}", fontSize = 14.sp, color = p.textDim)
+                    Text(
+                        info?.let { "安装包 ${it.sizeText()}" }
+                            ?: "目标版本 ${minimumSupportedVersion.ifBlank { "最新版" }}",
+                        fontSize = 14.sp, color = p.textDim,
+                    )
+                }
+                if (forced) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "目标版本 ${info?.version ?: minimumSupportedVersion.ifBlank { "最新版" }}",
+                        fontSize = 14.sp, color = p.textDim,
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("更新说明", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    info.notes.ifBlank { "新版本已发布。" },
+                    when {
+                        forced && forceMessage.isNotBlank() -> forceMessage
+                        forced -> "当前版本已停止支持。为保障账号与数据安全，请更新后再继续使用。"
+                        else -> info?.notes?.ifBlank { "新版本已发布。" } ?: "新版本已发布。"
+                    },
                     fontSize = 16.sp, color = p.text, lineHeight = 25.sp,
                     modifier = Modifier.weight(1f, fill = false).heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
                 )
@@ -330,6 +397,16 @@ fun UpdateDialog(
                         fontSize = 14.sp, color = p.textDim,
                     )
                 }
+                if (checking && !downloading) {
+                    Spacer(Modifier.height(14.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(6.dp))
+                    Text("正在连接更新服务…", fontSize = 14.sp, color = p.textDim)
+                }
+                if (forced && forceOffline && forceError.isNotBlank() && !checking) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(forceError, fontSize = 14.sp, color = p.danger)
+                }
                 if (state.error.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
                     Text(state.error, fontSize = 14.sp, color = p.danger)
@@ -342,25 +419,41 @@ fun UpdateDialog(
                         color = if (installError.isBlank()) p.green else p.danger,
                     )
                 }
+                if (forced && downloaded == null && installError.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(installError, fontSize = 14.sp, color = p.danger)
+                }
             }
         },
         confirmButton = {
             when {
+                forced && info == null -> Button(
+                    onClick = onForcedRetry,
+                    enabled = !checking,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                ) { Text(if (checking) "正在连接" else "重试连接") }
                 downloading -> TextButton(onClick = { state.cancel() }) { Text("取消下载", color = p.danger) }
                 downloaded != null -> Button(
                     onClick = { requestInstall(downloaded) },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                ) { Text(if (installError.isBlank()) "安装" else "重新安装") }
+                ) { Text(if (installError.isBlank()) "安装" else "重试") }
                 else -> Button(
-                    onClick = { state.start(ctx, info, scope) },
+                    onClick = { info?.let { state.start(ctx, it, scope) } },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                ) { Text("立即更新") }
+                ) { Text(if (forced && state.error.isNotBlank()) "重试" else "立即更新") }
             }
         },
         dismissButton = {
-            if (!downloading) {
+            if (forced && !downloading && !checking &&
+                (info == null || state.error.isNotBlank() || installError.isNotBlank())
+            ) {
+                TextButton(onClick = {
+                    if (!UpdateChecker.openReleasesPage(ctx)) installError = "无法打开下载页，请检查浏览器后重试"
+                }) { Text("打开下载页", fontSize = 14.sp, color = p.textDim) }
+            } else if (!forced && !downloading) {
                 Row {
                     TextButton(onClick = { state.reset(); onSkip() }) { Text("跳过此版本", fontSize = 14.sp, color = p.textDim) }
                     TextButton(onClick = { state.reset(); onLater() }) { Text("稍后提醒", fontSize = 14.sp, color = p.textDim) }

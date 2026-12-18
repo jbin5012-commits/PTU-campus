@@ -31,6 +31,8 @@ import kotlinx.coroutines.withContext
 object UpdateChecker {
     const val GITHUB_RELEASES_URL =
         "https://api.github.com/repos/jbin5012-commits/PTU-campus/releases/latest"
+    const val GITHUB_RELEASES_PAGE_URL =
+        "https://github.com/jbin5012-commits/PTU-campus/releases/latest"
     const val PREF_NAME = "ptu_remote_update"
     const val KEY_LAST_CHECK_MS = "last_check_ms"
     const val KEY_SKIPPED = "skipped_versions"
@@ -105,6 +107,9 @@ object UpdateChecker {
     /** 候选版本是否比当前版本更新。 */
     fun isNewer(current: String, candidate: String): Boolean =
         compareVersions(current, candidate) > 0
+
+    fun shouldSkipForAutomatic(skipped: Boolean, forceRequired: Boolean): Boolean =
+        skipped && !forceRequired
 
     // ---------------- 解析 ----------------
 
@@ -245,7 +250,7 @@ object UpdateChecker {
         if (!shouldAutoCheck(lastCheckMs(ctx), now, versionChanged, force)) return CheckResult.UpToDate
         val result = fetchLatest(currentVersion, manual = false)
         if (result is CheckResult.Update) {
-            if (!ignoreSkipped && isSkipped(ctx, result.info.version)) {
+            if (shouldSkipForAutomatic(isSkipped(ctx, result.info.version), ignoreSkipped)) {
                 markChecked(ctx)
                 return CheckResult.UpToDate
             }
@@ -255,6 +260,12 @@ object UpdateChecker {
     }
 
     // ---------------- 下载与安装 ----------------
+
+    sealed class DownloadResult {
+        data object Success : DownloadResult()
+        data object Cancelled : DownloadResult()
+        data class Failed(val message: String) : DownloadResult()
+    }
 
     /**
      * 可取消的 APK 下载器。调用 [cancel] 后协程在下一次读循环处停止并删除半成品。
@@ -286,7 +297,13 @@ object UpdateChecker {
         downloader: ApkDownloader,
         url: String,
         onProgress: (Float) -> Unit,
-    ): Boolean {
+    ): Boolean = downloadDetailed(downloader, url, onProgress) is DownloadResult.Success
+
+    suspend fun downloadDetailed(
+        downloader: ApkDownloader,
+        url: String,
+        onProgress: (Float) -> Unit,
+    ): DownloadResult {
         return try {
             withContext(Dispatchers.IO) {
                 ensureActive()
@@ -294,10 +311,11 @@ object UpdateChecker {
                 http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         onProgress(-1f)
-                        return@withContext false
+                        return@withContext DownloadResult.Failed("下载服务器返回 HTTP ${resp.code}")
                     }
                     val total = resp.body?.contentLength() ?: -1L
-                    val input = resp.body?.byteStream() ?: return@withContext false
+                    val input = resp.body?.byteStream()
+                        ?: return@withContext DownloadResult.Failed("下载响应为空")
                     val out = FileOutputStream(downloader.target)
                     try {
                         val buf = ByteArray(8192)
@@ -306,7 +324,7 @@ object UpdateChecker {
                             if (downloader.cancelled) {
                                 out.close()
                                 downloader.target.delete()
-                                return@withContext false
+                                return@withContext DownloadResult.Cancelled
                             }
                             val n = input.read(buf)
                             if (n <= 0) break
@@ -316,11 +334,11 @@ object UpdateChecker {
                         }
                         out.flush()
                         out.close()
-                        true
+                        DownloadResult.Success
                     } catch (e: Exception) {
                         runCatching { out.close() }
                         downloader.target.delete()
-                        false
+                        DownloadResult.Failed("下载中断：${e.message ?: e.javaClass.simpleName}")
                     } finally {
                         runCatching { input.close() }
                     }
@@ -328,9 +346,17 @@ object UpdateChecker {
             }
         } catch (e: Exception) {
             runCatching { downloader.target.delete() }
-            false
+            if (downloader.cancelled) DownloadResult.Cancelled
+            else DownloadResult.Failed("下载失败：${e.message ?: e.javaClass.simpleName}")
         }
     }
+
+    fun openReleasesPage(ctx: Context): Boolean = runCatching {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_RELEASES_PAGE_URL)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+        true
+    }.getOrDefault(false)
 
     /** 安装状态。 */
     sealed class InstallState {

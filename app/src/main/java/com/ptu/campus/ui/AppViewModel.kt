@@ -1138,6 +1138,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 待展示的新版本信息（有值时 RemoteDialogs 入队更新弹窗）。 */
     var remoteUpdate: UpdateChecker.ReleaseInfo? by mutableStateOf(null)
         private set
+    var remoteUpdateForced by mutableStateOf(false)
+        private set
+    var minimumSupportedVersion by mutableStateOf("")
+        private set
+    var forceUpdateMessage by mutableStateOf("")
+        private set
+    var forceUpdateOffline by mutableStateOf(false)
+        private set
+    var forceUpdateError by mutableStateOf("")
+        private set
     /** 待展示的公告（有值时 RemoteDialogs 入队公告弹窗）。 */
     var remoteAnnouncement: AnnouncementChecker.Announcement? by mutableStateOf(null)
         private set
@@ -1173,16 +1183,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (result) {
             is UpdateChecker.CheckResult.Update -> {
                 remoteUpdate = result.info
+                forceUpdateOffline = false
+                forceUpdateError = ""
                 remoteCheckStatus = if (manual) "发现新版本 ${result.info.version}" else ""
             }
             is UpdateChecker.CheckResult.UpToDate -> {
                 remoteUpdate = null
+                forceUpdateOffline = remoteUpdateForced
+                if (remoteUpdateForced) forceUpdateError = "更新服务暂未提供可用安装包"
                 remoteCheckStatus = if (manual) "已是最新版本" else ""
             }
             is UpdateChecker.CheckResult.Failed -> {
                 remoteUpdate = null
+                forceUpdateOffline = remoteUpdateForced
+                if (remoteUpdateForced) forceUpdateError = result.message
                 remoteCheckStatus = if (manual) "检查失败：${result.message.ifBlank { "未知错误" }}" else ""
             }
+        }
+    }
+
+    private fun applyForcePolicy(announcement: AnnouncementChecker.Announcement?) {
+        val current = com.ptu.campus.BuildConfig.VERSION_NAME
+        minimumSupportedVersion = announcement?.minSupportedVersion.orEmpty()
+        forceUpdateMessage = announcement?.forceUpdateMessage.orEmpty()
+        remoteUpdateForced = AnnouncementChecker.isBelowMinimum(current, minimumSupportedVersion)
+        forceUpdateOffline = remoteUpdateForced && remoteUpdate == null
+        if (!remoteUpdateForced) {
+            forceUpdateError = ""
+        } else if (forceUpdateOffline && forceUpdateError.isBlank()) {
+            forceUpdateError = "尚未获取到安装包，请重试连接"
         }
     }
 
@@ -1197,7 +1226,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 启动及 ON_RESUME 共用入口；升级和连续失败重试绕过节流。 */
     fun checkOnLaunch() {
         if (remoteSessionActive || remoteChecking || announcementBusy) return
-        if (remoteAnnouncement != null || remoteUpdate != null) return
+        if (!remoteUpdateForced && (remoteAnnouncement != null || remoteUpdate != null)) return
         launchRetryJob?.cancel()
         launchRetryJob = null
         remoteSessionActive = true
@@ -1205,13 +1234,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         announcementBusy = true
         val app = getApplication<Application>()
         val current = com.ptu.campus.BuildConfig.VERSION_NAME
+        applyForcePolicy(AnnouncementChecker.cached(app))
+        val forcedAtStart = remoteUpdateForced
         val versionChanged = UpdateChecker.hasVersionChanged(app, current)
-        val force = RemoteCheckPolicy.shouldBypassThrottle(versionChanged, launchFailureCount)
+        val force = remoteUpdateForced ||
+            RemoteCheckPolicy.shouldBypassThrottle(versionChanged, launchFailureCount)
         viewModelScope.launch {
             try {
                 coroutineScope {
                     val updateDeferred = async(Dispatchers.IO) {
-                        runCatching { UpdateChecker.autoCheck(app, current, force = force) }
+                        runCatching {
+                            UpdateChecker.autoCheck(
+                                app, current, force = force, ignoreSkipped = remoteUpdateForced,
+                            )
+                        }
                             .getOrElse { UpdateChecker.CheckResult.Failed("网络请求失败：${it.message ?: it.javaClass.simpleName}") }
                     }
                     val announcementDeferred = async(Dispatchers.IO) {
@@ -1223,7 +1259,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     handleUpdateResult(updateResult, manual = false)
                     val announcementResult = announcementDeferred.await()
                     handleAnnouncementResult(announcementResult, manual = false)
-                    val failed = updateResult is UpdateChecker.CheckResult.Failed ||
+                    var effectiveUpdateResult = updateResult
+                    // 新配置刚把当前版本纳入强制范围时，原请求可能受跳过列表影响，立即补一次强制检查。
+                    if (remoteUpdateForced && !forcedAtStart && updateResult !is UpdateChecker.CheckResult.Update) {
+                        remoteChecking = true
+                        effectiveUpdateResult = withContext(Dispatchers.IO) {
+                            runCatching {
+                                UpdateChecker.autoCheck(app, current, force = true, ignoreSkipped = true)
+                            }.getOrElse { UpdateChecker.CheckResult.Failed("网络请求失败：${it.message ?: it.javaClass.simpleName}") }
+                        }
+                        handleUpdateResult(effectiveUpdateResult, manual = false)
+                        remoteChecking = false
+                    }
+                    val failed = effectiveUpdateResult is UpdateChecker.CheckResult.Failed ||
                         announcementResult is AnnouncementChecker.Result.Failed
                     if (failed) {
                         launchFailureCount += 1
@@ -1279,10 +1327,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             is AnnouncementChecker.Result.None -> if (manual) note("暂无公告")
             is AnnouncementChecker.Result.Failed -> if (manual) note("公告加载失败：${result.message.ifBlank { "未知错误" }}")
         }
+        if (result !is AnnouncementChecker.Result.Failed) {
+            applyForcePolicy(AnnouncementChecker.cached(getApplication()))
+        }
     }
 
     /** 更新弹窗消失（用户选择稍后/跳过/关闭）。 */
-    fun dismissRemoteUpdate() { remoteUpdate = null }
+    fun dismissRemoteUpdate() {
+        if (!remoteUpdateForced) remoteUpdate = null
+    }
 
     /** 公告弹窗消失（用户点了「知道了」）：清状态并把该公告 id 记为已读，避免下次启动重复弹出。 */
     fun dismissRemoteAnnouncement() {
