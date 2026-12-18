@@ -121,7 +121,6 @@ ptu/
 ├── tools/reverse/               # 抓包 / Frida Hook / 反编译 / 协议回归脚本（逆向工具箱）
 ├── screenshots/                 # README 精选截图
 ├── promo/                       # 宣传片生成脚本（PIL + ffmpeg + SAPI 旁白）
-└── dist/                        # 构建产物（APK、源码包）
 ```
 
 ---
@@ -259,7 +258,7 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 🎬 宣传片
 
-成品：`dist/PTU-promo-bgm.mp4`（1920×1080 · 30 fps · H.264 + AAC 192k · 33.6 s · 无旁白，纯配乐）。
+成品为无旁白配乐版宣传片（1920×1080 · 30 fps · H.264 + AAC 192k · 33.6 s · 无旁白，纯配乐）。
 
 - `promo/make_video_silent.py`：当前使用。6 个分镜（首页 → 课表 → 快递 → 校园生活 → 五套皮肤 → 品牌收尾），只留功能标签，不放中文旁白；配乐为 numpy 程序合成的城市流行 / 未来贝司节拍（92 BPM，pad + 808 bass + 鼓组 + 拨弦琶音）。
 - `promo/make_video.py` + `promo/make_voice.ps1`：旧版带旁白 74 s 版本，保留脚本备用。
@@ -270,10 +269,9 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 📦 发布与更新
 
-- `dist/PTU-Campus-debug.apk`：可直接安装的 Debug 签名包。
-- `dist/ptu-campus-src.zip`：精简源码包（不含构建产物、截图过程文件、逆向抓包产物）。
-- `dist/PTU-promo-bgm.mp4`：无旁白配乐版宣传片成品。
-- `dist/icon/`：新图标预览与 512/1024 PNG；`tools/brand/make_icon.py` 为图标生成源（晴空蓝渐变 + 白课表卡片 + 樱粉待办圆点，与默认皮肤 sky 同色系）。
+- **下载安装**：到 [Releases](https://github.com/jbin5012-commits/PTU-campus/releases) 下载最新版 APK 直接安装（Android 8.0+）。
+- **应用内更新**：新版本发布后，App 内会自动提示更新，也可在设置中手动检查。
+- **宣传片**：`promo/make_video_silent.py` 生成（无旁白配乐版）；图标生成源为 `tools/brand/make_icon.py`（晴空蓝渐变 + 白课表卡片 + 樱粉待办圆点，与默认皮肤 sky 同色系）。
 
 ---
 
