@@ -7,9 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,24 +19,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LocalShipping
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
@@ -52,10 +46,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -131,7 +126,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl: String = "", onConsumeRoute: () -> Unit) {
     val pages = remember { mutableStateListOf<Route>() }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // 新保存键隔离旧六 Tab 索引；旧值不直接套用，避免原「生活」等索引误进「我的」。
+    var tab by rememberSaveable(key = "four_tab_navigation_v1") { mutableIntStateOf(0) }
     val p = PtuTheme.palette
 
     // 打开 App 静默补一次自动同步（距上次超过 15 分钟才跑）
@@ -177,10 +173,25 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
     BackHandler(enabled = pages.isNotEmpty()) { back() }
 
     com.ptu.campus.ui.WallpaperBackdrop(data = vm.data, modifier = Modifier.fillMaxSize()) {
-        if (pages.isEmpty()) {
-            HomeScaffold(tab, onSelect = { tab = it }, vm = vm, onOpen = ::open, savedTabs = savedTabs)
-        } else {
-            PageHost(pages.last(), vm = vm, onBack = ::back, onOpen = ::open)
+        // 旧版本可能恢复 4/5；显式回首页，避免钳制到 3 而误进「我的」。
+        val selectedTab = tab.takeIf { it in TABS.indices } ?: 0
+        Crossfade(
+            targetState = pages.lastOrNull(),
+            modifier = Modifier.fillMaxSize(),
+            animationSpec = tween(durationMillis = PtuTheme.tokens.motion.normalMs),
+            label = "page_switch",
+        ) { route ->
+            if (route == null) {
+                HomeScaffold(
+                    selectedTab,
+                    onSelect = { tab = it.takeIf { index -> index in TABS.indices } ?: 0 },
+                    vm = vm,
+                    onOpen = ::open,
+                    savedTabs = savedTabs,
+                )
+            } else {
+                PageHost(route, vm = vm, onBack = ::back, onOpen = ::open)
+            }
         }
         val snack = vm.snack
         if (snack != null) {
@@ -200,15 +211,13 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
     }
 }
 
-private data class TabSpec(val label: String, val icon: ImageVector, val iconSelected: ImageVector)
+private data class TabSpec(val label: String, val icon: ImageVector)
 
 private val TABS = listOf(
-    TabSpec("首页", Icons.Outlined.Home, Icons.Rounded.Home),
-    TabSpec("课程", Icons.Outlined.CalendarMonth, Icons.Rounded.CalendarMonth),
-    TabSpec("学习", Icons.Outlined.School, Icons.Rounded.School),
-    TabSpec("生活", Icons.Outlined.GridView, Icons.Rounded.GridView),
-    TabSpec("快递", Icons.Outlined.LocalShipping, Icons.Rounded.LocalShipping),
-    TabSpec("我的", Icons.Outlined.Person, Icons.Rounded.Person),
+    TabSpec("首页", Icons.Outlined.Home),
+    TabSpec("学习", Icons.Outlined.School),
+    TabSpec("生活", Icons.Outlined.GridView),
+    TabSpec("我的", Icons.Outlined.Person),
 )
 
 @Composable
@@ -216,14 +225,19 @@ private fun HomeScaffold(tab: Int, onSelect: (Int) -> Unit, vm: AppViewModel, on
     savedTabs: androidx.compose.runtime.saveable.SaveableStateHolder) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            savedTabs.SaveableStateProvider(tab) {
-                when (tab) {
-                    0 -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
-                    1 -> TimetableScreen(vm, onOpen, onSelectTab = onSelect)
-                    2 -> StudyScreen(vm, onOpen)
-                    3 -> LifeScreen(vm, onOpen)
-                    4 -> ExpressScreen(vm, onOpen)
-                    else -> MeScreen(vm, onOpen)
+            Crossfade(
+                targetState = tab,
+                animationSpec = tween(durationMillis = PtuTheme.tokens.motion.normalMs),
+                label = "tab_switch",
+            ) { selectedTab ->
+                savedTabs.SaveableStateProvider(selectedTab) {
+                    when (selectedTab) {
+                        0 -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
+                        1 -> StudyScreen(vm, onOpen)
+                        2 -> LifeScreen(vm, onOpen)
+                        3 -> MeScreen(vm, onOpen)
+                        else -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
+                    }
                 }
             }
         }
@@ -237,63 +251,57 @@ private fun HomeScaffold(tab: Int, onSelect: (Int) -> Unit, vm: AppViewModel, on
 @Composable
 private fun BottomBar(tab: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val p = PtuTheme.palette
-    val dark = p.dark
-    val shape = RoundedCornerShape(34.dp)
-    // 玻璃胶囊浮条：半透明渐变底 + 白色高光描边，悬浮于壁纸之上
+    val tokens = PtuTheme.tokens
+    val shape = RoundedCornerShape(tokens.radii.sheet)
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = tokens.spacing.md, vertical = tokens.spacing.xs),
         shape = shape,
-        color = Color.Transparent,
-        shadowElevation = if (dark) 0.dp else 6.dp,
+        color = p.surface,
+        border = BorderStroke(tokens.spacing.xxs / 2, p.line),
+        shadowElevation = if (p.dark) tokens.spacing.xxs else tokens.spacing.xs,
         tonalElevation = 0.dp,
     ) {
-        Box(
-            Modifier
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            if (dark) Color(0xFF243056).copy(alpha = 0.86f) else Color.White.copy(alpha = 0.80f),
-                            if (dark) Color(0xFF1A2440).copy(alpha = 0.90f) else Color(0xFFE9F0FF).copy(alpha = 0.78f),
-                        )
-                    )
-                )
-                .border(1.dp, Color.White.copy(alpha = if (dark) 0.10f else 0.85f), shape)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.xs, vertical = tokens.spacing.xs),
+            horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                TABS.forEachIndexed { i, spec ->
-                    val sel = i == tab
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 2.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(
-                                if (sel) p.accentSoft.copy(alpha = if (dark) 0.55f else 0.85f) else Color.Transparent,
-                            )
-                            .clickable { onSelect(i) }
-                            .padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Icon(
-                            if (sel) spec.iconSelected else spec.icon,
-                            contentDescription = null,
-                            tint = if (sel) p.accent else p.textDim,
-                            modifier = Modifier.size(22.dp),
+            TABS.forEachIndexed { i, spec ->
+                val sel = i == tab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = tokens.spacing.xxs)
+                        .heightIn(min = tokens.spacing.touch)
+                        .clip(RoundedCornerShape(tokens.radii.medium))
+                        .background(if (sel) p.accentSoft else p.surface)
+                        .selectable(
+                            selected = sel,
+                            onClick = { onSelect(i) },
+                            role = Role.Tab,
                         )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            spec.label,
-                            fontSize = 11.sp,
-                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (sel) p.accent else p.textDim,
-                        )
-                    }
+                        .semantics {
+                            contentDescription = "${spec.label}，底部导航"
+                            stateDescription = if (sel) "已选中" else "未选中"
+                        }
+                        .padding(vertical = tokens.spacing.xs),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        spec.icon,
+                        contentDescription = null,
+                        tint = if (sel) p.accent else p.textDim,
+                        modifier = Modifier.size(tokens.spacing.xl),
+                    )
+                    Spacer(Modifier.height(tokens.spacing.xxs))
+                    Text(
+                        spec.label,
+                        fontSize = tokens.type.eyebrow,
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (sel) p.accent else p.textDim,
+                    )
                 }
             }
         }
@@ -307,7 +315,8 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.CampusNet -> CampusNetScreen(vm, onBack) { url -> onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, url)) }
         is Route.PerfectCampus -> PerfectCampusScreen(vm, onBack)
         is Route.Chaoxing -> ChaoxingScreen(vm, onBack) { onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.CHAOXING)) }
-        is Route.Jw -> JwScreen(vm, onBack, onOpenRooms = { onOpen(Route.Rooms) }, onOpenTimetable = { onOpen(Route.Tab(1)) }, onOpenGrades = { onOpen(Route.Grades) })
+        is Route.Jw -> JwScreen(vm, onBack, onOpenRooms = { onOpen(Route.Rooms) }, onOpenTimetable = { onOpen(Route.Timetable) }, onOpenGrades = { onOpen(Route.Grades) })
+        is Route.Timetable -> TimetableScreen(vm, onOpen, onSelectTab = { onOpen(Route.Tab(it)) })
         is Route.Grades -> GradesScreen(vm, onBack)
         is Route.Ykt -> YktScreen(vm, onBack)
         is Route.Nfc -> NfcScreen(vm, onBack, onOpenIdentity = { onOpen(Route.Identity) })

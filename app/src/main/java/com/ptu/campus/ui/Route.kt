@@ -10,6 +10,7 @@ sealed class Route {
     object Ykt : Route()
     object Chaoxing : Route()
     object Jw : Route()
+    object Timetable : Route()
     object Grades : Route()
     object Nfc : Route()
     object Identity : Route()
