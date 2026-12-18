@@ -148,6 +148,34 @@ class RemoteFeatureTest {
     }
 
     @Test
+    fun announcement_minimumSupportAndMessage_areParsedAndCachedModelIsFailOpen() {
+        val ann = AnnouncementChecker.parse(
+            JSONObject().put("id", 8)
+                .put("min_supported_version", "1.4.0")
+                .put("force_update_message", "请立即更新").toString(),
+        )
+        assertEquals("1.4.0", ann?.minSupportedVersion)
+        assertEquals("请立即更新", ann?.forceUpdateMessage)
+        assertTrue(AnnouncementChecker.isBelowMinimum("1.3.9", ann?.minSupportedVersion.orEmpty()))
+        assertTrue(!AnnouncementChecker.isBelowMinimum("1.4.0", ann?.minSupportedVersion.orEmpty()))
+
+        val missing = AnnouncementChecker.parse(JSONObject().put("id", 9).toString())
+        assertEquals("", missing?.minSupportedVersion)
+        assertEquals("", missing?.forceUpdateMessage)
+        assertTrue(!AnnouncementChecker.isBelowMinimum("1.0.0", missing?.minSupportedVersion.orEmpty()))
+        assertTrue(!AnnouncementChecker.isBelowMinimum("1.0.0", "not-a-version"))
+        assertNull(AnnouncementChecker.parse("{broken"))
+    }
+
+    @Test
+    fun forcedUpdate_ignoresThrottleAndSkippedVersion() {
+        val last = 100_000L
+        assertTrue(UpdateChecker.shouldAutoCheck(last, last + 1_000L, force = true))
+        assertTrue(!UpdateChecker.shouldSkipForAutomatic(skipped = true, forceRequired = true))
+        assertTrue(UpdateChecker.shouldSkipForAutomatic(skipped = true, forceRequired = false))
+    }
+
+    @Test
     fun dialogPriority_agreementBeforeAnnouncementBeforeUpdate() {
         // 三个都存在时，协议优先
         assertEquals(RemoteDialogKind.AGREEMENT,
@@ -166,5 +194,21 @@ class RemoteFeatureTest {
         // 协议优先于更新
         assertEquals(RemoteDialogKind.AGREEMENT,
             nextRemoteDialog(true, false, true))
+    }
+
+    @Test
+    fun dialogPriority_forcedUpdatePrecedesAnnouncementAndNeverWaits() {
+        assertEquals(
+            RemoteDialogKind.FORCE_UPDATE,
+            nextRemoteDialog(false, true, true, waitingForAnnouncement = true, hasForcedUpdate = true),
+        )
+        assertEquals(
+            RemoteDialogKind.FORCE_UPDATE,
+            nextRemoteDialog(false, false, false, hasForcedUpdate = true),
+        )
+        assertEquals(
+            RemoteDialogKind.AGREEMENT,
+            nextRemoteDialog(true, true, true, hasForcedUpdate = true),
+        )
     }
 }

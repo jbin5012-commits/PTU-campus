@@ -37,6 +37,8 @@ object AnnouncementChecker {
         val content: String,
         val force: Boolean,
         val enabled: Boolean,
+        val minSupportedVersion: String = "",
+        val forceUpdateMessage: String = "",
     )
 
     /** 公告拉取结果。 */
@@ -60,8 +62,19 @@ object AnnouncementChecker {
             content = root.optString("content").ifBlank { "（暂无内容）" },
             force = root.optBoolean("force", false),
             enabled = root.optBoolean("enabled", true),
+            minSupportedVersion = root.optString("min_supported_version").trim(),
+            forceUpdateMessage = root.optString("force_update_message"),
         )
     }.getOrNull()
+
+    /** 仅使用最后一次成功缓存；从未成功拉取或版本无效时均 fail-open。 */
+    fun cached(ctx: Context): Announcement? = runCatching {
+        ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_CACHE, null)?.let(::parse)
+    }.getOrNull()
+
+    fun isBelowMinimum(currentVersion: String, minSupportedVersion: String): Boolean =
+        minSupportedVersion.isNotBlank() && UpdateChecker.isNewer(currentVersion, minSupportedVersion)
 
     /** 上次拉取时间戳（毫秒），未记录返回 0。 */
     fun lastFetchMs(ctx: Context): Long =
