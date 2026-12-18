@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSizeIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -41,11 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.ptu.campus.ui.isCrane
 import com.ptu.campus.ui.isMochi
 
-/**
- * 组件库：晴空蓝 / 学院红使用玻璃拟态（半透明白卡 + 顶部高光描边 + 渐变胶囊按钮）；
- * 奶油手账 / 朱砂丹青切换为纸感卡片（不透明纸底 + 细线描边 / 浅投影、方角或小圆角），
- * 插画按主题切换为手账小狗 / 丹青仙鹤。全部由 Canvas 绘制，不引入外部图片资源。
- */
+/** 组件只消费主题令牌：晴空蓝玻璃、学院红红白、奶油纸感、朱砂宣纸共用同一实现。 */
 
 /** 主题卡片：旧主题为玻璃卡；纸感主题为不透明纸卡 + 细线描边 / 浅投影。 */
 @Composable
@@ -58,36 +57,23 @@ fun GlassCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val p = PtuTheme.palette
-    if (p.isPaperTheme) {
-        val shape = RoundedCornerShape(radius)
-        val paperColor = if (color == p.surface) p.surface else color
-        val border = BorderStroke(if (p.isCrane) 1.dp else 1.2.dp, p.line.copy(alpha = if (p.dark) 0.9f else 0.85f))
-        val shadow = if (p.dark) 0.dp else if (p.isMochi) 3.dp else 1.dp
-        if (onClick != null) {
-            Surface(onClick = onClick, modifier = modifier, shape = shape, color = paperColor, border = border, shadowElevation = shadow) {
-                Column(Modifier.padding(padding), content = content)
-            }
-        } else {
-            Surface(modifier = modifier, shape = shape, color = paperColor, border = border, shadowElevation = shadow) {
-                Column(Modifier.padding(padding), content = content)
-            }
-        }
-        return
-    }
+    val touch = PtuTheme.tokens.spacing.touch
     val shape = RoundedCornerShape(radius)
-    val border = BorderStroke(1.dp, if (p.dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.78f))
+    val border = BorderStroke(1.dp, p.line.copy(alpha = if (p.dark) 0.9f else 0.85f))
+    val shadow = if (p.glass || p.dark) 0.dp else 2.dp
+    val cardModifier = if (onClick == null) modifier else modifier.heightIn(min = touch)
     if (onClick != null) {
-        Surface(onClick = onClick, modifier = modifier, shape = shape, color = color, border = border, shadowElevation = 0.dp) {
+        Surface(onClick = onClick, modifier = cardModifier, shape = shape, color = color, border = border, shadowElevation = shadow) {
             Column(Modifier.padding(padding), content = content)
         }
     } else {
-        Surface(modifier = modifier, shape = shape, color = color, border = border, shadowElevation = 0.dp) {
+        Surface(modifier = cardModifier, shape = shape, color = color, border = border, shadowElevation = shadow) {
             Column(Modifier.padding(padding), content = content)
         }
     }
 }
 
-/** 玻璃胶囊按钮：主题色渐变底、白字，用于各页主操作。 */
+/** 主题纯色主按钮；禁用态仍使用可辨认文字，触控高度不小于 48dp。 */
 @Composable
 fun GlassButton(
     text: String,
@@ -97,40 +83,29 @@ fun GlassButton(
     height: Dp = 46.dp,
 ) {
     val p = PtuTheme.palette
-    if (p.isPaperTheme) {
-        val shape = if (p.isMochi) RoundedCornerShape(50) else RoundedCornerShape(12.dp)
-        Box(
-            modifier
-                .height(height)
-                .clip(shape)
-                .background(
-                    if (enabled) Brush.horizontalGradient(listOf(p.accent, p.accentEnd))
-                    else Brush.horizontalGradient(listOf(p.line, p.line))
-                )
-                .clickable(enabled = enabled, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(text, color = p.onAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = if (p.isCrane) 2.sp else 0.sp)
-        }
-        return
-    }
+    val touch = PtuTheme.tokens.spacing.touch
     val shape = RoundedCornerShape(50)
     Box(
         modifier
-            .height(height)
+            .height(height.coerceAtLeast(touch))
             .clip(shape)
-            .background(
-                if (enabled) Brush.horizontalGradient(listOf(p.accent, p.accentEnd))
-                else Brush.horizontalGradient(listOf(p.line, p.line))
-            )
-            .clickable(enabled = enabled, onClick = onClick),
+            .background(if (enabled) p.accent else p.surfaceAlt)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = p.onAccent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text,
+            color = if (enabled) p.onAccent else p.textDim,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
     }
 }
 
-/** 圆形玻璃图标按钮：白色半透底 + 主题色图标（标题栏右侧用）。 */
+/** 图标视觉尺寸保持原 API，外层触控区域至少为 48dp。gradient 参数仅为源码兼容保留。 */
 @Composable
 fun GlassIconButton(
     icon: ImageVector,
@@ -142,37 +117,27 @@ fun GlassIconButton(
     gradient: Boolean = false,
 ) {
     val p = PtuTheme.palette
-    if (p.isPaperTheme) {
-        val shape = if (p.isMochi) CircleShape else RoundedCornerShape(10.dp)
+    val touch = PtuTheme.tokens.spacing.touch
+    val visualSize = size.coerceAtLeast(24.dp)
+    val shape = CircleShape
+    Box(
+        modifier
+            .requiredSizeIn(minWidth = touch, minHeight = touch)
+            .clip(RoundedCornerShape(PtuTheme.tokens.radii.medium))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
-            modifier
-                .height(size)
+            Modifier
+                .size(visualSize)
                 .clip(shape)
-                .background(if (gradient) Brush.linearGradient(listOf(p.accent, p.accentEnd)) else Brush.linearGradient(listOf(p.surface, p.surface)))
-                .border(1.dp, if (p.isCrane) p.line else Color.White.copy(alpha = if (p.dark) 0.12f else 0.9f), shape)
-                .clickable(onClick = onClick)
-                .padding((size - 22.dp) / 2),
+                .background(if (gradient) p.accent else p.surface)
+                .border(1.dp, p.line, shape)
+                .padding(((visualSize - 22.dp) / 2).coerceAtLeast(0.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, contentDescription = contentDescription, tint = if (gradient) p.onAccent else tint)
         }
-        return
-    }
-    val shape = CircleShape
-    Box(
-        modifier
-            .height(size)
-            .clip(shape)
-            .background(
-                if (gradient) Brush.linearGradient(listOf(p.accent, p.accentEnd))
-                else Brush.verticalGradient(listOf(Color.White.copy(alpha = if (p.dark) 0.14f else 0.80f), Color.White.copy(alpha = if (p.dark) 0.06f else 0.45f)))
-            )
-            .border(1.dp, Color.White.copy(alpha = if (p.dark) 0.12f else 0.85f), shape)
-            .clickable(onClick = onClick)
-            .padding((size - 22.dp) / 2),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = contentDescription, tint = if (gradient) p.onAccent else tint)
     }
 }
 
