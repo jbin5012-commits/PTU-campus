@@ -1182,18 +1182,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleUpdateResult(result: UpdateChecker.CheckResult, manual: Boolean) {
         when (result) {
             is UpdateChecker.CheckResult.Update -> {
+                if (remoteUpdate?.version != result.info.version) {
+                    remoteDownloadActive = false
+                }
                 remoteUpdate = result.info
                 forceUpdateOffline = false
                 forceUpdateError = ""
                 remoteCheckStatus = if (manual) "发现新版本 ${result.info.version}" else ""
             }
             is UpdateChecker.CheckResult.UpToDate -> {
+                // 自动检查暂无新包时保留强制更新已拿到的安装包信息，避免从安装器返回后入口消失。
+                if (remoteUpdateForced && !manual && remoteUpdate != null) return
                 remoteUpdate = null
                 forceUpdateOffline = remoteUpdateForced
                 if (remoteUpdateForced) forceUpdateError = "更新服务暂未提供可用安装包"
                 remoteCheckStatus = if (manual) "已是最新版本" else ""
             }
             is UpdateChecker.CheckResult.Failed -> {
+                if (remoteUpdateForced && !manual && remoteUpdate != null) return
                 remoteUpdate = null
                 forceUpdateOffline = remoteUpdateForced
                 if (remoteUpdateForced) forceUpdateError = result.message
@@ -1222,12 +1228,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var remoteSessionActive = false
     private var launchRetryJob: Job? = null
     private var launchFailureCount = 0
+    /** 强制更新正在下载或已下载待安装：ON_RESUME 不得重启远程会话，否则会清掉可安装包入口。 */
+    private var remoteDownloadActive = false
 
-    /** 启动及 ON_RESUME 共用入口；升级和连续失败重试绕过节流。 */
-    fun checkOnLaunch() {
+    fun setRemoteDownloadActive(active: Boolean) {
+        remoteDownloadActive = active
+    }
+
+    /**
+     * 启动及 ON_RESUME 共用入口；升级和连续失败重试绕过节流。
+     * @param scheduled true 表示由 10/30/60 秒退避定时器触发；前台触发在等待期内直接返回，不重置计时。
+     */
+    fun checkOnLaunch(scheduled: Boolean = false) {
+        if (remoteDownloadActive) return
         if (remoteSessionActive || remoteChecking || announcementBusy) return
+        if (!scheduled && !RemoteCheckPolicy.shouldAllowForegroundCheck(
+                launchRetryJob?.isActive == true, remoteUpdateForced, launchFailureCount)
+        ) return
         if (!remoteUpdateForced && (remoteAnnouncement != null || remoteUpdate != null)) return
-        launchRetryJob?.cancel()
         launchRetryJob = null
         remoteSessionActive = true
         remoteChecking = true
@@ -1271,8 +1289,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         handleUpdateResult(effectiveUpdateResult, manual = false)
                         remoteChecking = false
                     }
+                    // 公告离线副本仍展示，但不算刷新成功：不提交 last_seen_version，继续按退避重试。
                     val failed = effectiveUpdateResult is UpdateChecker.CheckResult.Failed ||
-                        announcementResult is AnnouncementChecker.Result.Failed
+                        announcementResult is AnnouncementChecker.Result.Failed ||
+                        (announcementResult as? AnnouncementChecker.Result.Show)?.offline == true
                     if (failed) {
                         launchFailureCount += 1
                         scheduleLaunchRetry()
@@ -1297,7 +1317,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         launchRetryJob = viewModelScope.launch {
             delay(wait)
             launchRetryJob = null
-            checkOnLaunch()
+            checkOnLaunch(scheduled = true)
         }
     }
 

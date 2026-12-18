@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,10 +50,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.ptu.campus.data.IdentityInfo
 import com.ptu.campus.ui.AppViewModel
+import com.ptu.campus.ui.EmptyState
+import com.ptu.campus.ui.ErrorState
+import com.ptu.campus.ui.LoadingState
+import com.ptu.campus.ui.PageHeader
 import com.ptu.campus.ui.NfcHardware
 import com.ptu.campus.ui.NfcReading
 import com.ptu.campus.ui.NfcReader
 import com.ptu.campus.ui.PtuCard
+import com.ptu.campus.ui.PtuSwitch
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.SectionLabel
 import com.ptu.campus.ui.TopBar
@@ -73,6 +80,7 @@ import java.time.ZoneId
 @Composable
 fun NfcScreen(vm: AppViewModel, onBack: () -> Unit, onOpenIdentity: () -> Unit = {}) {
     val p = PtuTheme.palette
+    val t = PtuTheme.tokens
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val id = vm.data.identity
@@ -137,8 +145,12 @@ fun NfcScreen(vm: AppViewModel, onBack: () -> Unit, onOpenIdentity: () -> Unit =
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        TopBar("NFC 读卡", onBack = onBack)
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 40.dp)) {
+        PageHeader(
+            title = "NFC 读卡", eyebrow = "NEAR FIELD COMMUNICATION",
+            subtitle = "读取标签并写入本机身份码", onBack = onBack,
+            modifier = Modifier.statusBarsPadding(),
+        )
+        Column(Modifier.padding(horizontal = t.spacing.page).padding(bottom = t.spacing.xxl)) {
 
             // ---- 硬件状态 ----
             PtuCard(Modifier.fillMaxWidth()) {
@@ -162,10 +174,9 @@ fun NfcScreen(vm: AppViewModel, onBack: () -> Unit, onOpenIdentity: () -> Unit =
                             shape = RoundedCornerShape(10.dp),
                         ) { Text("去开启", fontSize = 12.sp) }
                         NfcHardware.READY -> {
-                            Switch(
+                            PtuSwitch(
                                 checked = scanning,
                                 onCheckedChange = { scanning = it; if (!it) err = "" },
-                                colors = SwitchDefaults.colors(checkedTrackColor = p.accent),
                             )
                         }
                         else -> {}
@@ -182,7 +193,19 @@ fun NfcScreen(vm: AppViewModel, onBack: () -> Unit, onOpenIdentity: () -> Unit =
             }
             if (err.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                PtuCard(Modifier.fillMaxWidth()) { Text(err, fontSize = 12.sp, color = p.danger, lineHeight = 17.sp) }
+                PtuCard(Modifier.fillMaxWidth()) {
+                    ErrorState(
+                        message = err,
+                        onRetry = {
+                            err = ""
+                            if (hw == NfcHardware.READY) scanning = true
+                            else if (hw == NfcHardware.DISABLED) runCatching {
+                                ctx.startActivity(Intent(Settings.ACTION_NFC_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        },
+                        retryLabel = if (hw == NfcHardware.DISABLED) "去开启 NFC" else "重新读卡",
+                    )
+                }
             }
 
             // ---- 当前已绑定的身份码 ----
@@ -204,7 +227,43 @@ fun NfcScreen(vm: AppViewModel, onBack: () -> Unit, onOpenIdentity: () -> Unit =
             }
 
             // ---- 本次读卡结果 ----
-            if (last != null) {
+            if (err.isBlank() && last == null) {
+                Spacer(Modifier.height(t.spacing.lg))
+                PtuCard(Modifier.fillMaxWidth()) {
+                    if (scanning && hw == NfcHardware.READY) {
+                        LoadingState("等待靠近 NFC 标签", modifier = Modifier.fillMaxWidth())
+                    } else {
+                        EmptyState(
+                            title = when (hw) {
+                                NfcHardware.READY -> "准备读取校园卡或标签"
+                                NfcHardware.DISABLED -> "NFC 尚未开启"
+                                else -> "当前设备无法读卡"
+                            },
+                            message = when (hw) {
+                                NfcHardware.READY -> "开启读卡后，将卡片或另一台手机贴近手机背面。"
+                                NfcHardware.DISABLED -> "前往系统设置开启 NFC，再返回本页。"
+                                else -> "仍可在身份码页手动录入官方码值。"
+                            },
+                            actionLabel = when (hw) {
+                                NfcHardware.READY -> "开始读卡"
+                                NfcHardware.DISABLED -> "去开启 NFC"
+                                else -> "手动录入身份码"
+                            },
+                            onAction = {
+                                when (hw) {
+                                    NfcHardware.READY -> scanning = true
+                                    NfcHardware.DISABLED -> runCatching {
+                                        ctx.startActivity(Intent(Settings.ACTION_NFC_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                    else -> onOpenIdentity()
+                                }
+                            },
+                            icon = Icons.Outlined.Nfc,
+                        )
+                    }
+                }
+            }
+            if (err.isBlank() && last != null) {
                 val r = last!!
                 Spacer(Modifier.height(12.dp))
                 SectionLabel("本次读到")
@@ -224,14 +283,16 @@ fun NfcScreen(vm: AppViewModel, onBack: () -> Unit, onOpenIdentity: () -> Unit =
                         PtuCard(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                             Text(t, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text, lineHeight = 19.sp)
                             Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = { applyReading(r, t, "NDEF 第 ${i + 1} 条") },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = PtuTheme.tokens.spacing.touch),
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                                 ) { Text("写入校园身份码", fontSize = 12.sp) }
                                 OutlinedButton(
                                     onClick = { applyPayment(r, t) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = PtuTheme.tokens.spacing.touch),
                                     shape = RoundedCornerShape(10.dp),
                                 ) { Text("写入付款码", fontSize = 12.sp) }
                             }
@@ -267,14 +328,14 @@ fun NfcScreen(vm: AppViewModel, onBack: () -> Unit, onOpenIdentity: () -> Unit =
                 PtuCard(Modifier.fillMaxWidth()) {
                     history.drop(1).forEach { h ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { last = h; savedMsg = "" }.padding(vertical = 6.dp),
+                            Modifier.fillMaxWidth().heightIn(min = t.spacing.touch).clickable { last = h; savedMsg = "" }.padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("${h.type} · ${h.uid}", fontSize = 12.sp, color = p.text, fontWeight = FontWeight.SemiBold)
+                                Text("${h.type} · ${h.uid}", fontSize = 12.sp, color = p.text, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 Text(
                                     if (h.texts.isEmpty()) "无 NDEF 文本" else h.texts.joinToString(" | ").take(80),
-                                    fontSize = 11.sp, color = p.textDim,
+                                    fontSize = 11.sp, color = p.textDim, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 )
                             }
                             Text(fmt(h.at).substringAfter(" "), fontSize = 10.sp, color = p.textDim)

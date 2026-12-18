@@ -116,11 +116,14 @@ fun RemoteDialogs(vm: AppViewModel, content: @Composable () -> Unit) {
 
     // ---------- 启动与回到前台检查（checker 节流，VM 防重入） ----------
     val lifecycleOwner = LocalLifecycleOwner.current
+    // 观察者注册时若宿主已 RESUMED 会同步回调一次 ON_RESUME；该次由启动 LaunchedEffect 负责，跳过避免双触发。
+    var observerArmed by remember { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) vm.checkOnLaunch()
+            if (event == Lifecycle.Event.ON_RESUME && observerArmed) vm.checkOnLaunch()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        observerArmed = true
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(Unit) {
@@ -141,6 +144,15 @@ fun RemoteDialogs(vm: AppViewModel, content: @Composable () -> Unit) {
     }
     val scope = rememberCoroutineScope()
     val downloadState = remember { UpdateDownloadState() }
+    // 版本变化时隔离旧下载状态，避免安装上一版本的 APK。
+    LaunchedEffect(upd?.version) {
+        if (upd == null || upd?.version != downloadState.ownerVersion) downloadState.reset()
+        upd?.let { downloadState.ownerVersion = it.version }
+    }
+    // 下载中 / 已下载待安装期间，ON_RESUME 不得重启远程会话清掉可安装包入口。
+    LaunchedEffect(downloadState.downloading, downloadState.downloaded) {
+        vm.setRemoteDownloadActive(downloadState.downloading || downloadState.downloaded != null)
+    }
     when (nextRemoteDialog(
         false, ann != null, upd != null, vm.announcementBusy && !announcementWaitExpired,
         hasForcedUpdate = vm.remoteUpdateForced,
@@ -186,6 +198,9 @@ fun RemoteDialogs(vm: AppViewModel, content: @Composable () -> Unit) {
 /** 下载/安装的瞬时状态；提升到队列层持有，公告抢占导致弹窗暂时离开组合时不丢失进度。 */
 @Stable
 class UpdateDownloadState {
+    /** 当前下载状态对应的版本号，用于版本变化时隔离状态。 */
+    var ownerVersion: String? = null
+        internal set
     var downloading by mutableStateOf(false)
         private set
     /** -1 表示总大小未知。 */
@@ -324,6 +339,14 @@ fun UpdateDialog(
     val downloading = state.downloading
     val downloaded = state.downloaded
     val progress = state.progress
+    // 强制状态下最新版仍低于最低支持版：不允许安装，否则装完依旧被强制弹窗拦住。
+    val blockedBelowMin = forced && info != null &&
+        AnnouncementChecker.isBelowMinimum(info.version, minimumSupportedVersion)
+    LaunchedEffect(blockedBelowMin) {
+        if (blockedBelowMin) {
+            state.reset()
+        }
+    }
 
     // 下载完成：自动调起一次系统安装器（被公告抢占后回来不重复弹）。
     LaunchedEffect(downloaded?.absolutePath) {
@@ -440,10 +463,11 @@ fun UpdateDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                 ) { Text(if (installError.isBlank()) "安装" else "重试") }
                 else -> Button(
-                    onClick = { info?.let { state.start(ctx, it, scope) } },
+        enabled = !blockedBelowMin,
+        onClick = { if (!blockedBelowMin) info?.let { state.start(ctx, it, scope) } },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                ) { Text(if (forced && state.error.isNotBlank()) "重试" else "立即更新") }
+    ) { Text(if (blockedBelowMin) "暂无可用版本" else if (forced && state.error.isNotBlank()) "重试" else "立即更新") }
             }
         },
         dismissButton = {

@@ -11,4 +11,11 @@ object RemoteCheckPolicy {
 
     fun shouldBypassThrottle(versionChanged: Boolean, consecutiveFailures: Int): Boolean =
         versionChanged || consecutiveFailures > 0
+
+    /**
+     * 前台（非定时器）触发的启动检查是否应放行。
+     * 退避等待期内前台触发直接忽略，不重置计时也不新增一轮；超过 3 次失败后仅允许强制更新绕过。
+     */
+    fun shouldAllowForegroundCheck(retryPending: Boolean, forced: Boolean, consecutiveFailures: Int): Boolean =
+        if (forced) true else !retryPending && consecutiveFailures < RETRY_DELAYS_MS.size
 }
