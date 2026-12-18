@@ -23,8 +23,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ptu.campus.data.IdentityInfo
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.BarcodeView
@@ -48,6 +51,8 @@ import com.ptu.campus.ui.Segmented
 import com.ptu.campus.ui.TopBar
 import com.ptu.campus.wanxiao.WanxiaoDestination
 import com.ptu.campus.wanxiao.WanxiaoLauncher
+import com.ptu.campus.wanxiao.capture.OfficialCampusCodeStore
+import kotlinx.coroutines.delay
 
 @Composable
 fun IdentityScreen(vm: AppViewModel, onBack: () -> Unit, startOnPayment: Boolean, onOpenNfc: () -> Unit = {}) {
@@ -70,6 +75,19 @@ fun IdentityBody(
     var fullCode by remember { mutableStateOf<String?>(null) }
     var fullLabel by remember { mutableStateOf("") }
     var showBind by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val capture by OfficialCampusCodeStore.state.collectAsStateWithLifecycle()
+    val now by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(250L)
+        }
+    }
+    val liveOfficial = capture.activeCode(now)
+    var officialFullscreen by remember { mutableStateOf(false) }
+    LaunchedEffect(liveOfficial) {
+        if (liveOfficial == null) officialFullscreen = false
+    }
 
     val campusCode = id.campusCode
     val payCode = id.paymentCode
@@ -147,51 +165,69 @@ fun IdentityBody(
                 }
             }
         } else {
-            if (id.loggedIn && payCode.isNotBlank()) {
-                PtuCard(Modifier.fillMaxWidth(), onClick = { fullCode = payCode; fullLabel = "莆田学院 · 校内付款码" }) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            Modifier.size(200.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            QrCodeView(payCode, Modifier.fillMaxSize())
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text(payCode, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text, letterSpacing = 0.5.sp)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = { fullCode = payCode; fullLabel = "莆田学院 · 校内付款码" },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                ) { Text("全屏显示付款码", fontSize = 14.sp) }
-            } else {
-                val ctx = LocalContext.current
+            OfficialCampusCodeCard(
+                capture = capture,
+                nowMillis = now,
+                onOpenFullscreen = { officialFullscreen = true },
+                onOpenOfficial = { WanxiaoLauncher.open(ctx, WanxiaoDestination.CAMPUS_CODE) },
+            )
+            Spacer(Modifier.height(12.dp))
+            if (liveOfficial != null) {
+                // 实时码优先：静态旧码暂不展示，避免用户或扫码枪误扫已过期的码；存储的数据并未删除。
                 PtuCard(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("完美校园 · 校园码", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f))
-                        Text("17code · 动态 TOTP", fontSize = 10.sp, color = p.accent)
-                    }
-                    Spacer(Modifier.height(6.dp))
+                    Text("实时码优先", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        "付款码用的是完美校园的校园码（虚拟卡 17code）。它是完美校园 App 在本机用卡片密钥按时间生成的动态码（HCE），服务端没有取码接口，本机也无法离线伪造。下面按钮直达完美校园 App 的校园码页面；也可以用 NFC 从另一台手机读码，或把 App 里显示的码值录入。",
-                        fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
+                        "上方是刚从官方前台画面识别出的当前动态码。它在有效期内，本页暂不显示本机保存的旧付款码，避免误扫过期码；原有码值未删除，实时码失效后会恢复原显示。",
+                        fontSize = 11.sp, color = p.textDim, lineHeight = 17.sp,
                     )
+                }
+            } else {
+                if (id.loggedIn && payCode.isNotBlank()) {
+                    PtuCard(Modifier.fillMaxWidth(), onClick = { fullCode = payCode; fullLabel = "莆田学院 · 校内付款码" }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                Modifier.size(200.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                QrCodeView(payCode, Modifier.fillMaxSize())
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(payCode, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text, letterSpacing = 0.5.sp)
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { WanxiaoLauncher.open(ctx, WanxiaoDestination.CAMPUS_CODE) },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                            modifier = Modifier.weight(1f),
-                        ) { Text("打开完美校园校园码", fontSize = 13.sp) }
-                        OutlinedButton(
-                            onClick = { showBind = true },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f),
-                        ) { Text("录入校园码", fontSize = 13.sp) }
+                    Button(
+                        onClick = { fullCode = payCode; fullLabel = "莆田学院 · 校内付款码" },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                    ) { Text("全屏显示付款码", fontSize = 14.sp) }
+                } else {
+                    PtuCard(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("完美校园 · 校园码", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f))
+                            Text("17code · 动态 TOTP", fontSize = 10.sp, color = p.accent)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "付款码用的是完美校园的校园码（虚拟卡 17code）。它是完美校园 App 在本机用卡片密钥按时间生成的动态码（HCE），服务端没有取码接口，本机也无法离线伪造。下面按钮直达完美校园 App 的校园码页面；也可以用 NFC 从另一台手机读码，或把 App 里显示的码值录入。",
+                            fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { WanxiaoLauncher.open(ctx, WanxiaoDestination.CAMPUS_CODE) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                                modifier = Modifier.weight(1f),
+                            ) { Text("打开完美校园校园码", fontSize = 13.sp) }
+                            OutlinedButton(
+                                onClick = { showBind = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) { Text("录入校园码", fontSize = 13.sp) }
+                        }
                     }
                 }
             }
@@ -252,6 +288,9 @@ fun IdentityBody(
     val code = fullCode
     if (code != null) {
         FullscreenBarcode(code = code, label = fullLabel, onClose = { fullCode = null })
+    }
+    if (officialFullscreen && liveOfficial != null) {
+        FullscreenOfficialCampusCode(payload = liveOfficial, expiresAt = capture.expiresAt, onClose = { officialFullscreen = false })
     }
     if (showBind) {
         BindIdentityDialog(vm, id, onDismiss = { showBind = false })

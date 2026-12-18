@@ -312,3 +312,10 @@ object CpdailyProtocol {
         }
     }
 }
+
+/**
+ * CAS 续签写回保护：请求必须仍属于当前已保存的会话，且响应真的带来了非空 Cookie。
+ * 这样旧客户端在用户重新登录后晚到的续签不会覆盖新凭据。
+ */
+internal fun canAcceptCookieRenewal(savedCookie: String, issuedCookie: String, renewedCookie: String): Boolean =
+    savedCookie.isNotBlank() && savedCookie == issuedCookie && renewedCookie.isNotBlank()

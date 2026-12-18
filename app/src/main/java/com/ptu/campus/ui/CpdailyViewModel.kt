@@ -23,11 +23,25 @@ class CpdailyViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { CpdailyManager.refreshTasks() }
     }
 
+    /** 今日校园 App 短信验证码登录（主入口）；串行保护在 Manager。 */
+    fun sendSmsCode(phone: String) {
+        if (ui.value.loginBusy || ui.value.smsBusy) return
+        viewModelScope.launch { CpdailyManager.sendSmsCode(phone) }
+    }
+
+    fun loginBySms(phone: String, code: String) {
+        if (ui.value.loginBusy || ui.value.smsBusy) return
+        viewModelScope.launch { CpdailyManager.loginBySms(phone, code) }
+    }
+
+    /** 备用：统一身份认证密码 + 图形验证码。 */
     fun login(username: String, password: String, captcha: String) {
+        if (ui.value.loginBusy || ui.value.smsBusy) return
         viewModelScope.launch { CpdailyManager.login(username, password, captcha) }
     }
 
     fun refreshCaptcha(username: String) {
+        if (ui.value.loginBusy || ui.value.smsBusy) return
         viewModelScope.launch { CpdailyManager.refreshCaptcha(username) }
     }
 

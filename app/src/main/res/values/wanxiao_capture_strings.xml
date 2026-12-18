@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wanxiao_capture_label">完美校园实时码（仅本机）</string>
+    <string name="wanxiao_capture_description">仅在本机打开完美校园并停留在校园码页面时，按约 1 秒间隔截取屏幕并识别其中的二维码。识别到的动态码只保存在内存中，到期自动失效，不上传、不写日志、不保存截图，也不读取窗口文本或代替你登录。不查看其他应用的内容。</string>
+</resources>

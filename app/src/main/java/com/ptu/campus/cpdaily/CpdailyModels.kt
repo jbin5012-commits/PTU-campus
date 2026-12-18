@@ -241,5 +241,8 @@ data class CpdailyUiState(
     val photos: List<CpdailyPhotoInfo> = emptyList(),
     val captcha: CpdailyCaptcha? = null,
     val loginBusy: Boolean = false,
+    val smsBusy: Boolean = false,
+    /** 短信发送成功后的重发门槛；发送失败不设置，允许立即纠正手机号后重试。 */
+    val smsCooldownUntil: Long = 0L,
     val message: String = "",
 )

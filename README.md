@@ -69,7 +69,7 @@
 | 模块 | 能力 |
 | --- | --- |
 | **完美校园** | 只跳转、不登录：6 个常用入口直达官方 App（一卡通充值、校园码 / 付款码、扫一扫、水电缴费、绑卡 / 解绑、首页），未安装时降级到应用商店；应用不持有完美校园会话，不再与官方 App 互踢 |
-| **今日校园 · 自动查寝** | 独立 `cpdaily` 模块：验证码登录 / Cookie 导入，任务列表与详情拉取，按配置时间段预热、轮询、提交签到（秒级时间抖动与随机延迟可调），无感定位 / 相册选图与照片池轮换；前台服务 + 开机恢复，登录凭据 Keystore 加密保存 |
+| **今日校园 · 自动查寝** | 独立 `cpdaily` 模块：手机号 + 短信验证码登录并自动保存 Cookie（IAP 图形码 / 手动 Cookie 备用），任务列表与详情拉取，按配置时间段预热、轮询、提交签到（秒级时间抖动与随机延迟可调），无感定位 / 相册选图与照片池轮换；前台服务 + 开机恢复，登录凭据 Keystore 加密保存 |
 | **校园网自动认证** | 检测 Wi-Fi 状态与系统联网校验结果；未认证时动态发现 Captive Portal 并提交 Dr.COM 表单（账号密码 Keystore AES-256-GCM 保存）；支持前台守护服务、网络变化监听、应用内认证页手动兜底 |
 | **NFC 读卡** | ReaderMode 读取 NDEF 文本 / URI / 纯 UID（NTAG、MIFARE、校园卡、手环），写入身份码 / 付款码，保留读卡历史 |
 | **校园身份码** | Code128 条码全屏展示，离线可用 |
@@ -132,7 +132,7 @@ ptu/
 │   ├── widget/                  # 6 款 AppWidgetProvider + 位图渲染
 │   ├── reminder/                # AlarmManager 提醒调度
 │   └── pickup/                  # 平台取件码深链、快捷方式、广播接收
-├── app/src/test/                # 14 个测试类，120 条 JVM 单元测试
+├── app/src/test/                # 15 个测试类，132 条 JVM 单元测试
 ├── docs/                        # 接口逆向文档：chaoxing-api.md · jw-api.md · wanxiao-api.md · v1.4-optimization.md
 ├── tools/reverse/               # 抓包 / Frida Hook / 反编译 / 协议回归脚本（逆向工具箱）
 ├── screenshots/                 # README 精选截图
@@ -220,7 +220,7 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 🧪 测试
 
-120 条 JVM 单元测试（不需要设备，`--offline` 可跑，14 个测试类）：
+132 条 JVM 单元测试（不需要设备，15 个测试类）：
 
 | 测试类 | 覆盖 |
 | --- | --- |
@@ -237,6 +237,7 @@ adb shell am start -n com.ptu.campus/.MainActivity
 | `FeatureLogicTest` | 功能逻辑回归（小组件指纹、身份码等） |
 | `RemoteFeatureTest` | 远程公告 / 更新弹窗队列与版本比较 |
 | `cpdaily.CpdailyModuleTest` | 今日校园：AES / DES / iap 加密向量、提交信封、签到时间窗、抖动与地点、登录态分类与退避、任务解析去重、配置与状态编解码 |
+| `cpdaily.CpdailyAuthFlowTest` | 今日校园登录：图形码魔数校验、瞬时故障单次重试与终止条件、短信发送脱敏、登录错误码、会话校验、CAS Cookie 换取与续签防旧响应覆盖（本地 MockWebServer） |
 | `cpdaily.HotPathPerfTest` | v1.4 热路径微基准：调用者提取 / 账号清洗正则、签到时间窗解析（含缓存命中）；校验正确性并输出 `PERF_BENCH`，严格加速门槛仅在本地设置 `PTU_PERF_ENFORCE=true` 时启用 |
 
 ---

@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
-$stage = Join-Path $root ".scratch\src-pkg\ptu-campus-1.4.0"
+$stage = Join-Path $root ".scratch\src-pkg\ptu-campus-1.5.0"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 

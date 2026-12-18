@@ -202,6 +202,20 @@
                 android:value="Campus dorm attendance check-in scheduler polls during configured evening windows and submits the student's own signed attendance form" />
         </service>
 
+        <!-- 完美校园实时码桥：仅在官方 App 前台时截屏识别二维码；内存缓存，无网络、无存储。 -->
+        <service
+            android:name=".wanxiao.capture.WanxiaoCodeCaptureService"
+            android:label="@string/wanxiao_capture_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/wanxiao_code_capture_service" />
+        </service>
+
         <receiver
             android:name=".cpdaily.CpdailyBootReceiver"
             android:exported="true">
