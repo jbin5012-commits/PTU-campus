@@ -210,51 +210,49 @@ object PtuTheme {
 }
 
 private val SkyCourseLight = listOf(
-    Color(0xFFD6E4FF) to Color(0xFF1D3F8F), Color(0xFFE4DBFF) to Color(0xFF46318F),
-    Color(0xFFD3F1F4) to Color(0xFF12586A), Color(0xFFFFE0EA) to Color(0xFF8F2C52),
+    Color(0xFF78BFFA) to Color(0xFF082C56), Color(0xFFC5B6FF) to Color(0xFF2A176E),
+    Color(0xFF72DCCB) to Color(0xFF073B36), Color(0xFFFFB3CA) to Color(0xFF581329),
 )
 private val SkyCourseDark = listOf(
-    Color(0xFF1E2D52) to Color(0xFFBFD4FF), Color(0xFF2E2550) to Color(0xFFD9CCFF),
-    Color(0xFF163A44) to Color(0xFFB5E8F0), Color(0xFF42202E) to Color(0xFFFFC6D8),
+    Color(0xFF24589E) to Color(0xFFF3F8FF), Color(0xFF563C9B) to Color(0xFFF4EEFF),
+    Color(0xFF136B69) to Color(0xFFE9FFFC), Color(0xFF923650) to Color(0xFFFFF0F5),
 )
 private val CampusCourseLight = listOf(
-    Color(0xFFFDE0E0) to Color(0xFF8F1F28), Color(0xFFFFE4D6) to Color(0xFF8A4416),
-    Color(0xFFF3DDF2) to Color(0xFF7A2E72), Color(0xFFE5E9F8) to Color(0xFF35477E),
+    Color(0xFFFFB4A8) to Color(0xFF5B130C), Color(0xFFFFD08A) to Color(0xFF4D2A00),
+    Color(0xFFF4B5DE) to Color(0xFF561648), Color(0xFFB8C5FF) to Color(0xFF182B6B),
 )
 private val CampusCourseDark = listOf(
-    Color(0xFF4A2228) to Color(0xFFFFC4C8), Color(0xFF3E2A1C) to Color(0xFFFFD2AE),
-    Color(0xFF3A2440) to Color(0xFFEBC6EE), Color(0xFF232B45) to Color(0xFFC7D3F5),
+    Color(0xFF9E3B42) to Color(0xFFFFF1EF), Color(0xFF8C4D20) to Color(0xFFFFF2E4),
+    Color(0xFF82366D) to Color(0xFFFFEFFB), Color(0xFF3F5398) to Color(0xFFEFF3FF),
 )
 private val MochiCourseLight = listOf(
-    Color(0xFFE3EFD9) to Color(0xFF3F6B47), Color(0xFFFBE6D4) to Color(0xFF9A5626),
-    Color(0xFFFDE7E1) to Color(0xFFA34E3D), Color(0xFFECE6F5) to Color(0xFF5A4A8A),
+    Color(0xFFB7DCAF) to Color(0xFF193E23), Color(0xFFFFD0A3) to Color(0xFF5A2B09),
+    Color(0xFFF8BDB3) to Color(0xFF5D1D17), Color(0xFFD6C7EE) to Color(0xFF312257),
 )
 private val MochiCourseDark = listOf(
-    Color(0xFF33473A) to Color(0xFFC3E3C4), Color(0xFF4A3524) to Color(0xFFF5C79A),
-    Color(0xFF4A2F29) to Color(0xFFF6B6A6), Color(0xFF363152) to Color(0xFFCDC2F0),
+    Color(0xFF3D6B4B) to Color(0xFFF0FFE9), Color(0xFF86542C) to Color(0xFFFFF0DD),
+    Color(0xFF8D4544) to Color(0xFFFFEAE4), Color(0xFF554589) to Color(0xFFF3EEFF),
 )
 private val CraneCourseLight = listOf(
-    Color(0xFFFBE3DE) to Color(0xFF9E221B), Color(0xFFE7EFE8) to Color(0xFF35614C),
-    Color(0xFFF6ECD6) to Color(0xFF816021), Color(0xFFEEE8E3) to Color(0xFF4D3B37),
+    Color(0xFFF2BCB2) to Color(0xFF5A140F), Color(0xFFB5D4C0) to Color(0xFF153D2B),
+    Color(0xFFEAD39C) to Color(0xFF4C3307), Color(0xFFCFC5BC) to Color(0xFF30231F),
 )
 private val CraneCourseDark = listOf(
-    Color(0xFF4A2320) to Color(0xFFFFC0B3), Color(0xFF203A2E) to Color(0xFFB7DCC7),
-    Color(0xFF44351C) to Color(0xFFF0D49A), Color(0xFF302421) to Color(0xFFD8C6BC),
+    Color(0xFF8E3E38) to Color(0xFFFFF0E8), Color(0xFF2F614D) to Color(0xFFE7FFF0),
+    Color(0xFF775622) to Color(0xFFFFF1D0), Color(0xFF5C4B43) to Color(0xFFF9EDE3),
 )
+
+/** 课表色板：较饱和的底色 + 高对比深 / 浅色字，远看也能快速分辨课程；全部组合对比度 ≥ 5.6:1。 */
+internal fun courseColorsFor(styleId: String, dark: Boolean): List<Pair<Color, Color>> = when (normalizedStyleId(styleId)) {
+    "campus" -> if (dark) CampusCourseDark else CampusCourseLight
+    "mochi" -> if (dark) MochiCourseDark else MochiCourseLight
+    "crane" -> if (dark) CraneCourseDark else CraneCourseLight
+    else -> if (dark) SkyCourseDark else SkyCourseLight
+}
 
 @Composable
 fun courseColors(index: Int, dark: Boolean = PtuTheme.palette.dark): Pair<Color, Color> {
-    val p = PtuTheme.palette
-    val list = when {
-        p.styleId == "campus" && dark -> CampusCourseDark
-        p.styleId == "campus" -> CampusCourseLight
-        p.styleId == "mochi" && dark -> MochiCourseDark
-        p.styleId == "mochi" -> MochiCourseLight
-        p.styleId == "crane" && dark -> CraneCourseDark
-        p.styleId == "crane" -> CraneCourseLight
-        dark -> SkyCourseDark
-        else -> SkyCourseLight
-    }
+    val list = courseColorsFor(PtuTheme.palette.styleId, dark)
     return list[Math.floorMod(index, list.size)]
 }
 

@@ -1,6 +1,7 @@
 package com.ptu.campus
 
 import com.ptu.campus.ui.UI_STYLES
+import com.ptu.campus.ui.courseColorsFor
 import com.ptu.campus.ui.paletteFor
 import com.ptu.campus.ui.tokensFor
 import org.junit.Assert.assertEquals
@@ -29,6 +30,20 @@ class ThemeTokensTest {
                 assertTrue("${style.id}/$dark body", contrast(p.text.rgb, p.bg.rgb) >= 4.5)
                 assertTrue("${style.id}/$dark secondary", contrast(p.textDim.rgb, p.bg.rgb) >= 4.5)
                 assertTrue("${style.id}/$dark primary", contrast(p.onAccent.rgb, p.accent.rgb) >= 4.5)
+            }
+        }
+    }
+
+    @Test
+    fun timetableBlocksAreReadableOnEveryPalette() {
+        UI_STYLES.forEach { style ->
+            listOf(false, true).forEach { dark ->
+                val colors = courseColorsFor(style.id, dark)
+                assertEquals(4, colors.size)
+                colors.forEachIndexed { index, (bg, fg) ->
+                    val ratio = contrast(fg.rgb, bg.rgb)
+                    assertTrue("${style.id}/$dark course $index only $ratio", ratio >= 4.5)
+                }
             }
         }
     }

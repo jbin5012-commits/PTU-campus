@@ -1,11 +1,12 @@
 package com.ptu.campus.cpdaily
 
+import okhttp3.Cookie
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -20,11 +21,17 @@ data class CpdailySmsLoginResult(
 )
 
 /**
- * 今日校园 App 的手机号 + 短信验证码登录（cpdaily 账号体系，不走学校统一身份认证）。
+ * 今日校园 App 9.9.28 的手机号 + 短信验证码登录（first_v4，cpdaily 账号体系）。
  *
- * 手机号、短信验证码、tgc 与 AmpCookies 都按 App 的方式做 DES-CBC。短信入口固定用
- * [SMS_API_BASE]：www.cpdaily.com 在部分网络已无 DNS，mobile.campushoy.com 是同一后端的可用入口。
- * 登录成功不等于拿到签到 Cookie：还要拿 sessionToken/tgc 在学校签到域名换取 MOD_AUTH_CAS。
+ * 协议来自官方 App 抓包：
+ * 1. `mobile/messageCode/v-8222`：手机号用 ckey_cpdaily 做 AES-128-CBC，外层 `{a,b}`；
+ *    必须 `data.status == 200` 才算受理，`status == 1` 是频繁提示。
+ * 2. `mobileLogin/v-8222`：`{c:手机号,d:验证码,e:"CPDAILY",f:"86"}` 同样加密；响应 data
+ *    本身又是一段 AES 密文，解密后才能拿到 sessionToken / tgc。
+ * 3. `new/validation`：用登录会话把 tgc 确认成 tgcValidate。
+ * 4. 带加密的 sessiontoken 头访问学校域名，由 IAP 用 tgc 换 ticket，最终回种 MOD_AUTH_CAS。
+ *
+ * 只有第 4 步拿到真正的 MOD_AUTH_CAS 才算登录成功；它才是签到接口使用的 Cookie。
  */
 class CpdailySmsSession(
     private val cfg: CpdailyConfig,
@@ -85,35 +92,46 @@ class CpdailySmsSession(
         }
     }
 
-    /** App 的公共请求头。不手动加 Accept-Encoding，让 OkHttp 透明处理 gzip。 */
-    private fun cpdHeaders(): Headers {
+    /** CpdailyInfo 的设备字段（注意 cpdailyVersion 与 0 坐标，均与 App 9.9.28 一致）。 */
+    private fun cpdailyInfoJson(): String = JSONObject()
+        .put("systemName", "android")
+        .put("systemVersion", "13")
+        .put("model", cfg.campusModel())
+        .put("deviceId", cfg.deviceId)
+        .put("appVersion", "9.9.28")
+        .put("cpdailyVersion", "9.9.28")
+        .put("lon", 0)
+        .put("lat", 0)
+        .put("userId", "")
+        .toString()
+
+    /**
+     * App 的公共请求头。游客态（发验证码、首次登录）的 sessiontoken 是固定的
+     * `szFn6zAbjjU=`；登录后必须同时带 DES(sessionToken) 的请求头和明文 sessionToken
+     * 的 Cookie，二者缺一不可。这里不发抓包里不存在的 Cpdaily-Extension/RetrofitHeader。
+     */
+    private fun cpdHeaders(sessionToken: String = "", jsonBody: Boolean = true): Headers {
         val b = Headers.Builder()
-            .add("Content-Type", "application/json; charset=UTF-8")
-            .add("User-Agent", cfg.campusUserAgent())
-            .add("SessionToken", CPD_SESSION_TOKEN)
-            .add("clientType", "cpdaily_student")
-            .add("deviceType", "1")
-            .add("CpdailyStandAlone", "0")
-            .add("RetrofitHeader", "9.9.28")
-            .add("Connection", "Keep-Alive")
-        if (tenantId.isNotEmpty()) b.add("tenantId", tenantId)
-        val ext = JSONObject()
-            .put("lon", cfg.defaultLng)
-            .put("lat", cfg.defaultLat)
-            .put("model", cfg.campusModel())
-            .put("appVersion", "9.9.28")
-            .put("systemVersion", "13")
-            .put("userId", "")
-            .put("systemName", "android")
-            .put("deviceId", cfg.deviceId)
-        // 设备指纹加密失败只该损失可选的 Cpdaily-Extension，不应让短信登录完全不可用。
-        runCatching { CpdailyCrypto.desCbcBase64(ext.toString(), SMS_DES_KEY) }
-            .getOrNull()?.takeIf { it.isNotEmpty() }?.let { b.add("Cpdaily-Extension", it) }
+        val tokenHeader = if (sessionToken.isEmpty()) CPD_SESSION_TOKEN else des(sessionToken)
+        b.add("sessiontokenkey", tokenHeader)
+        b.add("sessiontoken", tokenHeader)
+        b.add("clienttype", "cpdaily_student")
+        b.add("tenantid", tenantId)
+        b.add("user-agent", cfg.campusUserAgent())
+        b.add("devicetype", "1")
+        b.add("cpdailyclienttype", "CPDAILY")
+        b.add("accept-language", "zh")
+        b.add("cpdailystandalone", "0")
+        b.add("cpdailyinfo", CpdailyCrypto.encryptCpdailyInfo(cpdailyInfoJson()))
+        if (jsonBody) b.add("content-type", "application/json; charset=UTF-8")
+        if (sessionToken.isNotEmpty()) {
+            b.add("cookie", "clientType=cpdaily_student; tenantId=$tenantId; standAlone=0; sessionToken=$sessionToken")
+        }
         return b.build()
     }
 
-    private fun postCpd(path: String, body: JSONObject): JSONObject {
-        val req = Request.Builder().url("$apiBase$path").headers(cpdHeaders())
+    private fun postCpd(path: String, body: JSONObject, sessionToken: String = ""): JSONObject {
+        val req = Request.Builder().url("$apiBase$path").headers(cpdHeaders(sessionToken))
             .post(body.toString().toRequestBody(JSON_MEDIA)).build()
         mobileHttp.newCall(req).execute().use { r ->
             val text = r.body?.string().orEmpty()
@@ -123,24 +141,36 @@ class CpdailySmsSession(
         }
     }
 
-    /** 发送短信验证码。成功才由调用方启动重发倒计时，避免失败后倒计时锁死。 */
+    /** first_v4 外层信封。 */
+    private fun envelope(json: String): JSONObject =
+        JSONObject().put("a", CpdailyCrypto.encryptSmsData(json)).put("b", "first_v4")
+
+    /** 发送短信验证码。只有 errCode==0 且 data.status==200 才算真正发出。 */
     fun sendCode(phoneRaw: String) {
         val phone = phoneRaw.trim()
         if (!isPhoneValid(phone)) throw CpdailyLoginException("SMS_PHONE", "请输入 11 位手机号")
         resolveTenant()
-        val js = postCpd(SMS_MESSAGE_CODE, JSONObject().put("mobile", des(phone)))
+        // HAR #290 的 a 解密后就是纯手机号（不是 JSON），与登录表单的四个字段不同。
+        val js = postCpd(SMS_MESSAGE_CODE, envelope(phone))
         val code = value(js, "errCode")
         if (!isSuccessCode(js.opt("errCode"))) {
-            val server = value(js, "errMsg")
             val message = when (code) {
                 "2011" -> "验证码发送失败，请检查手机号是否正确，或稍后再试"
-                else -> server.ifBlank { "验证码发送失败" } + if (code.isNotEmpty()) "（错误码 $code）" else ""
+                else -> value(js, "errMsg").ifBlank { "验证码发送失败" } + if (code.isNotEmpty()) "（错误码 $code）" else ""
             }
             throw CpdailyLoginException("SMS_SEND_$code", message)
         }
+        val data = js.optJSONObject("data")
+        val status = value(data, "status")
+        if (status != "200") {
+            val tip = value(data, "tipMsg").ifBlank { "验证码发送失败，请稍后重试" }
+            val wait = value(data, "countdown").toIntOrNull()
+            val suffix = if (wait != null && wait > 0) "（${wait} 秒后可重试）" else ""
+            throw CpdailyLoginException("SMS_SEND_STATUS_${status.ifBlank { "UNKNOWN" }}", tip + suffix)
+        }
     }
 
-    /** 校验短信验证码，再用 cpdaily 的会话换取签到 Cookie（MOD_AUTH_CAS）。 */
+    /** 校验短信验证码 → 设备校验 → 用会话/tgc 换取 MOD_AUTH_CAS。 */
     fun login(phoneRaw: String, codeRaw: String): CpdailySmsLoginResult {
         val phone = phoneRaw.trim()
         val code = codeRaw.trim()
@@ -148,26 +178,45 @@ class CpdailySmsSession(
         if (code.isEmpty()) throw CpdailyLoginException("SMS_CODE", "请输入短信验证码")
         if (!code.all(Char::isDigit)) throw CpdailyLoginException("SMS_CODE", "短信验证码应为数字")
         resolveTenant()
-        val js = postCpd(SMS_MOBILE_LOGIN, JSONObject().put("loginToken", code).put("loginId", phone))
-        val data = js.optJSONObject("data")
-        var sessionToken = value(data, "sessionToken")
-        var tgc = value(data, "tgc")
+        val form = JSONObject()
+            .put("c", phone)
+            .put("d", code)
+            .put("e", "CPDAILY")
+            .put("f", "86")
+        val js = postCpd(SMS_MOBILE_LOGIN, envelope(form.toString()))
         val errCode = value(js, "errCode")
-        if (!isSuccessCode(js.opt("errCode")) && sessionToken.isEmpty()) {
+        if (!isSuccessCode(js.opt("errCode"))) {
             val server = value(js, "errMsg").ifBlank { "短信验证失败" }
             throw CpdailyLoginException("SMS_LOGIN_$errCode", server + if (errCode.isNotEmpty()) "（错误码 $errCode）" else "")
         }
+        val sealed = js.opt("data") as? String
+        if (sealed.isNullOrBlank()) throw CpdailyLoginException("SMS_NO_SESSION", "短信验证已通过，但没拿到登录会话，请重试")
+        val data = try {
+            JSONObject(CpdailyCrypto.decryptSmsData(sealed))
+        } catch (_: Exception) {
+            throw CpdailyLoginException("SMS_BAD_SESSION", "登录响应校验失败，请重新获取验证码")
+        }
+        var sessionToken = value(data, "sessionToken")
+        var tgc = value(data, "tgc")
+        var name = value(data, "name")
+        var tenantName = value(data, "tenantName")
+        var deviceStatus = value(data, "deviceStatus")
         if (sessionToken.isEmpty()) throw CpdailyLoginException("SMS_NO_SESSION", "短信验证已通过，但没拿到登录会话，请重试")
 
-        var deviceStatus = value(data, "deviceStatus")
-        // tgc 确认是增强步骤：即使临时失败，也继续尝试用会话换学校 Cookie。
-        if (tgc.isNotEmpty()) runCatching {
-            val validate = postCpd(SMS_VALIDATION, JSONObject().put("tgc", des(tgc)))
+        if (tgc.isNotEmpty()) {
+            val validate = postCpd(SMS_VALIDATION, JSONObject().put("tgc", des(tgc)), sessionToken)
+            val vcode = value(validate, "errCode")
+            if (!isSuccessCode(validate.opt("errCode"))) {
+                val why = value(validate, "errMsg").ifBlank { "登录设备校验失败，请重试" }
+                throw CpdailyLoginException("SMS_VALIDATE_$vcode", why + if (vcode.isNotEmpty()) "（错误码 $vcode）" else "")
+            }
             val vd = validate.optJSONObject("data")
             if (vd != null) {
                 value(vd, "sessionToken").takeIf { it.isNotEmpty() }?.let { sessionToken = it }
-                value(vd, "deviceStatus").takeIf { it.isNotEmpty() }?.let { deviceStatus = it }
                 value(vd, "tgc").takeIf { it.isNotEmpty() }?.let { tgc = it }
+                value(vd, "name").takeIf { it.isNotEmpty() }?.let { name = it }
+                value(vd, "tenantName").takeIf { it.isNotEmpty() }?.let { tenantName = it }
+                value(vd, "deviceStatus").takeIf { it.isNotEmpty() }?.let { deviceStatus = it }
             }
         }
 
@@ -176,49 +225,49 @@ class CpdailySmsSession(
             cookie = cookie,
             sessionToken = sessionToken,
             tgc = tgc,
-            name = value(data, "name"),
-            tenantName = value(data, "tenantName"),
+            name = name,
+            tenantName = tenantName,
             deviceStatus = deviceStatus,
         )
     }
 
     /**
-     * 用 sessionToken / tgc 访问学校域名，让 CAS 回种 MOD_AUTH_CAS。
-     * SessionToken 与 AmpCookies 必须是 App 约定的 DES 密文，不能拿短信接口用的明文值直接替换。
+     * App 端换票：先用加密 sessiontoken 头访问学校域名，收到 IAP 跳转后带
+     * CASTGC/AUTHTGC=tgc 访问 /iap/login，跟随它下发的 ticket，最后收 MOD_AUTH_CAS。
+     * 返回时只保留签到真正使用的这一段 Cookie，不把会话密钥/票据写进配置。
      */
     private fun exchangeCookie(sessionToken: String, tgc: String): String {
         val campus = cfg.campusHost.trim().trimEnd('/').ifBlank { "ptu.campusphere.net" }
         val origin = campusBaseOverride?.trimEnd('/') ?: "https://$campus"
-        val tok = des(sessionToken)
-        val amp = JSONObject().put(
-            "AMP1", JSONArray().put(JSONObject().put("value", sessionToken).put("name", "sessionToken")),
-        ).put(
-            "AMP2", JSONArray().put(JSONObject().put("value", sessionToken).put("name", "sessionToken")),
-        )
-        val headers = Headers.Builder()
-            .add("User-Agent", cfg.campusUserAgent())
-            .add("Connection", "Keep-Alive")
-            .add("clientType", "cpdaily_student")
-            .add("deviceType", "1")
-            .add("CpdailyStandAlone", "0")
-            .add("RetrofitHeader", "9.9.28")
-            .add("SessionToken", tok.ifEmpty { sessionToken })
-            .add("TGC", if (tgc.isNotBlank()) des(tgc) else "")
-            .add("AmpCookies", des(amp.toString()))
-            .build()
-        for (path in COOKIE_EXCHANGE_PATHS) {
-            try {
-                val req = Request.Builder().url(origin + path).headers(headers).get().build()
-                campusHttp.newCall(req).execute().use { r -> r.body?.bytes() }
-            } catch (_: Exception) {
-                // 单个入口超时/5xx 不立刻放弃；可能前一个响应已经种下 MOD_AUTH_CAS。
-            }
-            if (campusJar.has("MOD_AUTH_CAS")) break
+        val url = origin + COOKIE_EXCHANGE_PATH
+        val host = url.toHttpUrlOrNull()?.host ?: campus
+        campusJar.clear()
+        fun put(name: String, value: String) {
+            campusJar.saveFromResponse(
+                url.toHttpUrlOrNull()!!,
+                listOf(Cookie.Builder().domain(host).path("/").name(name).value(value).build()),
+            )
         }
-        if (!campusJar.has("MOD_AUTH_CAS")) {
+        put("clientType", "cpdaily_student")
+        put("tenantId", tenantId)
+        put("standAlone", "0")
+        put("sessionToken", sessionToken)
+        if (tgc.isNotBlank()) {
+            // IAP 的 TGC Cookie 名就是 CASTGC / AUTHTGC，值直接使用验证接口返回的 tgc。
+            put("CASTGC", tgc)
+            put("AUTHTGC", tgc)
+        }
+        try {
+            val req = Request.Builder().url(url).headers(cpdHeaders(sessionToken, jsonBody = false)).get().build()
+            campusHttp.newCall(req).execute().use { r -> r.body?.bytes() }
+        } catch (_: Exception) {
+            // 可能已经在重定向链中拿到 MOD_AUTH_CAS；下面统一检查。
+        }
+        val cas = campusJar.all().lastOrNull { it.name == "MOD_AUTH_CAS" }?.value.orEmpty()
+        if (cas.isEmpty()) {
             throw CpdailyLoginException("SMS_COOKIE", "登录成功，但未能换取签到 Cookie（MOD_AUTH_CAS），请稍后重试")
         }
-        return CpdailyProtocol.cleanCookie(campusJar.header())
+        return "MOD_AUTH_CAS=$cas"
     }
 
     private fun des(text: String): String = CpdailyCrypto.desCbcBase64(text, SMS_DES_KEY)
@@ -228,22 +277,19 @@ class CpdailySmsSession(
         const val SMS_DES_KEY = "XCE927=="
         const val CPD_SESSION_TOKEN = "szFn6zAbjjU="
         const val TENANT_LIST = "/v6/config/guest/tenant/list"
-        const val SMS_MESSAGE_CODE = "/v6/auth/authentication/mobile/messageCode"
-        const val SMS_MOBILE_LOGIN = "/v6/auth/authentication/mobileLogin"
-        const val SMS_VALIDATION = "/v6/auth/authentication/validation"
+        const val SMS_MESSAGE_CODE = "/app/auth/authentication/mobile/messageCode/v-8222"
+        const val SMS_MOBILE_LOGIN = "/app/auth/authentication/mobileLogin/v-8222"
+        const val SMS_VALIDATION = "/v6/auth/authentication/new/validation"
         private const val DEFAULT_TENANT = "ptu"
         private val JSON_MEDIA = "application/json; charset=UTF-8".toMediaType()
-        private val COOKIE_EXCHANGE_PATHS = listOf(
-            "/wec-portal-mobile/client/userStoreAppList",
-            "/wec-counselor-attendance-apps/student/mobileStudent/index.html",
-            "/wec-counselor-sign-apps/stu/mobile/index.html",
-        )
+        private const val COOKIE_EXCHANGE_PATH =
+            "/wec-smmp-mobile/navbar/mobile/listnavbar/v4?oick=9a0c7f20"
 
         fun isPhoneValid(phone: String): Boolean = phone.length == 11 && phone.all(Char::isDigit)
 
         fun isSuccessCode(code: Any?): Boolean = code?.toString()?.trim() in setOf("0", "200")
 
-        /** 128 位短信码与 OTP 的界面展示：保留前三/后四位，不在日志里打完整手机号。 */
+        /** 短信码与 OTP 的界面展示：保留前三/后四位，不在日志里打完整手机号。 */
         fun maskPhone(phone: String): String =
             if (phone.length >= 7) phone.take(3) + "****" + phone.takeLast(4) else phone
     }
