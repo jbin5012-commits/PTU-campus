@@ -18,12 +18,13 @@ import javax.net.ssl.X509TrustManager
 import java.security.cert.X509Certificate
 
 /**
- * 完美校园「智能水电」客户端（xqh5.17wanxiao.com/userwaterelecmini 内嵌 H5 的真实接口）。
+ * 完美校园「智能水电」客户端（xqh5.17wanxiao.com/userwaterelec 的真实接口，2026-12-18 v2）。
  *
  * 流程：
  *  1. GET open.17wanxiao.com/api/authorize?...&token=<完美校园登录后的 session uuid>，跟随 302 落到 H5，
- *     服务端下发 SESSION cookie（内存 CookieJar，不落盘）。
- *  2. POST smartWaterAndElectricityService/SWAEEncryptServlet，表单由 WanxiaoSwae 生成（AES-128-ECB）。
+ *     服务端下发 SESSION、smartWaterAndElectricityToken 等 cookie（内存 CookieJar，不落盘）。
+ *  2. POST smartWaterAndElectricityService/SWAEEncryptServlet，表单 jmData 由 WanxiaoSwae v2 生成；
+ *     Authorization 请求头带同一个 H5 会话 token。
  *  3. 解信封 → body(JSON 字符串) → WanxiaoEnergyParser 解析成模型。
  *
  * token 失效时 authorize 不会跳转，而是停在 open.17wanxiao.com 的授权页（无 SESSION cookie），
@@ -35,7 +36,8 @@ object WanxiaoEnergyClient {
     private const val REDIRECT_URI = "https://xqh5.17wanxiao.com/smartWaterAndElectricityService/OpenCampus?nbapply=1"
     private const val SWAE = "https://xqh5.17wanxiao.com/smartWaterAndElectricityService/SWAEEncryptServlet"
     private const val H5_ORIGIN = "https://xqh5.17wanxiao.com"
-    private const val REFERER = "https://xqh5.17wanxiao.com/userwaterelecmini/index.html"
+    private const val REFERER = "https://xqh5.17wanxiao.com/userwaterelec/index.html"
+    private const val H5_TOKEN = "smartWaterAndElectricityToken"
     private const val UA = "Mozilla/5.0 (Linux; Android 15; PKG110 Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0.7559.132 Mobile Safari/537.36 Wanxiao/5.8.36 Wmxy/5.8.36"
 
     private val FORM = "application/x-www-form-urlencoded".toMediaType()
@@ -136,6 +138,9 @@ object WanxiaoEnergyClient {
         @Synchronized
         fun has(host: String, name: String): Boolean = store[host]?.any { it.name == name && it.domain == host } == true
         @Synchronized
+        fun value(host: String, name: String): String =
+            store[host]?.lastOrNull { it.name == name && it.domain == host }?.value.orEmpty()
+        @Synchronized
         fun names(host: String): List<String> = store[host]?.map { "${it.name}@${it.domain}${it.path}" } ?: emptyList()
         @Synchronized
         fun clear() = store.clear()
@@ -155,7 +160,9 @@ object WanxiaoEnergyClient {
     class Session internal constructor(private val http: OkHttpClient, private val jar: MemoryCookies) {
         /** SWAE 调用，返回已展开的 body 对象；业务 result!=0 抛 IllegalStateException。 */
         fun call(cmd: String, account: String, extra: List<Pair<String, String>> = emptyList()): JSONObject {
-            val ts = System.currentTimeMillis().toString()
+            val token = jar.value("xqh5.17wanxiao.com", H5_TOKEN)
+            if (token.isBlank()) throw IllegalStateException("H5 登录未下发 $H5_TOKEN，请重新进入完美校园智能水电")
+            val ts = WanxiaoSwae.requestTimestamp()
             val rnd = WanxiaoSwae.randomStr()
             val fields = WanxiaoSwae.buildRequest(cmd, account, ts, rnd, extra)
             val form = fields.entries.joinToString("&") { (k, v) ->
@@ -163,7 +170,7 @@ object WanxiaoEnergyClient {
             }
             val req = Request.Builder().url(SWAE).post(form.toRequestBody(FORM))
                 .header("User-Agent", UA).header("Origin", H5_ORIGIN).header("Referer", REFERER)
-                .header("X-Requested-With", "com.newcapec.mobile.ncp")
+                .header("Authorization", token)
                 .build()
             val text = http.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()

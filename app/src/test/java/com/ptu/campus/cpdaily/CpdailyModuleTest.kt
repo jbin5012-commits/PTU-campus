@@ -47,6 +47,18 @@ class CpdailyModuleTest {
         )
     }
 
+    @Test fun smsFirstV4VectorsMatchOfficialAppCapture() {
+        // 官方 App 9.9.28 抓包 #290：a 解密后是纯手机号，不是 JSON。
+        assertEquals("TwCelxt0UeYSc7vBFfO9dw==", CpdailyCrypto.encryptSmsData("13458121547"))
+        // #289：a 解密后是 {c,d,e,f}，密文按 60 列折行；登录接口成功响应的 data 再用同一 key 解密。
+        val form = """{"c":"13458121547","d":"785249","e":"CPDAILY","f":"86"}"""
+        assertEquals(
+            "7Oks7An4CVie3HhBokwy629DeK/cb/ZOCPr98witFm7JgYCOmUzQF1L0hDKg WVKl5IMcKGbIZaJMJTU1fV1B8w==",
+            CpdailyCrypto.encryptSmsData(form),
+        )
+        assertEquals(form, CpdailyCrypto.decryptSmsData(CpdailyCrypto.encryptSmsData(form).replace(" ", "\n")))
+    }
+
     @Test fun iapPasswordVectorMatchesPython() {
         assertEquals(
             "qUQyNqkd0D4pBF6ofJYkl+CbTmvMxgtHu05xFBj25fA=",

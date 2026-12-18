@@ -1,14 +1,15 @@
 # 完美校园「智能水电」H5 网关还原
 
-还原日期：2026-12-18。范围是本机工作区已提取的完美校园 APK 以及智能水电 H5；没有绕过抓包证书、Root 检测或原生壳。
+还原日期：2026-12-18；**19:45 更新至当前线上 v2 协议并实时验证水电查询**。范围是本机工作区已提取的完美校园 APK 以及智能水电 H5；没有绕过抓包证书、Root 检测或原生壳。
 
 ## 结论
 
 **能解包，而且真正可用的接口协议来自 APK 里的 H5 资源。**
 
 - APK 的原生层产物有保护或损坏，不能把完整 Java 反编译当成已成功还原；本轮不再依赖它猜接口。
-- `tools/reverse/out/wx_web/` 中的小程序/H5 包完整可读，入口 `index.b36ccd67.js` 包含网关地址、请求加密、响应解密、下单、登录、支付和蓝牙调用。
-- 已按它写出无框架依赖的 Python 调用脚本 `tools/reverse/wanxiao_h5_client.py`，并对真实网关完成只读验证：`geth5config`、`getbindroom`、`getLocalParam`、`h5_getstuindexpage`、`getusedetail`、`gettimeusedetail` 都返回 HTTP 200、外层 `result_: "true"`、业务 `body_json.result == 0`。
+- `tools/reverse/out/wx_web/` 是旧 H5（v1）原始证据；`tools/reverse/out/wx_web_new/` 是 19:45 从官方 App 同款入口重定向后取得的新 Vue SPA（v2），`app.84ace3ee070c63eeda5f.js` 里的 `F(1)`、`j()`、`servletCall` 给出新版请求格式。旧 `/userwaterelecmini` 已停用，旧登录入口现在跳到 `/userwaterelec/index.html#/login`。
+- Python 客户端 `tools/reverse/wanxiao_h5_client.py` 和 Android `WanxiaoSwae` / `WanxiaoEnergyClient` 已迁移 v2。持官方入口下发的新会话，真实网关只读验证成功：`geth5config`、`getbindroom`、`h5_getstuindexpage`、`getusedetail`（电/水、当月/上月）、`gettimeusedetail`、`h5_getrechargelist` 均 HTTP 200、外层 `result_: "true"`、业务 `body.result == 0`。当前读到电表余额 66.5 元、今日 8 度、本月 173.2 度；水表余额 7.1 元、今日 0.3 吨、本月 5.5 吨（查询时账号快照，不是仓库数据）。
+- **v1 已退役**：晚 19:00 左右本机旧脚本还成功；19:4x 起旧 `encryptData`/`command` 请求只返回 `code_:800100646 / result_:false / message_:"客户编码不能为空"`。这不是租户代码填错。v2 去掉 `command`、改用本地时间戳和时间序列化方式、`jmData`、并校验 H5 token。下面保留 v1 历史细节供对照旧样本。
 - H5 里共整理出 **45 个真实命令**：39 个走 AES 加密网关 `SWAEEncryptServlet`，另外 6 个属于登录换票、支付、报修图片上传和蓝牙的独立通道。脚本的 `call` 只发送 SWAE 命令；把另外 6 个误传给 `call` 会被明确拒绝。
 
 > 真实 Cookie、`outid`（account）、房间校验码、姓名、房号和响应内容均未写入本文档或脚本。可复用配置在 `tools/reverse/out/`，该目录被 `.gitignore` 忽略。
@@ -23,7 +24,7 @@ https://xqh5.17wanxiao.com/smartWaterAndElectricityService
 
 | 路径 | 方式 | 编码 | 用途 |
 |---|---|---|---|
-| `/SWAEEncryptServlet` | POST | `application/x-www-form-urlencoded`，`encryptData` 为 AES 密文 | **主网关**，`$http.serviceApi` / 39 个命令 |
+| `/SWAEEncryptServlet` | POST | `application/x-www-form-urlencoded`，v2 `jmData`（旧 v1 为 `encryptData`）为 AES 密文 | **主网关**，39 个命令名沿用 |
 | `/SWAEServlet` | POST | `multipart/form-data`，文件字段 `file` | 报修图片上传 `saverepairimg`，不加密 |
 | `/goPay` | POST | 明文表单 | `$http.payApi`：`getPayInfo`、`getPayOrderDetailList` 等支付平台调用 |
 | `/loginCheck` | POST | 表单 `data=<已加密的登录参数>`；响应 `resultdata` 用固定 key 解 | H5 登录换票，与 SWAE 动态 key 不同 |
@@ -32,9 +33,70 @@ https://xqh5.17wanxiao.com/smartWaterAndElectricityService
 
 代码里还存在 `openCampusApi` 对应的 `/OpenCampusMini` plain form 辅助方法；本轮没有采集到独立的业务命令字，不把它算进 45 个命令。
 
-## 2. SWAEEncryptServlet 协议
+## 2. SWAEEncryptServlet 协议（当前 v2）
 
-### 2.1 请求
+### 2.0 v2 与旧 v1 的差异
+
+| 项目 | 旧 v1（已停用） | 当前 v2 |
+|---|---|---|
+| 请求时间戳 | 13 位 Unix 毫秒 | 本地时间 `yyyyMMddHHmmss` 后直接拼 `getMilliseconds()`，**毫秒不补零**；例如 7 ms 末尾是 `7`、27 ms 末尾是 `27` |
+| AES key 的 6 位前缀 | 用请求时间戳数字逐位 `n=(10n+digit)%8`；奇前6、偶后6 | 同一派生规则，只是时间戳换成 v2 串；请求必须用该串派生，响应仍用响应 13 位毫秒时间戳派生 |
+| 外层明文 | `param,customercode,method,command` | `{"param":"<业务JSON字符串>","customercode":"<租户>","method":"<cmd>"}`，**不含 `command`** |
+| 业务 JSON | `account,timestamp,cmd,...` | `cmd,...业务参数...,account,timestamp`（字段顺序按前端实现；解析按 JSON 字段） |
+| 表单密文字段 | `encryptData` | `jmData`（表单仍有 `randomStr,timestamp,method`） |
+| 鉴权 | 旧 SESSION Cookie | Cookie **并**加请求头 `Authorization: <smartWaterAndElectricityToken>`；token 由官方入口重定向时 `Set-Cookie` 下发 |
+| 响应密文字段 | `encryptData` | `jmData`（旧字段客户端保留兼容仅供离线分析） |
+
+新版直接用官方 App HAR 中记录的旧入口 `/smartWaterAndElectricityService/login?...` 带会话重放：HTTP 302 → `https://xqh5.17wanxiao.com/userwaterelec/index.html#/login`，同域 session 响应写入 `smartWaterAndElectricityToken`。随后 GET 新 SPA 静态资源；调用时带新 CookieJar 的完整 cookie 集合。没有登录动作、没有重放短信码、没有支付或改密。
+
+### 2.1 v2 请求构造（源码对应 `app.84ace3ee070c63eeda5f.js`）
+
+```js
+// 本地 yyyyMMddHHmmss + 毫秒（不补零）
+F(1) // => c = seconds + "" + r
+// 10 位随机串，字符集 0-9A-Z；key = 前缀 + 随机串
+j(t) // => 前缀规则同旧版；r = randomStr
+servletCall(cmd, params) {
+  params.account = account; params.timestamp = F(1);
+  const outer = { param: JSON.stringify(params), customercode: customerCode, method: params.cmd };
+  const {k, r} = j(params.timestamp);
+  post("SWAEEncryptServlet", {jmData: AES(JSON.stringify(outer), k), randomStr: r, timestamp: params.timestamp, method: params.cmd},
+       {headers:{Authorization: cookie("smartWaterAndElectricityToken")}});
+}
+// 响应：const key = j(resp.timestamp, resp.randomStr).k; JSON.parse(AES_DECRYPT(resp.jmData, key))
+```
+
+Python 对应实现：`request_timestamp()`、`build_envelope_v2(...)`、`service_call(...)`；Kotlin 对应 `WanxiaoSwae.requestTimestamp()`、`buildRequest(...)`、`WanxiaoEnergyClient.Session.call(...)`。AES 仍是 AES-128-ECB + PKCS#7，Base64 标准编码。请求/响应 key 使用各自的 timestamp 与 randomStr，不能互用。
+
+### 2.2 响应与业务体
+
+HTTP 200 返回 JSON `{randomStr,jmData,timestamp}`。用**响应自身**的 `timestamp`（13 位毫秒）和 `randomStr` 派生 key 解 `jmData` 得到外层：
+
+| 外层字段 | 含义 |
+|---|---|
+| `result_` | 字符串 `"true"` 表示网关调用成功；不是业务成功 |
+| `code_` | 网关状态码，成功实测为 `0` |
+| `body` | 业务 JSON 字符串，需二次解析；`result:"0"` 才是业务成功，`message:"操作成功"` / `"参数获取成功"` 等 |
+| `message_`、`sign` | 提示信息/可选签名，客户端不用它参与鉴权 |
+
+Python `decode_response` 返回 `body_json`；Kotlin `WanxiaoSwae.decryptEnvelope` 解外层，`WanxiaoEnergyParser.unwrapBody` 拆 `body` 并检查业务 `result`。`jmData` 优先，原 `encryptData` 兼容分支仅用于离线历史样本。
+
+### 2.3 v2 只读实测快照（2026-12-18 19:48–19:50，Asia/Shanghai）
+
+| 命令 | 参数 | 实测结果 |
+|---|---|---|
+| `geth5config` | `{}` | 成功，`data` 20 个水电配置键，如支付开关、固定金额配置、冷热水提示、学校名/客服入口 |
+| `getbindroom` | `{}` | 成功，`existflag:"1"`，有 `account_num/roomfullname/roomverify` 及历史 `detaillist` 两条 |
+| `h5_getstuindexpage` | `{"roomverify":...}` | 成功，`modlist` 2 条：电表 `bussnesstype=0`，水表 `bussnesstype=1`，含 `odd/sumbuy/price/todayuse/monthuselist/weekuselist/linestatus/modstatus` |
+| `getusedetail` | `roomverify,businesstype:"0",yearmonth:"2026-12"` | 成功，`monthuse:173.2`，`dayuselist` 17 天 |
+| `getusedetail` | 同上但 `businesstype:"1"` | 成功，`monthuse:5.5`，`dayuselist` 17 天 |
+| `getusedetail` | `businesstype:"0",yearmonth:"2026-11"` | 成功，`monthuse:283.6`，`dayuselist` 30 天 |
+| `h5_getrechargelist` | `{"roomverify":...}` | 成功，`list` 46 个月份桶；每项 `yearmonth/monthsumbuy/monthsumbuyfare/dayrechargelist`，可解析历史充值 |
+| `gettimeusedetail` | `roomverify,businesstype:"1",startdate:"2026-12-01",enddate:"2026-12-18"` | 成功，`sumuse:5.5`，`dayuselist` 17 天 |
+
+首页 `odd` 是余额（电元/水元这里均如此显示）、`todayuse` 是日用量、`price` 是单价；`weekuselist` 有 `date/use/dayuse`，`monthuselist` 有 `yearmonth/monthuse`。当月 `getusedetail` 提供准确月累计 `monthuse`。`getbindroom.detaillist` 的 `use/odd` 是历史样例/旧字段（样例还是 2021 年），**不能当实时读数**；实时以 `h5_getstuindexpage.modlist` 为准。用量单位：电 kWh、水吨。
+
+### 2.4 旧 v1 报文（仅历史）
 
 设毫秒时间戳字符串为 `ts`，10 位随机串为 `rs`（字符集 `0-9A-Z`）：
 
@@ -58,7 +120,7 @@ encryptData=<Base64>&randomStr=<10位随机串>&timestamp=<13位毫秒>&method=<
 
 `account` 是登录返回的 `outid`，`command` 是登录数据里的学校业务命令（实测本账号为 `JBSWaterElecService`，客户端从私有配置读取）。请求还携带同域 H5 登录 Cookie。
 
-### 2.2 响应
+旧 v1 的响应：
 
 HTTP 200 时，服务端返回含 `encryptData`、`timestamp`、`randomStr` 的 JSON。AES key 用**响应自己的** `timestamp` 按同样规则取 6 位，拼接**响应自己的** `randomStr`——不要拿请求随机串解响应。对 `encryptData` Base64 解码 → AES-128-ECB/PKCS#7 解密 → JSON，外层字段通常包括：
 
@@ -71,10 +133,10 @@ HTTP 200 时，服务端返回含 `encryptData`、`timestamp`、`randomStr` 的 
 
 业务成功看 `body_json.result == 0`；失败时有 `body_json.message`。部分命令的 `body_json` 直接是列表或复合结构。
 
-### 2.3 实测时遇到的边界
+### 2.5 解析边界
 
 - 参数必须与真实 H5 一致。尤其 `businesstype` 是 **`"1"` 水**、**`"0"` 电**；字段 `bussnesstype`（设备列表里的拼写）不要和请求参数名混用。
-- H5 请求随机串与时间戳由浏览器每次现算。同一密文重放可能得到 HTTP 500 Tomcat 报错；客户端每次重新派生 key。`service_call` 遇到传输异常或非成功结果会重建请求重试，最多两次。
+- 请求随机串与时间戳由客户端每次现算。同一密文重放可能失败；客户端每次重新派生 key。`service_call` 遇到传输异常或非成功结果会重建请求重试，最多两次。
 - 服务端 Tomcat HTML 报错不要当 JSON 解析；脚本会把异常行压成一行。
 - 个别 `body_json` 存在同名字段重复（例如 `status` 先数值后字符串）。用 Python `json.loads` 时后者覆盖前者；用强类型或流式解析器时需自行去重。
 
@@ -106,21 +168,21 @@ python tools/reverse/wanxiao_h5_client.py call h5_getstuindexpage --param '{"roo
 
 ```json
 {
-  "cookies": "wx_h5_cookies.json",
+  "cookies": "wx_h5_session_cookies.json",
   "account": "<登录返回的 outid>",
   "customercode": "<学校租户代码>",
-  "command": "<登录返回的学校 command>",
+  "command": "<可选；v1 遗留，v2 不发送>",
   "base": "https://xqh5.17wanxiao.com/smartWaterAndElectricityService"
 }
 ```
 
-`cookies` 可以是相对 profile 的 Cookie JSON 路径，也可以直接内联 `{name: value}`。该 profile 与 Cookie 都是登录凭据，可能过期；不要上传版本库或公开分享。
+`cookies` 可以是相对 profile 的 Cookie JSON 路径（`{name:value}` 字典或 HAR 风格的 cookie 对象数组），也可以直接内联 `{name: value}`。v2 必须有 `smartWaterAndElectricityToken`，Python 从 cookies 里取它发 `Authorization`。该 profile 与 Cookie 都是登录凭据，可能过期；不要上传版本库或公开分享。token 失效时用官方 App 入口重新下发，客户端不会自动登录或绕过 OAuth。
 
 退出码：`0` 表示 HTTP 200、外层 `result_ == "true"` 且响应解密成功；`2` 表示失败或命令被通道保护拒绝。`--param-file` 可读取大 JSON；`--timeout` 改请求超时。离线调试可用：
 
 ```powershell
 python tools/reverse/wanxiao_h5_client.py decrypt --file response.json
-python tools/reverse/wanxiao_h5_client.py decrypt --file raw_encryptdata.txt --timestamp 1797502753862 --random-str TESTRANDOM
+python tools/reverse/wanxiao_h5_client.py decrypt --file raw_jmdata.txt --timestamp 1797502753862 --random-str TESTRANDOM
 ```
 
 作为库调用时：`load_profile(path)`、`service_call(cmd, param, prof)`、`aes_encrypt_b64(plain,key)`、`aes_decrypt_b64(cipher,key)`、`req_key(ts,rs)`/`resp_key(ts,rs)`、`key_suffix(ts)`。`service_call` 只接受 SWAE 命令；其余协议见下节，需要按各节格式另写专用调用，不能套 SWAE 密文。

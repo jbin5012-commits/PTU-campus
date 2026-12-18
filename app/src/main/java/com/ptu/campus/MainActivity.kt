@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Icon
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.AgreementFullScreen
+import com.ptu.campus.ui.MainTab
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.RemoteDialogs
 import com.ptu.campus.ui.Route
@@ -126,8 +128,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl: String = "", onConsumeRoute: () -> Unit) {
     val pages = remember { mutableStateListOf<Route>() }
-    // 新保存键隔离旧六 Tab 索引；旧值不直接套用，避免原「生活」等索引误进「我的」。
-    var tab by rememberSaveable(key = "four_tab_navigation_v1") { mutableIntStateOf(0) }
+    // 新保存键隔离旧四 / 六 Tab 索引；恢复旧索引会把「我的」等误映射到新加的「课表」。
+    var tab by rememberSaveable(key = "five_tab_navigation_v1") { mutableIntStateOf(MainTab.HOME) }
     val p = PtuTheme.palette
 
     // 打开 App 静默补一次自动同步（距上次超过 15 分钟才跑）
@@ -154,6 +156,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "pickup" -> pages.add(Route.PickupCodes)
                 "cpdaily" -> pages.add(Route.Cpdaily)
                 "portal" -> pages.add(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, externalPortalUrl))
+                "timetable", "schedule" -> tab = MainTab.TIMETABLE
             }
             onConsumeRoute()
         }
@@ -163,12 +166,18 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
         if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex)
     }
     fun open(route: Route) {
-        if (route is Route.Tab) {
-            if (route.index in TABS.indices) {
+        when {
+            route is Route.Tab && route.index in TABS.indices -> {
                 pages.clear()
                 tab = route.index
             }
-        } else if (pages.lastOrNull() != route) pages.add(route)
+            // 课表是常驻页签：首页、学习页和教务页的入口都切到这里，不再压入无底栏副页。
+            route is Route.Timetable -> {
+                pages.clear()
+                tab = MainTab.TIMETABLE
+            }
+            pages.lastOrNull() != route -> pages.add(route)
+        }
     }
     BackHandler(enabled = pages.isNotEmpty()) { back() }
 
@@ -214,10 +223,11 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
 private data class TabSpec(val label: String, val icon: ImageVector)
 
 private val TABS = listOf(
-    TabSpec("首页", Icons.Outlined.Home),
-    TabSpec("学习", Icons.Outlined.School),
-    TabSpec("生活", Icons.Outlined.GridView),
-    TabSpec("我的", Icons.Outlined.Person),
+    TabSpec("首页", Icons.Outlined.Home),          // MainTab.HOME
+    TabSpec("课表", Icons.Outlined.CalendarMonth), // MainTab.TIMETABLE
+    TabSpec("学习", Icons.Outlined.School),        // MainTab.STUDY
+    TabSpec("生活", Icons.Outlined.GridView),      // MainTab.LIFE
+    TabSpec("我的", Icons.Outlined.Person),        // MainTab.ME
 )
 
 @Composable
@@ -232,10 +242,11 @@ private fun HomeScaffold(tab: Int, onSelect: (Int) -> Unit, vm: AppViewModel, on
             ) { selectedTab ->
                 savedTabs.SaveableStateProvider(selectedTab) {
                     when (selectedTab) {
-                        0 -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
-                        1 -> StudyScreen(vm, onOpen)
-                        2 -> LifeScreen(vm, onOpen)
-                        3 -> MeScreen(vm, onOpen)
+                        MainTab.HOME -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
+                        MainTab.TIMETABLE -> TimetableScreen(vm, onOpen)
+                        MainTab.STUDY -> StudyScreen(vm, onOpen)
+                        MainTab.LIFE -> LifeScreen(vm, onOpen)
+                        MainTab.ME -> MeScreen(vm, onOpen)
                         else -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
                     }
                 }
@@ -316,7 +327,7 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.PerfectCampus -> PerfectCampusScreen(vm, onBack)
         is Route.Chaoxing -> ChaoxingScreen(vm, onBack) { onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.CHAOXING)) }
         is Route.Jw -> JwScreen(vm, onBack, onOpenRooms = { onOpen(Route.Rooms) }, onOpenTimetable = { onOpen(Route.Timetable) }, onOpenGrades = { onOpen(Route.Grades) })
-        is Route.Timetable -> TimetableScreen(vm, onOpen, onSelectTab = { onOpen(Route.Tab(it)) })
+        is Route.Timetable -> TimetableScreen(vm, onOpen, onBack = onBack)
         is Route.Grades -> GradesScreen(vm, onBack)
         is Route.Ykt -> YktScreen(vm, onBack)
         is Route.Nfc -> NfcScreen(vm, onBack, onOpenIdentity = { onOpen(Route.Identity) })

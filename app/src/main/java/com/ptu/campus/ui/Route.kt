@@ -31,3 +31,13 @@ sealed class Route {
     /** url 非空时 WebView 直接加载该地址（如联网后探测到的强制门户认证页）。 */
     data class WebLogin(val kind: WebLoginKind, val url: String = "") : Route()
 }
+
+/** 底部主导航顺序；[Route.Timetable] 和外部入口都归并到「课表」页签。 */
+object MainTab {
+    const val HOME = 0
+    const val TIMETABLE = 1
+    const val STUDY = 2
+    const val LIFE = 3
+    const val ME = 4
+    const val COUNT = 5
+}

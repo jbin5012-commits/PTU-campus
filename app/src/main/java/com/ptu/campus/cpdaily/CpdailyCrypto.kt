@@ -9,6 +9,7 @@ import javax.crypto.spec.SecretKeySpec
  * 今日校园 first_v4 提交协议用到的三段密码学原语。
  *
  * bodyString      AES-128-CBC / PKCS7，key=hru89rwr87Nthifa，16 字节固定 IV
+ * 短信登录 a/data  AES-128-CBC / PKCS7，key=fafUY9659kyengTR，同一固定 IV
  * Cpdaily-Extension  DES-CBC / PKCS5，key=b3L26XNL，IV=0102030405060708
  * CpdailyInfo        DES-CBC / PKCS5，key=ST83=@XV，同一 IV
  * IAP 密码加密       AES-128-CBC / PKCS7，key=salt[:16]，同一 IV
@@ -18,6 +19,8 @@ import javax.crypto.spec.SecretKeySpec
  */
 object CpdailyCrypto {
     val ATT_AES_KEY: ByteArray = "hru89rwr87Nthifa".toByteArray(Charsets.UTF_8)
+    /** cpdaily 账号体系的 ckey_cpdaily：App 9.9.28 的短信与登录报文用这把 key。 */
+    val SMS_AES_KEY: ByteArray = "fafUY9659kyengTR".toByteArray(Charsets.UTF_8)
     val ATT_AES_IV: ByteArray = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3, 4, 5, 6, 7)
     const val ATT_DES_KEY = "b3L26XNL"
     const val CPD_INFO_DES_KEY = "ST83=@XV"
@@ -28,6 +31,22 @@ object CpdailyCrypto {
 
     /** 签到表单 bodyString。 */
     fun encryptBodyString(json: String): String = aesCbcBase64(json, ATT_AES_KEY, ATT_AES_IV)
+
+    /** 官方客户端按每 60 列用空格折行；解码方会忽略空白，这里保持线格式一致。 */
+    fun mimeWrap(base64: String, width: Int = 60): String =
+        if (base64.length <= width) base64 else base64.chunked(width).joinToString(" ")
+
+    /** 短信发送的手机号 / 登录表单的 AES 密文（ckey_cpdaily）。 */
+    fun encryptSmsData(json: String): String =
+        mimeWrap(aesCbcBase64(json, SMS_AES_KEY, ATT_AES_IV))
+
+    /** 解密 App 返回的登录 data；先去掉官方折行空格，再做 AES-128-CBC / PKCS7。 */
+    fun decryptSmsData(text: String): String {
+        val compact = text.filterNot(Char::isWhitespace)
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(SMS_AES_KEY, "AES"), IvParameterSpec(ATT_AES_IV))
+        return String(cipher.doFinal(Base64.getDecoder().decode(compact)), Charsets.UTF_8)
+    }
 
     /** 请求头 Cpdaily-Extension。 */
     fun encryptDeviceInfo(json: String): String = desCbcBase64(json, ATT_DES_KEY)

@@ -71,6 +71,11 @@
         </intent>
     </queries>
 
+    <!-- Only another component signed with the same app key (or root bridge) may inject live material. -->
+    <permission
+        android:name="com.ptu.campus.permission.WANXIAO_MATERIAL"
+        android:protectionLevel="signature" />
+
     <application
         android:usesCleartextTraffic="true"
         android:name=".PtuApp"
@@ -82,6 +87,11 @@
         android:theme="@style/Theme.PTUCampus">
 
         <!-- 远程更新：为下载到应用私有目录的 APK 提供安装 URI -->
+        <receiver
+            android:name=".wanxiao.qr.WanxiaoMaterialReceiver"
+            android:exported="true"
+            android:permission="com.ptu.campus.permission.WANXIAO_MATERIAL" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

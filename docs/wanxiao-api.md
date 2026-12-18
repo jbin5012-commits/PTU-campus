@@ -1,6 +1,6 @@
-# 完美校园「智能水电」接口（实测）
+# 完美校园 Android 抓包与会话链路（历史样本）
 
-> 另一份「H5 源码还原 + 45 命令 + 可直接运行的 SWAE 客户端」见 [wanxiao-h5-api.md](wanxiao-h5-api.md)；本文保留 Android 抓包/OAuth 与会话链路。
+> **现行协议请看 [wanxiao-h5-api.md](wanxiao-h5-api.md)（2026-12-18 19:45 更新）。** 当前水电 H5 已升级到 v2：`jmData`、本地时间戳、时间序列化后缀以及 `Authorization` 鉴权；本页的旧版 `encryptData`/`command` 报文只用于对照旧抓包，不要再作为现行请求模板。本页保留 Android 抓包、OAuth 入口与旧会话链路。
 
 > 2026-12-17 用真实账号（莆田学院，学号 202600000000）在 Android 模拟器 + 抓包实测。样本保存在 `tools/reverse/out/wx_swae_*.json`。
 
@@ -153,7 +153,7 @@ key 派生：对 timestamp 逐位 `n = (10*n + digit) % 8`；`n` 为奇数取 ti
 
 ## 6. 校园码 / 付款码逆向结论（2026-12-17 补）
 
-付款码要的是完美校园「校园码」（虚拟卡 `17code`，`paymentWords="校园码"`，`campusCodeSeat.url="wanxiao://17wanxiao.com?page=virtualEcard"`，`dcPayCodeFirst="vcard"`）。结论：**没有可用的服务端取码接口**，本机也无法离线生成。
+付款码要的是完美校园「校园码」（虚拟卡 `17code`，`paymentWords="校园码"`，`campusCodeSeat.url="wanxiao://17wanxiao.com?page=virtualEcard"`，`dcPayCodeFirst="vcard"`）。截至下面的 12-17 记录，没有找到可直接取码的服务端接口；**12-18 已进一步还原 App 本地生成的原生 TOTP/数字码核心，并在真机用官方桥接入口取到的真实材料与该入口返回的动态码逐字段核对两次通过**；真实材料如何稳定取得、自动时间校准、页面展示及服务端是否接受自算码仍未验证，详见 [校园码原生算法复原](wanxiao-qr-native.md)。下面保留当时的排查记录。
 
 - `https://ecardpay.17wanxiao.com/tsm_iface/app_service.action`（POST JSON：`appVersion=1050836101, command, customerCode=1355, imei, mobileModel, os, partner=1, sessionId=<session>, msisdn`）实测：
   - `getCustomerPayType` → `{"alipay":false,"unionpay":false,"wechatpay":false}`
@@ -189,3 +189,15 @@ key 派生：对 timestamp 逐位 `n = (10*n + digit) % 8`；`n` 为奇数取 ti
 esolveActivity 恒为 null。
 - PerfectCampusScreen 重写为跳转页（保留本机热水记账 HotWaterCard）；YktScreen 重写为「去充值 / 校园码」+ 最近一次同步的只读缓存；IdentityScreen 校园码按钮改调 WanxiaoLauncher；MainActivity 的 Route.PerfectCampus 调用去掉登录回调；Route.kt 删除本轮临时加的 Scan / CashDesk 路由。
 - 官方 App 是加固壳（StubApp native 解密），x86_64 模拟器上 SplashActivity.onCreate 抛 UnsatisfiedLinkError 直接崩；真机 arm64 不受影响。深链派发日志：START u0 {act=VIEW dat=wanxiao://17wanxiao.com/... pkg=com.newcapec.mobile.ncp cmp=.../SchemeTransferActivity} from uid 10216。
+
+## 9. 校园码原生算法复原（2026-12-18）
+
+已在真机从 `libCapecHceCore.so` 的运行态 ARM64 指令和 Frida 调用的 13 组合成实测日志还原本地动态码生成，并写成无 Frida 依赖的 Python 实现。随后 hook 官方桥接入口，读取该入口交给原生层的真实 `dKey`、`eKey`、四字节 `snr`、时间戳及 `diff=3`，用纯 Python 复算两次官方返回值（相隔 75 秒、同一 180 秒窗口但窗口内秒数不同），每次全部中间量与最终 `cToken`、`cQr` 逐项一致：
+
+- [算法说明与边界](wanxiao-qr-native.md)
+- [纯 Python 实现](../tools/reverse/wanxiao_qr_native.py)
+- [合成向量与长窗口偏移回归测试](../tools/reverse/test_wanxiao_qr_native.py)
+
+这解决的是“输入密钥材料、时间和班次偏移后怎样算出 App 返回的码值”。现已把 Python 原语移植到自研 Android App，并在完美校园页接通内存收料、本地 QR 渲染、每秒刷新、全屏展示和清除材料；详见[动态码文档的 App 联调章节](wanxiao-qr-native.md#自研-app-的本机动态码已接通)。在 Android 15 模拟器用合成密钥走通 UI 全链路，并用 Python 复算界面码值；真机用已登录官方 App 的桥接取参及签名权限广播投递成功。真实密钥不进入源码、文档、截图或测试夹具。
+
+当前仍需要官方 App 的已登录会话与真机桥接来取得账号材料，未做到仅凭自研 App 独立登录。官方缓存字段会变化，需按具体情况重新取参，不能把某次抓到的值当永久常量。**本地算法、刷新和前端呈现已验证，不等于校园码服务器、闸机或收银台已验收**；服务器是否接受本机码及相关设备/时效约束仍待真实受理场景测试。

@@ -65,6 +65,7 @@ import com.ptu.campus.data.AppData
 import com.ptu.campus.net.WeatherClient
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.EmptyState
+import com.ptu.campus.ui.MainTab
 import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuFadeSlide
 import com.ptu.campus.ui.PtuListRow
@@ -97,7 +98,7 @@ private val QUICK_APPS = listOf(
     QuickApp("校园网", Icons.Outlined.Wifi, Route.CampusNet),
     QuickApp("空教室", Icons.Outlined.MeetingRoom, Route.Rooms),
     QuickApp("校历", Icons.Outlined.CalendarMonth, Route.Calendar),
-    QuickApp("全部服务", Icons.Outlined.Apps, Route.Tab(2)),
+    QuickApp("全部服务", Icons.Outlined.Apps, Route.Tab(MainTab.LIFE)),
 )
 
 private enum class NoticeTone { DANGER, AMBER, NORMAL }
@@ -144,7 +145,7 @@ fun HomeScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) -> 
             nickname = data.nickname,
             avatarUri = data.avatarUri,
             dateLine = "${agenda.date} · ${agenda.day} · ${agenda.week}",
-            onProfile = { onSelectTab(3) },
+            onProfile = { onSelectTab(MainTab.ME) },
             onAnnouncement = { vm.loadAnnouncement(true) },
         )
 

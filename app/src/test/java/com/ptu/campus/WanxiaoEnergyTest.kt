@@ -12,6 +12,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.LocalDateTime
 
 /**
  * 智能水电（完美校园内嵌 H5 SWAEEncryptServlet）协议回归测试。
@@ -62,17 +63,46 @@ class WanxiaoEnergyTest {
     @Test
     fun swae_build_request_fields_and_roundtrip() {
         val fields = WanxiaoSwae.buildRequest("h5_getstuindexpage", "202600000000", "1796999999999", "ABCDEFGHIJ", listOf("roomverify" to "000-00--000-101"))
-        assertEquals(listOf("encryptData", "randomStr", "timestamp", "method"), fields.keys.toList())
+        assertEquals(listOf("jmData", "randomStr", "timestamp", "method"), fields.keys.toList())
         assertEquals("h5_getstuindexpage", fields["method"])
-        val inner = WanxiaoSwae.decrypt(fields["encryptData"]!!, "179699ABCDEFGHIJ")
+        val inner = WanxiaoSwae.decrypt(fields["jmData"]!!, "179699ABCDEFGHIJ")
         val o = JSONObject(inner)
+        assertEquals(setOf("param", "customercode", "method"), o.keys().asSequence().toSet())
         assertEquals("h5_getstuindexpage", o.getString("method"))
-        assertEquals("JBSWaterElecService", o.getString("command"))
+        assertFalse(o.has("command"))
         assertEquals("1355", o.getString("customercode"))
         val param = JSONObject(o.getString("param"))
+        assertEquals(setOf("cmd", "roomverify", "account", "timestamp"), param.keys().asSequence().toSet())
         assertEquals("h5_getstuindexpage", param.getString("cmd"))
         assertEquals("202600000000", param.getString("account"))
+        assertEquals("1796999999999", param.getString("timestamp"))
         assertEquals("000-00--000-101", param.getString("roomverify"))
+    }
+
+    @Test
+    fun swae_v2_timestamp_matches_h5_format_seconds_then_unpadded_millis() {
+        assertEquals("2026121819480527", WanxiaoSwae.requestTimestamp(LocalDateTime.of(2026, 12, 18, 19, 48, 5, 27_000_000)))
+        assertEquals("202612181948057", WanxiaoSwae.requestTimestamp(LocalDateTime.of(2026, 12, 18, 19, 48, 5, 7_000_000)))
+        assertEquals("202612ABCDEFGHIJ", WanxiaoSwae.keyFor("20261218194805", "ABCDEFGHIJ"))
+    }
+
+    @Test
+    fun swae_v2_envelope_prefers_response_jmdata_and_keeps_legacy_fallback() {
+        val ts = "202612181948057"
+        val rnd = "ABCDEFGHIJ"
+        val key = WanxiaoSwae.keyFor(ts, rnd)
+        val outer = """{"code_":0,"result_":"true","body":"{\"result\":\"0\",\"message\":\"ok\"}"}"""
+        val cipher = WanxiaoSwae.encrypt(outer, key)
+        // v2 正常响应只带 jmData；即使存在旧的 encryptData 干扰字段也必须优先 jmData。
+        val env = JSONObject().put("timestamp", ts).put("randomStr", rnd)
+            .put("encryptData", "not-a-valid-ciphertext").put("jmData", cipher)
+        val decoded = WanxiaoSwae.decryptEnvelope(env.toString())
+        assertEquals("true", decoded.getString("result_"))
+        assertEquals("ok", WanxiaoEnergyParser.unwrapBody(decoded).getString("message"))
+        // 仅旧字段的离线样本仍可解密。
+        env.remove("jmData")
+        env.put("encryptData", cipher)
+        assertEquals("ok", WanxiaoEnergyParser.unwrapBody(WanxiaoSwae.decryptEnvelope(env.toString())).getString("message"))
     }
 
     @Test

@@ -62,14 +62,19 @@ fun PerfectCampusScreen(vm: AppViewModel, onBack: () -> Unit) {
         PageHeader(
             title = "完美校园",
             eyebrow = "CAMPUS SERVICES",
-            subtitle = "官方服务直达与本机热水记账",
+            subtitle = "本机动态码、官方服务直达与热水记账",
             onBack = onBack,
             modifier = Modifier.statusBarsPadding(),
         )
         Column(Modifier.padding(horizontal = t.spacing.page).padding(bottom = t.spacing.xxl)) {
-            DemoNote("充值、校园码、水电缴费等由完美校园官方 App 提供，本页只做一键跳转；未安装时自动打开下载页。")
+            DemoNote("本机动态码已接入原生还原算法，密钥只驻留内存；充值、缴费等入口仍直达官方 App。")
             Spacer(Modifier.height(t.spacing.xl))
 
+            SectionLabel("本机动态码")
+            Spacer(Modifier.height(t.spacing.sm))
+            WanxiaoLocalCodeCard(Modifier.fillMaxWidth())
+
+            Spacer(Modifier.height(t.spacing.xl))
             SectionLabel("一键直达")
             Spacer(Modifier.height(t.spacing.sm))
             PtuCard(Modifier.fillMaxWidth(), padding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
