@@ -2,6 +2,12 @@
 
 本项目版本号遵循语义化版本；Android `versionCode` 随版本递增。
 
+## 未发布
+
+### CI 稳定性
+
+- `HotPathPerfTest` 的严格加速阈值改为本地受控环境可选门槛（`PTU_PERF_ENFORCE=true`）；CI 默认仍校验四项热路径的正确性并输出 `PERF_BENCH`，避免共享 runner 的调度与 JIT 抖动造成计时假红。
+
 ## v1.4.0 — 2026-12-18
 
 **今日校园自动查寝 + 四套主题 + 热路径性能与交互优化**

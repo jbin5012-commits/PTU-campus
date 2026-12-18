@@ -228,7 +228,7 @@ adb shell am start -n com.ptu.campus/.MainActivity
 | `FeatureLogicTest` | 功能逻辑回归（小组件指纹、身份码等） |
 | `RemoteFeatureTest` | 远程公告 / 更新弹窗队列与版本比较 |
 | `cpdaily.CpdailyModuleTest` | 今日校园：AES / DES / iap 加密向量、提交信封、签到时间窗、抖动与地点、登录态分类与退避、任务解析去重、配置与状态编解码 |
-| `cpdaily.HotPathPerfTest` | v1.4 热路径微基准：调用者提取 / 账号清洗正则、签到时间窗解析（含缓存命中）；断言优化后相对旧实现有加速 |
+| `cpdaily.HotPathPerfTest` | v1.4 热路径微基准：调用者提取 / 账号清洗正则、签到时间窗解析（含缓存命中）；校验正确性并输出 `PERF_BENCH`，严格加速门槛仅在本地设置 `PTU_PERF_ENFORCE=true` 时启用 |
 
 ---
 
