@@ -1,6 +1,7 @@
 package com.ptu.campus
 
 import com.ptu.campus.net.AnnouncementChecker
+import com.ptu.campus.net.RemoteCheckPolicy
 import com.ptu.campus.net.UpdateChecker
 import com.ptu.campus.ui.RemoteDialogKind
 import com.ptu.campus.ui.nextRemoteDialog
@@ -13,6 +14,42 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class RemoteFeatureTest {
+
+    @Test
+    fun remoteIntervals_matchV15Policy() {
+        assertEquals(30L * 60 * 1000, UpdateChecker.AUTO_CHECK_INTERVAL_MS)
+        assertEquals(60L * 60 * 1000, AnnouncementChecker.FETCH_INTERVAL_MS)
+        assertTrue(RemoteCheckPolicy.STARTUP_DELAY_MS <= 800L)
+        assertEquals(5_000L, RemoteCheckPolicy.ANNOUNCEMENT_YIELD_MS)
+    }
+
+    @Test
+    fun updateThrottle_boundariesAndVersionChangeBypass() {
+        val last = 100_000L
+        assertTrue(!UpdateChecker.shouldAutoCheck(last, last + UpdateChecker.AUTO_CHECK_INTERVAL_MS - 1))
+        assertTrue(UpdateChecker.shouldAutoCheck(last, last + UpdateChecker.AUTO_CHECK_INTERVAL_MS))
+        assertTrue(UpdateChecker.shouldAutoCheck(last, last + 1_000L, versionChanged = true))
+        assertTrue(UpdateChecker.shouldAutoCheck(last, last + 1_000L, force = true))
+    }
+
+    @Test
+    fun announcementThrottle_boundariesAndForcedRetry() {
+        val last = 100_000L
+        assertTrue(!AnnouncementChecker.shouldFetch(last, last + AnnouncementChecker.FETCH_INTERVAL_MS - 1))
+        assertTrue(AnnouncementChecker.shouldFetch(last, last + AnnouncementChecker.FETCH_INTERVAL_MS))
+        assertTrue(AnnouncementChecker.shouldFetch(last, last + 1_000L, force = true))
+    }
+
+    @Test
+    fun launchRetry_usesTenThirtySixtySecondsAndStopsAfterThree() {
+        assertEquals(listOf(10_000L, 30_000L, 60_000L), RemoteCheckPolicy.RETRY_DELAYS_MS)
+        assertEquals(10_000L, RemoteCheckPolicy.retryDelayMs(1))
+        assertEquals(30_000L, RemoteCheckPolicy.retryDelayMs(2))
+        assertEquals(60_000L, RemoteCheckPolicy.retryDelayMs(3))
+        assertNull(RemoteCheckPolicy.retryDelayMs(4))
+        assertTrue(RemoteCheckPolicy.shouldBypassThrottle(versionChanged = false, consecutiveFailures = 1))
+        assertTrue(!RemoteCheckPolicy.shouldBypassThrottle(versionChanged = false, consecutiveFailures = 0))
+    }
 
     private fun releaseJson(version: String, tag: String, apkUrl: String, apkSize: Long): String {
         val assets = JSONArray().put(
@@ -123,6 +160,9 @@ class RemoteFeatureTest {
             nextRemoteDialog(false, false, true))
         // 都没有
         assertNull(nextRemoteDialog(false, false, false))
+        assertNull(nextRemoteDialog(false, false, true, waitingForAnnouncement = true))
+        assertEquals(RemoteDialogKind.UPDATE,
+            nextRemoteDialog(false, false, true, waitingForAnnouncement = false))
         // 协议优先于更新
         assertEquals(RemoteDialogKind.AGREEMENT,
             nextRemoteDialog(true, false, true))

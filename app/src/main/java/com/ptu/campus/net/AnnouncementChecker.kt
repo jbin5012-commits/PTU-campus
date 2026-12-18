@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
  *
  * - 公告源：GitHub 仓库项目根目录的 `announcement.json`（raw 文件）。
  * - 格式：`{"id":1,"title":"标题","content":"正文","force":false,"enabled":true}`
- * - 启动自动拉取，6 小时内不重复拉取；`enabled=false` 或 id 与本地已读 id 相同时不展示。
+ * - 启动及回到前台自动拉取，1 小时内不重复拉取；`enabled=false` 或 id 与本地已读 id 相同时不展示。
  * - 拉取失败静默跳过，任何异常都以 [Result] 返回，不崩溃。
  */
 object AnnouncementChecker {
@@ -22,7 +22,7 @@ object AnnouncementChecker {
     private const val KEY_CACHE = "latest_json"
     const val KEY_READ_ID = "read_id"
 
-    val FETCH_INTERVAL_MS: Long = 6L * 60 * 60 * 1000
+    const val FETCH_INTERVAL_MS: Long = 60L * 60 * 1000
 
     private val http = OkHttpClient.Builder()
         .callTimeout(10, TimeUnit.SECONDS)
@@ -68,9 +68,12 @@ object AnnouncementChecker {
         runCatching { ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getLong(KEY_LAST_FETCH_MS, 0L) }
             .getOrDefault(0L)
 
-    /** 是否允许自动拉取（启动时 6 小时内不重复拉取）。 */
+    fun shouldFetch(lastFetch: Long, now: Long, force: Boolean = false): Boolean =
+        force || now - lastFetch !in 0L until FETCH_INTERVAL_MS
+
+    /** 是否允许自动拉取（1 小时内不重复拉取）。 */
     fun shouldFetch(ctx: Context, now: Long = System.currentTimeMillis()): Boolean =
-        now - lastFetchMs(ctx) !in 0L until FETCH_INTERVAL_MS
+        shouldFetch(lastFetchMs(ctx), now)
 
     /** 已读过公告 id，从未记录返回 -1。 */
     fun readId(ctx: Context): Int =
@@ -87,13 +90,19 @@ object AnnouncementChecker {
 
     /**
      * 拉取公告并判断是否展示。
-     * @param manual true 为手动重读，允许查看已读公告。两种入口共享 6 小时缓存。
+     * @param manual true 为手动重读，允许查看已读公告。两种入口共享 1 小时缓存。
+     * @param force 升级或失败重试时绕过缓存有效期，仍复用本地缓存作离线兜底。
      */
-    suspend fun fetch(ctx: Context, manual: Boolean = false, now: Long = System.currentTimeMillis()): Result {
+    suspend fun fetch(
+        ctx: Context,
+        manual: Boolean = false,
+        now: Long = System.currentTimeMillis(),
+        force: Boolean = false,
+    ): Result {
         val prefs = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val cached = prefs.getString(KEY_CACHE, null)?.let(::parse)
         // 首页入口用于阅读。短时间重复打开时直接读本地，避免每次都等待网络。
-        val fresh = !shouldFetch(ctx, now)
+        val fresh = !shouldFetch(lastFetchMs(ctx), now, force)
         if (cached != null && fresh) {
             return decide(cached, readId(ctx), manual)
         }

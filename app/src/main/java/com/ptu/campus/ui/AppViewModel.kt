@@ -25,6 +25,7 @@ import com.ptu.campus.net.JwParser
 import com.ptu.campus.net.Kd100Client
 import com.ptu.campus.net.ParcelTracker
 import com.ptu.campus.net.AnnouncementChecker
+import com.ptu.campus.net.RemoteCheckPolicy
 import com.ptu.campus.net.UpdateChecker
 import com.ptu.campus.net.WanxiaoClient
 import com.ptu.campus.net.WanxiaoEnergyClient
@@ -44,6 +45,10 @@ import com.ptu.campus.reminder.ReminderScheduler
 import com.ptu.campus.widget.Widgets
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -1145,10 +1150,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 检查更新。
-     * @param manual true 为设置页手动入口，不受 24 小时限制，结果写入 [remoteCheckStatus]。
+     * @param manual true 为设置页手动入口，不受 30 分钟限制，结果写入 [remoteCheckStatus]。
      */
     fun checkUpdate(manual: Boolean) {
-        if (remoteChecking) return
+        if (remoteChecking || remoteSessionActive) return
         val app = getApplication<Application>()
         val current = com.ptu.campus.BuildConfig.VERSION_NAME
         remoteChecking = true
@@ -1157,22 +1162,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     if (manual) UpdateChecker.fetchLatest(current, manual = true)
                     else UpdateChecker.autoCheck(app, current)
-                }.getOrElse { UpdateChecker.CheckResult.Failed(it.message ?: "网络错误") }
+                }.getOrElse { UpdateChecker.CheckResult.Failed("网络请求失败：${it.message ?: "网络错误"}") }
             }
+            handleUpdateResult(result, manual)
             remoteChecking = false
-            when (result) {
-                is UpdateChecker.CheckResult.Update -> {
-                    remoteUpdate = result.info
-                    remoteCheckStatus = if (manual) "发现新版本 ${result.info.version}" else ""
-                }
-                is UpdateChecker.CheckResult.UpToDate -> {
-                    remoteUpdate = null
-                    remoteCheckStatus = if (manual) "已是最新版本" else ""
-                }
-                is UpdateChecker.CheckResult.Failed -> {
-                    remoteUpdate = null
-                    remoteCheckStatus = if (manual) "检查失败，请稍后重试" else ""
-                }
+        }
+    }
+
+    private fun handleUpdateResult(result: UpdateChecker.CheckResult, manual: Boolean) {
+        when (result) {
+            is UpdateChecker.CheckResult.Update -> {
+                remoteUpdate = result.info
+                remoteCheckStatus = if (manual) "发现新版本 ${result.info.version}" else ""
+            }
+            is UpdateChecker.CheckResult.UpToDate -> {
+                remoteUpdate = null
+                remoteCheckStatus = if (manual) "已是最新版本" else ""
+            }
+            is UpdateChecker.CheckResult.Failed -> {
+                remoteUpdate = null
+                remoteCheckStatus = if (manual) "检查失败：${result.message.ifBlank { "未知错误" }}" else ""
             }
         }
     }
@@ -1181,17 +1190,71 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var announcementOffline by mutableStateOf(false)
         private set
-    private var startupChecked = false
+    private var remoteSessionActive = false
+    private var launchRetryJob: Job? = null
+    private var launchFailureCount = 0
 
+    /** 启动及 ON_RESUME 共用入口；升级和连续失败重试绕过节流。 */
     fun checkOnLaunch() {
-        if (startupChecked) return
-        startupChecked = true
-        if (remoteAnnouncement == null && remoteUpdate == null) loadAnnouncement(false)
-        if (remoteUpdate == null) checkUpdate(false)
+        if (remoteSessionActive || remoteChecking || announcementBusy) return
+        if (remoteAnnouncement != null || remoteUpdate != null) return
+        launchRetryJob?.cancel()
+        launchRetryJob = null
+        remoteSessionActive = true
+        remoteChecking = true
+        announcementBusy = true
+        val app = getApplication<Application>()
+        val current = com.ptu.campus.BuildConfig.VERSION_NAME
+        val versionChanged = UpdateChecker.hasVersionChanged(app, current)
+        val force = RemoteCheckPolicy.shouldBypassThrottle(versionChanged, launchFailureCount)
+        viewModelScope.launch {
+            try {
+                coroutineScope {
+                    val updateDeferred = async(Dispatchers.IO) {
+                        runCatching { UpdateChecker.autoCheck(app, current, force = force) }
+                            .getOrElse { UpdateChecker.CheckResult.Failed("网络请求失败：${it.message ?: it.javaClass.simpleName}") }
+                    }
+                    val announcementDeferred = async(Dispatchers.IO) {
+                        runCatching { AnnouncementChecker.fetch(app, manual = false, force = force) }
+                            .getOrElse { AnnouncementChecker.Result.Failed(it.message ?: "网络错误") }
+                    }
+                    val updateResult = updateDeferred.await()
+                    remoteChecking = false
+                    handleUpdateResult(updateResult, manual = false)
+                    val announcementResult = announcementDeferred.await()
+                    handleAnnouncementResult(announcementResult, manual = false)
+                    val failed = updateResult is UpdateChecker.CheckResult.Failed ||
+                        announcementResult is AnnouncementChecker.Result.Failed
+                    if (failed) {
+                        launchFailureCount += 1
+                        scheduleLaunchRetry()
+                    } else {
+                        // 两项检查都完成后才记录版本；失败时下轮仍按升级入口补查。
+                        UpdateChecker.markVersionSeen(app, current)
+                        launchFailureCount = 0
+                        launchRetryJob?.cancel()
+                        launchRetryJob = null
+                    }
+                }
+            } finally {
+                remoteChecking = false
+                announcementBusy = false
+                remoteSessionActive = false
+            }
+        }
+    }
+
+    private fun scheduleLaunchRetry() {
+        val wait = RemoteCheckPolicy.retryDelayMs(launchFailureCount) ?: return
+        launchRetryJob = viewModelScope.launch {
+            delay(wait)
+            launchRetryJob = null
+            checkOnLaunch()
+        }
     }
 
     fun loadAnnouncement(manual: Boolean) {
-        if (announcementBusy || remoteAnnouncement != null || remoteUpdate != null) return
+        if (announcementBusy || remoteSessionActive || remoteAnnouncement != null || remoteUpdate != null) return
         announcementBusy = true
         val app = getApplication<Application>()
         viewModelScope.launch {
@@ -1200,17 +1263,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { AnnouncementChecker.fetch(app, manual) }
                         .getOrElse { AnnouncementChecker.Result.Failed("") }
                 }
-                when (result) {
-                    is AnnouncementChecker.Result.Show -> {
-                        announcementOffline = result.offline
-                        remoteAnnouncement = result.announcement
-                    }
-                    is AnnouncementChecker.Result.None -> if (manual) note("暂无公告")
-                    is AnnouncementChecker.Result.Failed -> if (manual) note("公告加载失败，请稍后重试")
-                }
+                handleAnnouncementResult(result, manual)
             } finally {
                 announcementBusy = false
             }
+        }
+    }
+
+    private fun handleAnnouncementResult(result: AnnouncementChecker.Result, manual: Boolean) {
+        when (result) {
+            is AnnouncementChecker.Result.Show -> {
+                announcementOffline = result.offline
+                remoteAnnouncement = result.announcement
+            }
+            is AnnouncementChecker.Result.None -> if (manual) note("暂无公告")
+            is AnnouncementChecker.Result.Failed -> if (manual) note("公告加载失败：${result.message.ifBlank { "未知错误" }}")
         }
     }
 

@@ -25,6 +25,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -34,12 +35,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.ptu.campus.BuildConfig
 import com.ptu.campus.net.AnnouncementChecker
+import com.ptu.campus.net.RemoteCheckPolicy
 import com.ptu.campus.net.UpdateChecker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -70,8 +75,8 @@ fun nextRemoteDialog(needsAgreement: Boolean, hasAnnouncement: Boolean, hasUpdat
  *
  * 1. 协议门禁：首次启动或 [Agreement.AGREEMENT_VERSION] 变化时，在 `content()` 渲染前拦截弹窗，
  *    未同意前不渲染主界面，避免闪出首页；同意后写入 SharedPreferences 并渲染内容；不同意则 finish()。
- * 2. 启动延迟 3 秒：自动检查更新（24 小时一次）+ 拉取公告（6 小时一次），都在 IO 线程执行。
- * 3. 共用队列：协议由门禁独占；其后公告优先于更新；同一时间最多只弹一个。
+ * 2. 启动 500ms 及 ON_RESUME：自动检查更新（30 分钟一次）+ 拉取公告（1 小时一次）。
+ * 3. 共用队列：协议由门禁独占；公告最多阻塞普通更新 5 秒；同一时间最多只弹一个。
  *
  * @param content 主界面内容，仅在协议已同意后渲染。
  */
@@ -102,18 +107,34 @@ fun RemoteDialogs(vm: AppViewModel, content: @Composable () -> Unit) {
     // ---------- 主界面内容 ----------
     content()
 
-    // ---------- 启动延迟 3 秒自动检查（节流在 checker 内部） ----------
+    // ---------- 启动与回到前台检查（checker 节流，VM 防重入） ----------
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) vm.checkOnLaunch()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(Unit) {
-        delay(3000)
+        delay(RemoteCheckPolicy.STARTUP_DELAY_MS)
         vm.checkOnLaunch()
     }
 
-    // ---------- 共用队列：公告 > 更新 ----------
+    // ---------- 共用队列：公告最多让普通更新等待 5 秒 ----------
     val ann = vm.remoteAnnouncement
     val upd = vm.remoteUpdate
+    var announcementWaitExpired by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.announcementBusy) {
+        announcementWaitExpired = false
+        if (vm.announcementBusy) {
+            delay(RemoteCheckPolicy.ANNOUNCEMENT_YIELD_MS)
+            announcementWaitExpired = true
+        }
+    }
     val scope = rememberCoroutineScope()
     val downloadState = remember { UpdateDownloadState() }
-    when (nextRemoteDialog(false, ann != null, upd != null, vm.announcementBusy)) {
+    when (nextRemoteDialog(false, ann != null, upd != null, vm.announcementBusy && !announcementWaitExpired)) {
         RemoteDialogKind.ANNOUNCEMENT -> AnnouncementDialog(ann!!, vm.announcementOffline) { vm.dismissRemoteAnnouncement() }
         RemoteDialogKind.UPDATE -> UpdateDialog(
             info = upd!!,

@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
  * - 更新源：GitHub Releases API `releases/latest`，解析 tag_name / body / assets 里 .apk 的
  *   `browser_download_url` 与 `size`。
  * - 版本比对：tag 去掉前缀 `v` 后按语义化版本与本地版本比较，只有候选版本更新才提示。
- * - 检查节奏：启动自动检查 24 小时一次，跳过的版本不再自动弹；手动检查不受限制。
+ * - 检查节奏：自动检查 30 分钟一次，跳过的版本不再自动弹；手动检查不受限制。
  * - 下载与安装：OkHttp 下载到应用私有目录，[FileProvider] 生成 URI 拉起系统安装器；
  *   Android 8+ 无「未知来源安装」权限时先引导到设置页。
  *
@@ -34,8 +34,9 @@ object UpdateChecker {
     const val PREF_NAME = "ptu_remote_update"
     const val KEY_LAST_CHECK_MS = "last_check_ms"
     const val KEY_SKIPPED = "skipped_versions"
+    const val KEY_LAST_SEEN_VERSION = "last_seen_version"
 
-    val AUTO_CHECK_INTERVAL_MS: Long = 24L * 60 * 60 * 1000
+    const val AUTO_CHECK_INTERVAL_MS: Long = 30L * 60 * 1000
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -145,11 +146,34 @@ object UpdateChecker {
         runCatching { ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getLong(KEY_LAST_CHECK_MS, 0L) }
             .getOrDefault(0L)
 
-    /** 是否到了自动检查时机（24 小时内只查一次）。 */
-    fun shouldAutoCheck(ctx: Context, now: Long = System.currentTimeMillis()): Boolean =
-        now - lastCheckMs(ctx) >= AUTO_CHECK_INTERVAL_MS
+    fun lastSeenVersion(ctx: Context): String = runCatching {
+        ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_SEEN_VERSION, "").orEmpty()
+    }.getOrDefault("")
 
-    /** 记录一次自动检查，避免 24 小时内重复请求。 */
+    fun hasVersionChanged(ctx: Context, currentVersion: String): Boolean =
+        lastSeenVersion(ctx) != currentVersion
+
+    fun markVersionSeen(ctx: Context, currentVersion: String) {
+        runCatching {
+            ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_LAST_SEEN_VERSION, currentVersion).apply()
+        }
+    }
+
+    /** 首次安装、覆盖升级和失败重试可绕过普通自动检查节流。 */
+    fun shouldAutoCheck(
+        lastCheck: Long,
+        now: Long,
+        versionChanged: Boolean = false,
+        force: Boolean = false,
+    ): Boolean = force || versionChanged || now - lastCheck !in 0L until AUTO_CHECK_INTERVAL_MS
+
+    /** 是否到了自动检查时机（30 分钟内只查一次）。 */
+    fun shouldAutoCheck(ctx: Context, now: Long = System.currentTimeMillis()): Boolean =
+        shouldAutoCheck(lastCheckMs(ctx), now)
+
+    /** 记录一次自动检查，避免 30 分钟内重复请求。 */
     fun markChecked(ctx: Context) {
         runCatching {
             ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -190,6 +214,11 @@ object UpdateChecker {
                 .build()
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
+                    val rateLimited = resp.code == 429 ||
+                        (resp.code == 403 && resp.header("X-RateLimit-Remaining") == "0")
+                    if (rateLimited) {
+                        return CheckResult.Failed("GitHub API 限流（HTTP ${resp.code}），请稍后重试")
+                    }
                     return CheckResult.Failed("更新源返回 HTTP ${resp.code}")
                 }
                 val body = resp.body?.string().orEmpty()
@@ -200,16 +229,26 @@ object UpdateChecker {
                 }
             }
         } catch (e: Exception) {
-            CheckResult.Failed(e.message ?: e.javaClass.simpleName)
+            CheckResult.Failed("网络请求失败：${e.message ?: e.javaClass.simpleName}")
         }
     }
 
-    /** 自动检查入口：不在 24 小时窗口内或版本已跳过时返回 [CheckResult.UpToDate]。 */
-    suspend fun autoCheck(ctx: Context, currentVersion: String, now: Long = System.currentTimeMillis()): CheckResult {
-        if (!shouldAutoCheck(ctx, now)) return CheckResult.UpToDate
+    /** 自动检查入口；[force] 绕过节流，[ignoreSkipped] 仅供强制更新使用。 */
+    suspend fun autoCheck(
+        ctx: Context,
+        currentVersion: String,
+        now: Long = System.currentTimeMillis(),
+        force: Boolean = false,
+        ignoreSkipped: Boolean = false,
+    ): CheckResult {
+        val versionChanged = hasVersionChanged(ctx, currentVersion)
+        if (!shouldAutoCheck(lastCheckMs(ctx), now, versionChanged, force)) return CheckResult.UpToDate
         val result = fetchLatest(currentVersion, manual = false)
         if (result is CheckResult.Update) {
-            if (isSkipped(ctx, result.info.version)) return CheckResult.UpToDate
+            if (!ignoreSkipped && isSkipped(ctx, result.info.version)) {
+                markChecked(ctx)
+                return CheckResult.UpToDate
+            }
         }
         if (result !is CheckResult.Failed) markChecked(ctx)
         return result
