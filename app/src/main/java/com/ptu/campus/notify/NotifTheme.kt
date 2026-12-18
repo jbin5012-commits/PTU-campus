@@ -19,6 +19,8 @@ import androidx.core.app.NotificationCompat
 import com.ptu.campus.R
 import com.ptu.campus.data.Repository
 import com.ptu.campus.ui.normalizedStyleId
+import com.ptu.campus.ui.paperNotifActionRes
+import com.ptu.campus.ui.paperNotifCardRes
 import com.ptu.campus.ui.paletteFor
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -69,6 +71,7 @@ object NotifTheme {
     )
 
     fun cardBgRes(t: Tokens): Int = when {
+        paperNotifCardRes(t.style, t.dark) != null -> paperNotifCardRes(t.style, t.dark)!!
         t.style == "campus" && t.dark -> R.drawable.notif_bg_campus_dark
         t.style == "campus" -> R.drawable.notif_bg_campus_light
         t.dark -> R.drawable.notif_bg_sky_dark
@@ -76,6 +79,7 @@ object NotifTheme {
     }
 
     fun actionBgRes(t: Tokens): Int = when {
+        paperNotifActionRes(t.style, t.dark) != null -> paperNotifActionRes(t.style, t.dark)!!
         t.style == "campus" && t.dark -> R.drawable.notif_action_campus_dark
         t.style == "campus" -> R.drawable.notif_action_campus_light
         t.dark -> R.drawable.notif_action_sky_dark

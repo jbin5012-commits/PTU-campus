@@ -92,11 +92,15 @@ object WanxiaoSwae {
         return out
     }
 
-    /** 解响应信封 {"randomStr","encryptData","timestamp"} → 外层 {"code_","result_","body","message_"}。 */
+    /**
+     * 解响应信封 {"randomStr","encryptData|jmData","timestamp"} → 外层 {"code_","result_","body","message_"}。
+     * 线上两种字段名都见过：正常业务信封叫 encryptData，未授权 / 客户编码缺失等错误信封
+     * （2026-12-18 实测 xqh5）叫 jmData，所以两个都认。
+     */
     fun decryptEnvelope(responseText: String): org.json.JSONObject {
         val env = org.json.JSONObject(responseText)
-        val enc = env.optString("encryptData")
-        require(enc.isNotBlank()) { "响应缺少 encryptData" }
+        val enc = env.optString("encryptData").ifBlank { env.optString("jmData") }
+        require(enc.isNotBlank()) { "响应缺少 encryptData / jmData" }
         val key = keyFor(env.optString("timestamp"), env.optString("randomStr"))
         return org.json.JSONObject(decrypt(enc, key))
     }

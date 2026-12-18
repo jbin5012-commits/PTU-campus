@@ -66,7 +66,9 @@ class AgendaRegressionTest {
     }
 
     @Test fun eachStyleHasBothModes() {
-        assertEquals(2, UI_STYLES.map { it.id }.distinct().size)
+        // v1.4：两套旧皮肤保留，另增奶油手账（mochi）与朱砂丹青（crane），共 4 套。
+        assertEquals(listOf("sky", "campus", "mochi", "crane"), UI_STYLES.map { it.id })
+        assertEquals(UI_STYLES.size, UI_STYLES.map { it.id }.distinct().size)
         for (style in UI_STYLES) for (dark in listOf(false, true)) {
             val p = paletteFor(style.id, dark)
             assertEquals(style.id, p.styleId)

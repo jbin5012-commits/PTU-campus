@@ -1,5 +1,7 @@
 # 完美校园「智能水电」接口（实测）
 
+> 另一份「H5 源码还原 + 45 命令 + 可直接运行的 SWAE 客户端」见 [wanxiao-h5-api.md](wanxiao-h5-api.md)；本文保留 Android 抓包/OAuth 与会话链路。
+
 > 2026-12-17 用真实账号（莆田学院，学号 202600000000）在 Android 模拟器 + 抓包实测。样本保存在 `tools/reverse/out/wx_swae_*.json`。
 
 ## 1. 入口与会话
@@ -172,3 +174,18 @@ key 派生：对 timestamp 逐位 `n = (10*n + digit) % 8`；`n` 为奇数取 ti
 - `WanxiaoClient.loginWithSms(phone, smsCode, deviceId)`：`registerUsersByTelAndLoginNew.action`，`sms,mobile,type="2"`；`sendSmsCode` 走 `gainMatrixCaptcha.action`（`requestMethod=SMS_SEND, type=sms`）。
 - **token 取 `exchangeSecretkey` 返回的 session uuid**（`LoginResult.token = session`），不是登录响应里的其它字段；之前取错字段导致 SWAE `authorize` 停在授权页、`getbindroom` 返回 `existflag=0` 误报「未绑定宿舍」。修复后实测电余 76.5 kWh / 水余 7.5 t 正常拉取。
 - `deviceId` 首次随机 UUID 存 `ptu_wanxiao_device` prefs，无需手填。
+
+## 8. 改向：完美校园一律纯跳转（2026-12-18）
+
+站内登录 / 同步 / 下单全部下线，改为与「平台取件码」同一模式的一键直达，彻底避开同账号互踢。
+
+- 新文件 pp/src/main/java/com/ptu/campus/wanxiao/WanxiaoJump.kt：WanxiaoDestination（RECHARGE / CAMPUS_CODE / SCAN / LIFE_PAY / BIND_CARD / HOME）+ WanxiaoLauncher.open()，降级顺序为深链（限定 com.newcapec.mobile.ncp）→ 拉起官方 App → 应用商店页。
+- 已实测（emulator-5554，PTU uid 10216 → 官方 SchemeTransferActivity）：
+  - wanxiao://17wanxiao.com?page=chargeMoney（去充值）
+  - wanxiao://17wanxiao.com?page=virtualEcard（校园码）
+  - wanxiao://17wanxiao.com?page=bindEcard（绑卡，取自官方 cap-epay-sdk-min.js）
+  - 扫一扫 / 水电缴费 / 首页无公开 page 名，直接拉起官方 App 首页（getLaunchIntentForPackage → LAUNCHER category 兜底）。
+- AndroidManifest.xml 的 <queries> 增加 wanxiao scheme，否则 Android 11+
+esolveActivity 恒为 null。
+- PerfectCampusScreen 重写为跳转页（保留本机热水记账 HotWaterCard）；YktScreen 重写为「去充值 / 校园码」+ 最近一次同步的只读缓存；IdentityScreen 校园码按钮改调 WanxiaoLauncher；MainActivity 的 Route.PerfectCampus 调用去掉登录回调；Route.kt 删除本轮临时加的 Scan / CashDesk 路由。
+- 官方 App 是加固壳（StubApp native 解密），x86_64 模拟器上 SplashActivity.onCreate 抛 UnsatisfiedLinkError 直接崩；真机 arm64 不受影响。深链派发日志：START u0 {act=VIEW dat=wanxiao://17wanxiao.com/... pkg=com.newcapec.mobile.ncp cmp=.../SchemeTransferActivity} from uid 10216。

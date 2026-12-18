@@ -40,20 +40,55 @@ object WanxiaoClient {
     private const val IV = "66666666"
     private const val DEVICE_PREFS = "ptu_wanxiao_device"
     private const val DEVICE_KEY = "deviceId"
+    private const val OFFICIAL_DEVICE_KEY = "officialDeviceId"
 
     /**
-     * 当前设备的完美校园 deviceId。官方 App 的 DeviceUtils.getDeviceId() 也是首次启动生成一个随机 UUID
-     * 存进 SharedPreferences，之后每次登录带上同一个值（服务端把它当"本机"标识）。这里同法生成并持久化，
-     * 调用方不需要再手填。
+     * 当前设备用于完美校园协议登录的 deviceId。
+     *
+     * 服务端按 deviceId 识别"设备"：用本机随机 UUID 登录时，服务器把 PTU 当成一台新设备，
+     * 同账号在官方 App 上的会话会被顶掉（官方 App 提示下线/登录失效）。
+     * 因此优先使用官方 App 自己的 deviceId（[saveDeviceId] 写入 [OFFICIAL_DEVICE_KEY]），
+     * 服务器视为同一台设备，不再挤掉官方 App 的登录；未填时回退到本机自动生成的随机 UUID。
      */
     @Synchronized
     fun deviceId(ctx: android.content.Context): String {
         val prefs = ctx.applicationContext.getSharedPreferences(DEVICE_PREFS, android.content.Context.MODE_PRIVATE)
+        val official = prefs.getString(OFFICIAL_DEVICE_KEY, null)
+        if (!official.isNullOrBlank()) return official.trim()
+        return autoDeviceId(prefs)
+    }
+
+    /** 本机自动生成的 deviceId：首次随机 UUID，之后固定复用。 */
+    @Synchronized
+    private fun autoDeviceId(prefs: android.content.SharedPreferences): String {
         val saved = prefs.getString(DEVICE_KEY, null)
         if (!saved.isNullOrBlank()) return saved
         val fresh = java.util.UUID.randomUUID().toString()
         prefs.edit().putString(DEVICE_KEY, fresh).apply()
         return fresh
+    }
+
+    /**
+     * 保存登录使用的 deviceId。
+     *  - 传入官方 App 的 deviceId：写入覆盖值，之后所有登录/发码都用它；
+     *  - 传入空串，或与本机自动生成的 UUID 相同：清除覆盖值，回退到自动 UUID。
+     */
+    @Synchronized
+    fun saveDeviceId(ctx: android.content.Context, id: String) {
+        val prefs = ctx.applicationContext.getSharedPreferences(DEVICE_PREFS, android.content.Context.MODE_PRIVATE)
+        val v = id.trim()
+        if (v.isBlank() || v == autoDeviceId(prefs)) {
+            prefs.edit().remove(OFFICIAL_DEVICE_KEY).apply()
+        } else {
+            prefs.edit().putString(OFFICIAL_DEVICE_KEY, v).apply()
+        }
+    }
+
+    /** 当前是否在用官方 App 的 deviceId（而不是本机随机 UUID）。 */
+    @Synchronized
+    fun isUsingOfficialDeviceId(ctx: android.content.Context): Boolean {
+        val prefs = ctx.applicationContext.getSharedPreferences(DEVICE_PREFS, android.content.Context.MODE_PRIVATE)
+        return !prefs.getString(OFFICIAL_DEVICE_KEY, null).isNullOrBlank()
     }
     private const val UA = "Dalvik/2.1.0 (Linux; U; Android 11; Redmi K20 Pro Premium Edition Build/RKQ1.200826.002)"
     private const val WANXIAO_VERSION = "10558101"

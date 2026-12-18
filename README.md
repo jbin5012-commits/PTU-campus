@@ -10,7 +10,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)](#-技术栈)
 [![Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202024.09.03-4285F4?logo=jetpackcompose&logoColor=white)](#-技术栈)
 [![minSdk](https://img.shields.io/badge/minSdk-26%20%C2%B7%20targetSdk%2035-blue)](#-技术栈)
-[![Tests](https://img.shields.io/badge/unit%20tests-102%20passed-brightgreen)](#-测试)
+[![Tests](https://img.shields.io/badge/unit%20tests-120%20passed-brightgreen)](#-测试)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 [功能特性](#-功能特性) · [界面预览](#-界面预览) · [架构](#-项目结构) · [快速开始](#-快速开始) · [接口文档](#-接口逆向文档) · [测试](#-测试)
@@ -25,7 +25,7 @@
 
 - **100% 原生**：Kotlin + Jetpack Compose，无 WebView 套壳（认证页除外），单 Activity，单模块。
 - **真实数据**：所有数据源均按线上协议接入，仓库不含演示数据；全新安装后课程、作业、包裹、水单全部为空，界面引导登录对应官方系统。
-- **深色 / 浅色 + 两套全新设计**：**晴空蓝**（蓝白玻璃拟态）与**学院红**（红白撞色），支持自定义头像、昵称与相册壁纸。
+- **深色 / 浅色 + 四套设计**：**晴空蓝**（蓝白玻璃拟态）、**学院红**（红白撞色）、**奶油手账**（暖调奶油纸感）、**朱砂丹青**（宣纸朱砂 · 水墨仙鹤），支持自定义头像、昵称与相册壁纸。
 - **通知也跟随主题**：系统通知卡片、提醒弹窗、公告弹窗与底部玻璃胶囊导航全部使用当前主题的配色与圆角；切换皮肤或深浅色后常驻通知立即重绘。
 - **后台与实时**：JobScheduler 周期同步 + 前台常驻实时同步服务 + 6 款桌面小组件 + 到期提醒。
 
@@ -59,7 +59,8 @@
 
 | 模块 | 能力 |
 | --- | --- |
-| **完美校园** | 仅短信验证码登录（RSA 换钥 + 3DES + `campusSign`）；同一会话拉取智能水电 SWAE 真实数据：绑定房间、电 / 水剩余量、今日用量、自购 / 补贴余额、单价、表号、近 6 天用量、充值缴费记录（按月分组）、近两月逐日用量；授权会话复用 + 并发请求 |
+| **完美校园** | 只跳转、不登录：6 个常用入口直达官方 App（一卡通充值、校园码 / 付款码、扫一扫、水电缴费、绑卡 / 解绑、首页），未安装时降级到应用商店；应用不持有完美校园会话，不再与官方 App 互踢 |
+| **今日校园 · 自动查寝** | 独立 `cpdaily` 模块：验证码登录 / Cookie 导入，任务列表与详情拉取，按配置时间段预热、轮询、提交签到（秒级时间抖动与随机延迟可调），无感定位 / 相册选图与照片池轮换；前台服务 + 开机恢复，登录凭据 Keystore 加密保存 |
 | **校园网自动认证** | 检测 Wi-Fi 状态与系统联网校验结果；未认证时动态发现 Captive Portal 并提交 Dr.COM 表单（账号密码 Keystore AES-256-GCM 保存）；支持前台守护服务、网络变化监听、应用内认证页手动兜底 |
 | **NFC 读卡** | ReaderMode 读取 NDEF 文本 / URI / 纯 UID（NTAG、MIFARE、校园卡、手环），写入身份码 / 付款码，保留读卡历史 |
 | **校园身份码** | Code128 条码全屏展示，离线可用 |
@@ -73,7 +74,7 @@
 | **周期同步** | JobScheduler 周期任务（1 / 2 / 4 / 6 / 12 小时，默认 2 小时，需联网且电量不低，重启后保持）；打开 App 距上次超过 15 分钟静默补一次 |
 | **桌面小组件** | 6 款：常用功能 4×2、今日课表列表 4×4、一周网格课表 4×4、明日预告 4×2、极简下节提醒 2×2、取件码快捷条 4×1；支持预览全部渲染效果 |
 | **提醒** | 作业 / 考试开考前 1 小时本地通知，点击直达对应页面 |
-| **两套设计** | 晴空蓝（蓝白玻璃拟态）· 学院红（红白撞色）；深色模式；自定义头像（相册裁剪）、昵称、壁纸；旧皮肤 ID 自动并入两套新设计，设置项即时生效并持久化 |
+| **四套设计** | 晴空蓝（蓝白玻璃拟态）· 学院红（红白撞色）· 奶油手账（暖调奶油纸感）· 朱砂丹青（宣纸朱砂 · 水墨仙鹤）；深色模式；自定义头像（相册裁剪）、昵称、壁纸；设置项即时生效并持久化 |
 | **数据管理** | 整库 JSON 备份导出到剪贴板 / 从剪贴板恢复 / 清空全部本地数据（二次确认） |
 
 ---
@@ -116,16 +117,18 @@ ptu/
 │   │                            # CampusNetService                     校园网前台守护
 │   ├── sync/                    # AutoSync（全量同步编排）、AutoSyncJobService、RealtimeSyncService
 │   ├── util/                    # CampusNetClient（Portal 探测 / Dr.COM 表单）、Code128、NfcParser、导入器、时间工具
-│   ├── ui/                      # AppViewModel、Theme（晴空蓝 / 学院红两套主题）、Wallpaper、Components、Route、NfcReader
+│   ├── cpdaily/                 # 今日校园自动查寝：协议加密、登录、任务调度、自动服务、通知、照片池
+│   ├── ui/                      # AppViewModel、Theme（晴空蓝 / 学院红 / 奶油手账 / 朱砂丹青四套主题）、Wallpaper、Components、Route、NfcReader
 │   │   └── screens/             # 课表 / 学习 / 快递 / 我的 / 教务 / 学习通 / 完美校园 / 校园网 / 空教室 / NFC / 取件码 …
 │   ├── widget/                  # 6 款 AppWidgetProvider + 位图渲染
 │   ├── reminder/                # AlarmManager 提醒调度
 │   └── pickup/                  # 平台取件码深链、快捷方式、广播接收
-├── app/src/test/                # 12 个测试类，102 条 JVM 单元测试
-├── docs/                        # 接口逆向文档：chaoxing-api.md · jw-api.md · wanxiao-api.md
+├── app/src/test/                # 14 个测试类，120 条 JVM 单元测试
+├── docs/                        # 接口逆向文档：chaoxing-api.md · jw-api.md · wanxiao-api.md · v1.4-optimization.md
 ├── tools/reverse/               # 抓包 / Frida Hook / 反编译 / 协议回归脚本（逆向工具箱）
 ├── screenshots/                 # README 精选截图
 ├── promo/                       # 宣传片生成脚本（PIL + ffmpeg + SAPI 旁白）
+└── dist/                        # 构建产物（APK、源码包）
 ```
 
 ---
@@ -208,7 +211,7 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 🧪 测试
 
-102 条 JVM 单元测试（不需要设备，`--offline` 可跑）：
+120 条 JVM 单元测试（不需要设备，`--offline` 可跑，14 个测试类）：
 
 | 测试类 | 覆盖 |
 | --- | --- |
@@ -224,6 +227,8 @@ adb shell am start -n com.ptu.campus/.MainActivity
 | `CrashLogAndPayTest` | 崩溃日志落盘与付款码逻辑 |
 | `FeatureLogicTest` | 功能逻辑回归（小组件指纹、身份码等） |
 | `RemoteFeatureTest` | 远程公告 / 更新弹窗队列与版本比较 |
+| `cpdaily.CpdailyModuleTest` | 今日校园：AES / DES / iap 加密向量、提交信封、签到时间窗、抖动与地点、登录态分类与退避、任务解析去重、配置与状态编解码 |
+| `cpdaily.HotPathPerfTest` | v1.4 热路径微基准：调用者提取 / 账号清洗正则、签到时间窗解析（含缓存命中）；断言优化后相对旧实现有加速 |
 
 ---
 
@@ -267,7 +272,7 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 🎬 宣传片
 
-成品为无旁白配乐版宣传片（1920×1080 · 30 fps · H.264 + AAC 192k · 33.6 s · 无旁白，纯配乐）。
+成品：`dist/PTU-promo-bgm.mp4`（1920×1080 · 30 fps · H.264 + AAC 192k · 33.6 s · 无旁白，纯配乐）。
 
 - `promo/make_video_silent.py`：当前使用。6 个分镜（首页 → 课表 → 快递 → 校园生活 → 五套皮肤 → 品牌收尾），只留功能标签，不放中文旁白；配乐为 numpy 程序合成的城市流行 / 未来贝司节拍（92 BPM，pad + 808 bass + 鼓组 + 拨弦琶音）。
 - `promo/make_video.py` + `promo/make_voice.ps1`：旧版带旁白 74 s 版本，保留脚本备用。
@@ -278,19 +283,21 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 📦 发布与更新
 
-- **下载安装**：到 [Releases](https://github.com/jbin5012-commits/PTU-campus/releases) 下载最新版 APK 直接安装（Android 8.0+），正式签名包可覆盖升级。
-- **应用内更新**：新版本发布后，App 内会自动提示更新，也可在设置中手动检查。
-- **宣传片与图标**：`promo/make_video_silent.py` 生成宣传片；图标生成源为 `tools/brand/make_icon.py`（晴空蓝渐变 + 白课表卡片 + 樱粉待办圆点）。
+- `dist/PTU-Campus-v1.4.0-release.apk`：**当前发布版**，正式签名（v1.4.0 / versionCode 5），今日校园自动查寝、四套主题、热路径与交互优化。
+- `dist/PTU-Campus-v1.4.0-debug.apk`：同一源码的 Debug 签名包，可直接安装。
+- `dist/PTU-Campus-v1.4.0-src.zip`：v1.4.0 精简源码包（209 个文件，不含签名材料、构建产物、APK）。
+- `dist/PTU-Campus-debug.apk`：最新 Debug 构建的固定文件名副本。
+- `dist/RELEASE_NOTES_v1.4.0.md`：v1.4.0 GitHub Release 正文（更新内容 + 安装包 SHA-256 + 构建验证 + 限制说明）。
+- `dist/PTU-campus-src.zip`、`dist/RELEASE_NOTES_v1.2.0.md`、各 `v1.1.0` / `v1.2.0` / `v1.3.0` 文件为历史产物，保留备查。
+- `dist/PTU-promo-bgm.mp4`：无旁白配乐版宣传片成品。
+- `dist/icon/`：新图标预览与 512/1024 PNG；`tools/brand/make_icon.py` 为图标生成源（晴空蓝渐变 + 白课表卡片 + 樱粉待办圆点，与默认皮肤 sky 同色系）。
 
----
+### 发布流程（GitHub Actions）
 
-## 💬 交流群
-
-使用问题、功能建议、Bug 反馈，欢迎加入 QQ 群交流：
-
-**QQ 群：586395070**
-
-进群请备注「PTU」+ 你的问题或建议，方便快速定位；也可以直接在 GitHub 提 Issue。
+- 推送到 `main` 或 Pull Request 时，`.github/workflows/android-release.yml` 运行 JVM 单元测试，并上传测试报告。
+- 推送 `v*` 标签时，单测通过后由 Actions 使用仓库 Secrets（`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`）还原正式签名材料，执行 `assembleRelease`；`versionName` 取标签去掉前缀 `v`，`versionCode` 为 `100 + run_number`。工作流校验签名并发布 GitHub Release，Release 仅附一个正式签名的 `PTU-Campus-<tag>.apk`。
+- 发布命令：`git push origin main`，随后 `git tag -a v1.4.0 -m "PTU Campus v1.4.0"` 与 `git push origin v1.4.0`。签名材料只在 CI 临时还原并在任务结束时删除。
+- `dist/` 下的本地构建产物（`versionCode 5`）保留用于复核；GitHub Release 的 CI APK 以 Actions 产物的 `versionCode 100 + run_number` 与实际 SHA-256 为准。
 
 ---
 
@@ -307,4 +314,3 @@ adb shell am start -n com.ptu.campus/.MainActivity
 ## 📄 许可证
 
 [MIT](LICENSE) © 2026 PTU Contributors
-

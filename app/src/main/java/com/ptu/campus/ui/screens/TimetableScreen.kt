@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,6 +52,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,6 +90,7 @@ fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int
     var showSheet by remember { mutableStateOf(false) }
     var showWeekMenu by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
+    var showPeriods by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<Course?>(null) }
     val sheetState = rememberModalBottomSheetState()
 
@@ -242,13 +245,34 @@ fun TimetableScreen(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int
                 SheetRow(Icons.Outlined.CalendarMonth, "校历 · 学期周次一目了然", "第 ${currentWeek} 周 · 共 ${data.totalWeeks} 周") {
                     showSheet = false; onOpen(Route.Calendar)
                 }
+                val table = TimeUtils.periodTable(data)
+                SheetRow(
+                    Icons.Outlined.Schedule,
+                    "节次时间 · 自定义上下课时间",
+                    if (table.isEmpty()) "尚未设置" else "第1节 ${table[0].first} 上课 · 改一节后面自动顺延",
+                ) {
+                    showSheet = false; showPeriods = true
+                }
             }
         }
+    }
+
+    if (showPeriods) {
+        PeriodTimesDialog(
+            initial = TimeUtils.periodStrings(data),
+            onDismiss = { showPeriods = false },
+            onSave = { rows ->
+                vm.setPeriodTimes(rows)
+                showPeriods = false
+                vm.note("节次时间已保存")
+            },
+        )
     }
 
     detail?.let { c ->
         CourseDetailDialog(
             c = c,
+            data = data,
             onDismiss = { detail = null },
             onDelete = {
                 vm.removeCourse(c.id)
@@ -310,6 +334,8 @@ private fun TimetableGrid(
 ) {
     val p = PtuTheme.palette
     val monday = TimeUtils.mondayOfWeek(data, week)
+    val table = TimeUtils.periodTable(data)
+    val rows = table.size.coerceAtLeast(1)
     // 一周的课程按星期分桶一次，避免每格 7×N 的重复过滤。
     val byDay = remember(data.courses, week) {
         Array(7) { d ->
@@ -346,18 +372,18 @@ private fun TimetableGrid(
         }
 
         // body
-        Row(Modifier.fillMaxWidth().height(ROW_H * 10)) {
+        Row(Modifier.fillMaxWidth().height(ROW_H * rows)) {
             // time column
             Column(Modifier.width(TIME_COL)) {
-                for (i in 1..10) {
+                for (i in 1..rows) {
                     Column(
                         modifier = Modifier.height(ROW_H).fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text("$i", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-                        Text(TimeUtils.PERIOD_TIMES[i - 1].first, fontSize = 10.sp, color = p.textDim)
-                        Text(TimeUtils.PERIOD_TIMES[i - 1].second, fontSize = 10.sp, color = p.textDim)
+                        Text(table.getOrNull(i - 1)?.first.orEmpty(), fontSize = 10.sp, color = p.textDim)
+                        Text(table.getOrNull(i - 1)?.second.orEmpty(), fontSize = 10.sp, color = p.textDim)
                     }
                 }
             }
@@ -374,7 +400,7 @@ private fun TimetableGrid(
                 ) {
                     // hour separators
                     Column(Modifier.fillMaxSize()) {
-                        for (i in 1..10) {
+                        for (i in 1..rows) {
                             Box(Modifier.fillMaxWidth().height(ROW_H)) {
                                 Box(Modifier.fillMaxWidth().height(1.dp).background(p.line.copy(alpha = 0.5f)))
                             }
@@ -383,7 +409,7 @@ private fun TimetableGrid(
                     val dayCourses = byDay[d]
                     dayCourses.forEach { c ->
                         val (bg, fg) = courseColors(c.colorIndex, dark)
-                        val top = ROW_H * (c.startPeriod - 1).coerceIn(0, 9)
+                        val top = ROW_H * (c.startPeriod - 1).coerceIn(0, rows - 1)
                         val span = (c.endPeriod - c.startPeriod + 1).coerceAtLeast(1)
                         Box(
                             modifier = Modifier
@@ -426,7 +452,12 @@ private fun TimetableGrid(
 }
 
 @Composable
-private fun CourseDetailDialog(c: Course, onDismiss: () -> Unit, onDelete: () -> Unit) {
+private fun CourseDetailDialog(
+    c: Course,
+    data: com.ptu.campus.data.AppData,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+) {
     val p = PtuTheme.palette
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -434,7 +465,7 @@ private fun CourseDetailDialog(c: Course, onDismiss: () -> Unit, onDelete: () ->
         title = { Text(c.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text) },
         text = {
             Column {
-                InfoRow(Icons.Outlined.Schedule, "周${TimeUtils.WEEKDAY_CN[c.weekday - 1]} 第${c.startPeriod}-${c.endPeriod}节 · ${TimeUtils.courseTimeLabel(c)}")
+                InfoRow(Icons.Outlined.Schedule, "周${TimeUtils.WEEKDAY_CN[c.weekday - 1]} 第${c.startPeriod}-${c.endPeriod}节 · ${TimeUtils.courseTimeLabel(c, data)}")
                 Spacer(Modifier.height(6.dp))
                 InfoRow(Icons.Outlined.LocationOn, c.room.ifEmpty { "未填写地点" })
                 Spacer(Modifier.height(6.dp))
@@ -553,6 +584,137 @@ private fun AddCourseDialog(existing: List<Course>, onDismiss: () -> Unit, onSav
             }) { Text("保存", color = p.accent) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = p.textDim) } },
+    )
+}
+
+/**
+ * 节次时间自定义：10 行起止可编辑。
+ * 改某一节的「开始」-> 该节时长不变、后面各节整体顺延同样分钟数；
+ * 改某一节的「结束」-> 只改这一节时长、后面各节同样顺延。
+ */
+@Composable
+private fun PeriodTimesDialog(
+    initial: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit,
+) {
+    val p = PtuTheme.palette
+    val seed = remember(initial) {
+        val parsed = initial.mapNotNull { TimeUtils.decodePeriod(it) }
+        (if (parsed.isEmpty()) TimeUtils.PERIOD_TIMES else parsed).toMutableList()
+    }
+    val rows = remember(initial) { mutableStateListOf<Pair<String, String>>().apply { addAll(seed) } }
+    // 每个输入框单独存原文：输入 "0" / "08:" 这种半截内容时不被格式化打断
+    val drafts = remember(initial) {
+        mutableStateListOf<String>().apply { seed.forEach { (s, e) -> add(s); add(e) } }
+    }
+    val err = remember { mutableStateOf("") }
+
+    fun commit(index: Int, isStart: Boolean, raw: String) {
+        val slot = index * 2 + if (isStart) 0 else 1
+        drafts[slot] = raw.filter { it.isDigit() || it == ':' }.take(5)
+        err.value = ""
+        val parsed = TimeUtils.minutesOf(drafts[slot]) ?: return
+        val (cs, ce) = rows[index]
+        val startMin = TimeUtils.minutesOf(cs) ?: return
+        val endMin = TimeUtils.minutesOf(ce) ?: return
+        if (isStart) {
+            if (parsed >= endMin) { err.value = "第${index + 1}节的开始时间必须早于结束时间"; return }
+            val duration = endMin - startMin
+            rows[index] = TimeUtils.formatHm(parsed) to TimeUtils.formatHm(parsed + duration)
+        } else {
+            if (parsed <= startMin) { err.value = "第${index + 1}节的结束时间必须晚于开始时间"; return }
+            rows[index] = cs to TimeUtils.formatHm(parsed)
+        }
+        val delta = parsed - (if (isStart) startMin else endMin)
+        if (delta != 0) {
+            for (j in index + 1 until rows.size) {
+                val (rs, re) = rows[j]
+                rows[j] = TimeUtils.shiftHm(rs, delta) to TimeUtils.shiftHm(re, delta)
+                drafts[j * 2] = rows[j].first
+                drafts[j * 2 + 1] = rows[j].second
+            }
+        }
+        drafts[slot] = if (isStart) rows[index].first else rows[index].second
+        if (isStart) drafts[index * 2 + 1] = rows[index].second
+    }
+
+    fun resetToDefault() {
+        rows.clear(); rows.addAll(TimeUtils.PERIOD_TIMES)
+        drafts.clear(); TimeUtils.PERIOD_TIMES.forEach { (s, e) -> drafts.add(s); drafts.add(e) }
+        err.value = ""
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.surface,
+        title = { Text("节次时间", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text) },
+        text = {
+            Column {
+                Text(
+                    "改一节的开始时间：本节时长不变，后面各节一起顺延；只改结束时间则只影响本节时长。",
+                    fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rows.forEachIndexed { i, _ ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("第${i + 1}节", fontSize = 12.sp, color = p.textDim, modifier = Modifier.width(46.dp))
+                            OutlinedTextField(
+                                value = drafts.getOrElse(i * 2) { "" },
+                                onValueChange = { commit(i, true, it) },
+                                singleLine = true,
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    fontSize = 13.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    color = p.text, textAlign = TextAlign.Center,
+                                ),
+                                modifier = Modifier.width(88.dp),
+                            )
+                            Text("–", fontSize = 14.sp, color = p.textDim, modifier = Modifier.padding(horizontal = 6.dp))
+                            OutlinedTextField(
+                                value = drafts.getOrElse(i * 2 + 1) { "" },
+                                onValueChange = { commit(i, false, it) },
+                                singleLine = true,
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    fontSize = 13.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    color = p.text, textAlign = TextAlign.Center,
+                                ),
+                                modifier = Modifier.width(88.dp),
+                            )
+                            Spacer(Modifier.weight(1f))
+                            val len = (TimeUtils.minutesOf(rows[i].second) ?: 0) - (TimeUtils.minutesOf(rows[i].first) ?: 0)
+                            Text("${len}分", fontSize = 11.sp, color = p.textDim)
+                        }
+                    }
+                }
+                if (err.value.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(err.value, fontSize = 12.sp, color = p.danger)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val bad = rows.firstOrNull {
+                    val s = TimeUtils.minutesOf(it.first); val e = TimeUtils.minutesOf(it.second)
+                    s == null || e == null || s >= e
+                }
+                if (bad != null) {
+                    err.value = "还有节次时间没填对，请检查后再保存"
+                } else {
+                    onSave(rows.map { (s, e) -> TimeUtils.encodePeriod(s, e) })
+                }
+            }) { Text("保存", color = p.accent) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { resetToDefault() }) { Text("恢复默认", color = p.textDim) }
+                TextButton(onClick = onDismiss) { Text("取消", color = p.textDim) }
+            }
+        },
     )
 }
 

@@ -164,6 +164,7 @@ object WidgetRenderer {
         else -> "今日课程已结束"
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun header(c: Canvas, data: AppData, w: Int, s: Float, left: String, right: String) {
         c.drawText(left, 14 * s, 24 * s, paint(12f, DIM, s, true))
         c.drawText(right, w - 14 * s, 24 * s, paint(11f, DIM, s, false, Paint.Align.RIGHT))
@@ -174,10 +175,10 @@ object WidgetRenderer {
         val list = TimeUtils.coursesOn(data, today)
         header(c, data, w, s, "今天 / ${TimeUtils.dayPrefix(today)}", TimeUtils.weekLabel(data, today))
         val lw = w * 0.60f
-        val next = TimeUtils.currentOrNext(list, java.time.LocalTime.now())
+        val next = TimeUtils.currentOrNext(list, java.time.LocalTime.now(), data)
         if (next != null) {
             c.drawText(next.name, 14 * s, 56 * s, paint(16f, INK, s, true))
-            c.drawText(TimeUtils.courseTimeLabel(next), 14 * s, 78 * s, paint(12f, INK, s))
+            c.drawText(TimeUtils.courseTimeLabel(next, data), 14 * s, 78 * s, paint(12f, INK, s))
             c.drawText(next.room, 14 * s, 98 * s, paint(11f, DIM, s))
             val others = list.size - 1
             c.drawText(if (others > 0) "其他 $others 节课" else "今日仅此一节", 14 * s, h - 14 * s, paint(10f, DIM, s))
@@ -217,8 +218,8 @@ object WidgetRenderer {
         list.take(4).forEachIndexed { i, course ->
             val y = top + i * rowH
             val t1 = paint(11f, INK, s, true)
-            c.drawText(TimeUtils.courseTimeLabel(course).substringBefore("-"), 14 * s, y + rowH * 0.40f, t1)
-            c.drawText(TimeUtils.courseTimeLabel(course).substringAfter("-"), 14 * s, y + rowH * 0.62f, paint(9f, DIM, s))
+            c.drawText(TimeUtils.courseTimeLabel(course, data).substringBefore("-"), 14 * s, y + rowH * 0.40f, t1)
+            c.drawText(TimeUtils.courseTimeLabel(course, data).substringAfter("-"), 14 * s, y + rowH * 0.62f, paint(9f, DIM, s))
             val barColor = PASTEL[Math.floorMod(course.colorIndex, PASTEL.size)]
             c.drawRoundRect(RectF(72 * s, y + rowH * 0.16f, 76 * s, y + rowH * 0.80f), 2 * s, 2 * s,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = barColor; })
@@ -239,7 +240,7 @@ object WidgetRenderer {
         val left = 12 * s
         val top = 34 * s
         val colW = (w - left - 10 * s) / 7f
-        val rows = TimeUtils.PERIOD_TIMES.size
+        val rows = TimeUtils.periodCount(data)
         val cellH = (h - top - 26 * s) / rows
         for (d in 0 until 7) {
             c.drawText(TimeUtils.WEEKDAY_CN[d], left + d * colW + colW / 2f, top + 12 * s, paint(10f, if (d + 1 == TimeUtils.weekdayIndex(today)) ACCENT else DIM, s, true, Paint.Align.CENTER))
@@ -281,7 +282,7 @@ object WidgetRenderer {
         }
         list.take(2).forEachIndexed { i, course ->
             val y = 54 * s + i * 32 * s
-            c.drawText(TimeUtils.courseTimeLabel(course), 14 * s, y, paint(10f, DIM, s))
+            c.drawText(TimeUtils.courseTimeLabel(course, data), 14 * s, y, paint(10f, DIM, s))
             c.drawRoundRect(RectF(96 * s, y - 11 * s, 100 * s, y + 3 * s), 2 * s, 2 * s,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PASTEL_FG[Math.floorMod(course.colorIndex, PASTEL_FG.size)] })
             c.drawText(course.name, 108 * s, y, paint(13f, INK, s, true))
@@ -296,13 +297,13 @@ object WidgetRenderer {
         val today = LocalDate.now()
         val list = TimeUtils.coursesOn(data, today)
         header(c, data, w, s, "今天 / ${TimeUtils.dayPrefix(today)}", TimeUtils.weekLabel(data, today))
-        val next = TimeUtils.currentOrNext(list, java.time.LocalTime.now())
+        val next = TimeUtils.currentOrNext(list, java.time.LocalTime.now(), data)
         if (next == null) {
             c.drawText(emptyMessage(data, list), 12 * s, h * 0.48f, paint(14f, INK, s, true))
             return
         }
         c.drawText(next.name, 12 * s, h * 0.44f, paint(13f, INK, s, true))
-        c.drawText(TimeUtils.courseTimeLabel(next), 12 * s, h * 0.44f + 18 * s, paint(11f, INK, s))
+        c.drawText(TimeUtils.courseTimeLabel(next, data), 12 * s, h * 0.44f + 18 * s, paint(11f, INK, s))
         c.drawText(next.room, 12 * s, h * 0.44f + 34 * s, paint(10f, DIM, s))
         c.drawLine(12 * s, 28 * s, 34 * s, 28 * s, Paint().apply { color = ACCENT; strokeWidth = 2 * s })
     }

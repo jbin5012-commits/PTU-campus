@@ -241,7 +241,6 @@ GET https://mooc1-api.chaoxing.com/phone/moocAnalysis/examList?courseId=<id>&cla
 单元测试命令：
 
 ```bat
-$env:GRADLE_USER_HOME='C:\Users\just--Bin\.gradle'
 .\gradlew.bat :app:testDebugUnitTest --console=plain --offline
 ```
 

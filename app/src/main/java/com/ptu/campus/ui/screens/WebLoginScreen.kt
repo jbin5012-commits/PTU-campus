@@ -391,7 +391,9 @@ private fun WanxiaoLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
     var phone by remember { mutableStateOf("") }
     var smsCode by remember { mutableStateOf("") }
     val ctx = LocalContext.current
-    val deviceId = remember { WanxiaoClient.deviceId(ctx) }
+    // 不 remember：用户在完美校园页刚改过 deviceId 再点进来，发码和登录都必须用最新值。
+    val deviceId = WanxiaoClient.deviceId(ctx)
+    val usingOfficial = WanxiaoClient.isUsingOfficialDeviceId(ctx)
     var status by remember { mutableStateOf("输入手机号获取短信验证码，验证通过即登录（未注册手机号会自动注册）") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -455,7 +457,12 @@ private fun WanxiaoLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             WebAction(if (busy) "处理中…" else "短信登录", !busy, Modifier.fillMaxWidth(), primary = true) { login() }
             Spacer(Modifier.height(12.dp))
-            Text("协议端点 https://app.17wanxiao.com/campus/（appCode=M002）。登录成功后保存本次会话 session uuid，用于 H5 智能水电授权与 YKT 查询；设备标识 deviceId 由本机首次使用时自动生成并保存。", fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
+            Text(
+                "当前 deviceId：$deviceId（" + (if (usingOfficial) "官方 App 标识，与官方 App 同设备，不会互挤" else "本机随机 UUID，登录会顶掉官方 App；可在完美校园页填入官方 App 的 deviceId") + "）",
+                fontSize = 11.sp, color = if (usingOfficial) p.green else p.amber, lineHeight = 16.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text("协议端点 https://app.17wanxiao.com/campus/（appCode=M002）。登录成功后保存本次会话 session uuid，用于 H5 智能水电授权与 YKT 查询。", fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
         }
     }
 }

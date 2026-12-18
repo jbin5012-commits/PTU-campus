@@ -14,6 +14,8 @@ import com.ptu.campus.data.NetConfig
 import com.ptu.campus.data.Parcel
 import com.ptu.campus.data.Repository
 import com.ptu.campus.net.CampusNetService
+import com.ptu.campus.cpdaily.CpdailyAutoService
+import com.ptu.campus.cpdaily.CpdailyManager
 import com.ptu.campus.reminder.ReminderScheduler
 import com.ptu.campus.sync.SyncScheduler
 import com.ptu.campus.sync.RealtimeSyncService
@@ -43,6 +45,9 @@ class PtuApp : Application() {
         runCatching { RealtimeSyncService.sync(this) }
         // 已开启自动认证/后台守护的，进程拉起后恢复前台守护（系统限制后台启动时静默失败，回到 App 保存配置即恢复）
         runCatching { CampusNetService.sync(this, repository.load().net) }
+        // 今日校园自动查寝：初始化状态存储，并按持久化开关恢复前台调度服务
+        runCatching { CpdailyManager.init(this) }
+        runCatching { CpdailyAutoService.sync(this) }
     }
 
     companion object {

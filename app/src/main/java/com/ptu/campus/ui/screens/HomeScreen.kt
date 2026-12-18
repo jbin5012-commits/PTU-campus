@@ -394,7 +394,7 @@ private fun TodayCourses(a: DailyAgenda, open: () -> Unit) {
         a.today.take(4).forEachIndexed { index, course ->
             if (index > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp), color = p.line)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(TimeUtils.PERIOD_TIMES.getOrNull(course.startPeriod - 1)?.first.orEmpty(),
+                Text(a.periodTimes.getOrNull(course.startPeriod - 1)?.first.orEmpty(),
                     color = if (course == a.highlight) p.accent else p.textDim, fontSize = 14.sp,
                     fontFamily = FontFamily.Monospace, modifier = Modifier.width(52.dp))
                 Column(Modifier.weight(1f)) {

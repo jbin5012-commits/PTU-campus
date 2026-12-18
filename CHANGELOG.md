@@ -2,6 +2,78 @@
 
 本项目版本号遵循语义化版本；Android `versionCode` 随版本递增。
 
+## v1.4.0 — 2026-12-18
+
+**今日校园自动查寝 + 四套主题 + 热路径性能与交互优化**
+
+### 今日校园（自动查寝）
+
+- 新增 `cpdaily/` 模块：验证码登录 / Cookie 导入、任务列表与详情拉取、签到提交（AES-128-CBC / DES-CBC 协议来自 `cpl-sign` 的 first_v4）；凭据以 Android Keystore 加密落盘。
+- `CpdailyManager` / `CpdailyAutoService`：可配置签到时间窗、预热时间、窗口内轮询间隔、随机延迟上下限、提交抖动半径、完成后停止；失败按原因分类退避；任务已签 / 无感定位 / 相册图片与照片池轮换；历史记录上限 200 条。
+- 前台服务 + 开机恢复；Android 13+ 通知权限在页面内申请；登录、任务操作与配置错误就地提示。
+- 页面 `CpdailyScreen`：「今日校园 · 自动查寝」入口，实时倒计时、状态与实时任务列表；今日校园测试 `CpdailyModuleTest` 覆盖加密向量、调度、任务解析、定位抖动与配置编解码。
+
+### 四套主题
+
+- `Theme.kt` 的 `UI_STYLES` 提供四套：**晴空蓝**（`sky`）、**学院红**（`campus`）、**奶油手账**（`mochi`）、**朱砂丹青**（`crane`）；深浅色、通知与弹窗跟随当前主题。
+- `PtuTheme` 用 `remember(dark, p)` 缓存配色方案与 `Typography`，避免每次组合重建。
+
+### 今日校园热路径优化（`CpdailyProtocol.kt`）
+
+- `callerWid` / `safeAccount` 的正则与字符集提升为单实例常量；`isDetailSigned`、照片 / 风险关键字等集合不再每次调用分配。
+- `parseTime` 新增有上限（1024 条）的 `ConcurrentHashMap` 记忆化：轮询中反复出现的任务起止时间直接命中缓存，不再重复尝试 `DateTimeFormatter`，秒级 / ISO 写法也不再每轮付出异常开销。解析失败不缓存。
+- `inTimeWindow` 复用常量 `HHmm` 格式化器构造提示。
+- 实测（`HotPathPerfTest`，Windows x64 JVM，warmup 3000、20000 次取 5 轮中位数）：重复解析 ISO 秒级时间并判定窗口 `16,455.0 ns → 58.9 ns`（**279.5×**）；普通空格秒级 `5,088.6 ns → 98.0 ns`（**51.9×**）；`callerWid` 正则 `1364.1 ns → 259.3 ns`（**5.3×**）；`safeAccount` `809.2 ns → 467.3 ns`（**1.7×**）。超过 100× 的是 ISO 秒级时间缓存的重复解析场景，不是全应用所有路径都达到 100×。
+- 如实说明：本轮未把整库代码量减半；`CpdailyScreen` 为可读性和交互拆分为多个组件，行数 596 → 655，性能收益主要在协议热路径与缩略图缓存，未做真机端到端帧率测量。详见 `docs/v1.4-optimization.md`。
+
+### 今日校园界面与交互优化（`CpdailyScreen.kt`）
+
+- 页面改为固定顶栏 + `LazyColumn` 按需渲染，任务项使用稳定 key；新增空任务状态卡片，通知权限在页面内申请。
+- `StatusCard` 倒计时每秒刷新；`AccountCard` 输入框支持键盘下一项 / 完成并自动收键盘，验证码图按 challenge 缓存，Cookie 可直接粘贴。
+- `ScheduleCard` 数字字段统一过滤非数字输入，就地校验最小 / 最大延迟，设置项用 `remember` 正确重置。
+- 照片池改用 `LazyRow`；缩略图加入 64 项 `LruCache` 并按尺寸 `inSampleSize` 解码；历史展示限制为最近 14 条；时间格式化缓存复用。
+
+### 测试与版本
+
+- `versionName 1.4.0` / `versionCode 5`。
+- `HotPathPerfTest` 新增；`AgendaRegressionTest` 更新为四套主题顺序断言。全量 **14 个测试类 120 条 JVM 单元测试通过**。
+- 文档：新增 `docs/v1.4-optimization.md`；README 更新四主题、今日校园模块、测试数量与产物说明。
+
+## v1.3.0 — 2026-12-18
+
+**完美校园改纯跳转（不再互踢）+ 课表节次时间可自定义**
+
+### 完美校园：只跳转，不登录
+
+- 应用不再向完美校园发任何登录 / 同步请求，账号会话完全归官方 App，两边不会互相踢下线。
+- 页面改为 6 行一键直达：一卡通充值、校园码 / 付款码、扫一扫、水电缴费 / 云缴费、绑定 / 解绑校园卡、完美校园首页。
+- 跳转三级降级：官方深链（`wanxiao://17wanxiao.com?page=…`）→ 官方 App 启动 Activity → 应用商店下载页（未安装时）。
+- 深链清单（官方 5.8.36 dex 实测）：`chargeMoney` 充值、`virtualEcard` 校园码、`bindEcard` 绑卡；`payway` 需要订单 data 不走。**扫一扫 / 生活缴费没有公开 page 名**，这两行拉起官方首页并在副标题写明入口位置，未编造 page 名。
+- 新增 `wanxiao/WanxiaoJump.kt`：`WanxiaoDestination` 枚举 + `WanxiaoLauncher.open()`（`resolveActivity` 判空、非 Activity 补 `NEW_TASK`）。
+- `AndroidManifest.xml` 的 `<queries>` 补 `VIEW` + `wanxiao` scheme，否则 Android 11+ 上解析恒为 null。
+- 一卡通页重写：顶部「去充值」「校园码」，下面只读展示最近一次同步的余额与流水；没有缓存就提示，不再提供登录入口。
+- 身份码页的校园码按钮统一走 `WanxiaoLauncher`。
+- 删除：登录卡、deviceId 输入、短信登录、云缴费下单、逐日用量、同步按钮、`Route.Scan` / `Route.CashDesk`。数据层 `WanxiaoClient` / `AutoSync` / `WanxiaoEnergyClient` 保留但不再触发（未登录直接跳过）。
+- `net/WanxiaoSwae.kt` 兼容响应信封 `jmData`：未授权 / 缺客户编码时线上返回该字段，原来只认 `encryptData` 会解析失败。
+
+### 课表：节次时间自定义 + 自动顺延
+
+- `AppData.periodTimes: List<String>`（元素 `"08:30-09:15"`，下标 0 = 第 1 节），随其余数据一起落盘；旧存档读到空列表自动回落默认值，无需迁移。
+- `util/TimeUtils.kt` 新增：`periodTable` / `periodCount` / `periodStrings` / `minutesOf` / `formatHm` / `shiftHm` / `encodePeriod` / `decodePeriod` / `applyPeriodEdit`；`periodTime` / `periodStart` / `periodEnd` / `courseTimeLabel` / `currentOrNext` 全部支持传入 `AppData`。
+- 接入点：课表网格时间列与行数、课程详情、首页今日课表、今日日程、空教室的当前节次与节次标签、5 个桌面小组件（今日 / 日程 / 周视图 / 明日 / 下一节）。
+- 新课表面板「节次时间」：10 行起止可编辑；改开始时间 = 本节时长不变 + 后面各节整体顺延；只改结束时间 = 本节时长变化 + 后面同样顺延；单节倒挂即时提示、不落盘；带恢复默认。
+- 实测：第 1 节 `08:30 → 08:00` 后十节全部 −30 分钟、每节仍 45 分钟，保存后写盘与网格显示一致。
+
+### 其他
+
+- `versionName 1.3.0` / `versionCode 4`。
+- 文档：`docs/wanxiao-api.md` 第 8 节（深链清单、实测日志、`queries` 依赖、官方 App 在 x86_64 模拟器崩溃原因）；新增 `docs/timetable-periods.md`。
+
+### 未做 / 待验证
+
+- 完美校园水电免登录读余额：已实测服务端必须持有 H5 会话（无 cookie 返回 `客户编码不能为空`），token 只读导入方案未接入界面。
+- 水表蓝牙近场抄表：未验证。
+
 ## v1.2.0 — 2026-12-18
 
 **双主题 UI 重做 + 通知主题化**

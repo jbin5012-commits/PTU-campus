@@ -70,6 +70,7 @@ import com.ptu.campus.ui.screens.CalendarScreen
 import com.ptu.campus.ui.screens.CampusNetScreen
 import com.ptu.campus.ui.screens.ChaoxingScreen
 import com.ptu.campus.ui.screens.ClassroomScreen
+import com.ptu.campus.ui.screens.CpdailyScreen
 import com.ptu.campus.ui.screens.ExamScreen
 import com.ptu.campus.ui.screens.ExpressScreen
 import com.ptu.campus.ui.screens.GradesScreen
@@ -155,6 +156,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "identity" -> pages.add(Route.Identity)
                 "payment", "paycode" -> pages.add(Route.Payment)
                 "pickup" -> pages.add(Route.PickupCodes)
+                "cpdaily" -> pages.add(Route.Cpdaily)
                 "portal" -> pages.add(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, externalPortalUrl))
             }
             onConsumeRoute()
@@ -303,7 +305,7 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
     when (route) {
         is Route.Rooms -> ClassroomScreen(vm, onBack) { onOpen(Route.Jw) }
         is Route.CampusNet -> CampusNetScreen(vm, onBack) { url -> onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, url)) }
-        is Route.PerfectCampus -> PerfectCampusScreen(vm, onBack, onLogin = { onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.WANXIAO)) }, onOpenYkt = { onOpen(Route.Ykt) })
+        is Route.PerfectCampus -> PerfectCampusScreen(vm, onBack)
         is Route.Chaoxing -> ChaoxingScreen(vm, onBack) { onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.CHAOXING)) }
         is Route.Jw -> JwScreen(vm, onBack, onOpenRooms = { onOpen(Route.Rooms) }, onOpenTimetable = { onOpen(Route.Tab(1)) }, onOpenGrades = { onOpen(Route.Grades) })
         is Route.Grades -> GradesScreen(vm, onBack)
@@ -317,6 +319,7 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.Exams -> ExamScreen(vm, onBack, onOpenChaoxing = { onOpen(Route.Chaoxing) }, onOpenJw = { onOpen(Route.Jw) })
         is Route.Widgets -> WidgetsScreen(vm, onBack) { onOpen(Route.WidgetPreview) }
         is Route.PickupCodes -> PickupScreen(onBack)
+        is Route.Cpdaily -> CpdailyScreen(onBack)
         is Route.Express -> Column(Modifier.fillMaxSize()) { com.ptu.campus.ui.TopBar("快递物流", onBack = onBack); ExpressScreen(vm, onOpen = { onOpen(it) }) }
         is Route.WidgetPreview -> WidgetPreviewScreen(onBack)
         is Route.About -> AboutScreen(vm, onBack)

@@ -64,6 +64,11 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="xhsdiscover" />
         </intent>
+        <!-- 完美校园深链 wanxiao://17wanxiao.com?page=…（充值 / 校园码 / 绑卡），Android 11+ 需可见 -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="wanxiao" />
+        </intent>
     </queries>
 
     <application
@@ -186,6 +191,25 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Campus assistant keeps assignments, timetable, dorm utilities and parcel status in sync while the network is online" />
         </service>
+
+        <!-- 今日校园自动查寝：窗口外休眠、窗口内轮询、签完即睡；specialUse 前台服务 -->
+        <service
+            android:name=".cpdaily.CpdailyAutoService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Campus dorm attendance check-in scheduler polls during configured evening windows and submits the student's own signed attendance form" />
+        </service>
+
+        <receiver
+            android:name=".cpdaily.CpdailyBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".widget.PickupBarWidgetProvider"

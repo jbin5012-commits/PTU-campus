@@ -303,6 +303,11 @@ data class IdentityInfo(
 data class AppData(
     val semesterStart: String = "2026-08-31",   // Monday of week 1
     val totalWeeks: Int = 20,
+    /**
+     * 自定义节次时间，元素形如 "08:30-09:15"，下标 0 为第 1 节。
+     * 空表示用 TimeUtils.PERIOD_TIMES 默认值；页面上改一节时间会自动顺延后面各节。
+     */
+    val periodTimes: List<String> = emptyList(),
     val semesterName: String = "2026-2027学年 第1学期",
     val themeMode: String = "system",           // system / light / dark
     /** UI 风格：sky 原生极简 / campus 青春校园；旧值加载时会自动映射。 */
@@ -607,6 +612,7 @@ object Codec {
         root.put("schema", 6)
         root.put("semesterStart", d.semesterStart)
         root.put("totalWeeks", d.totalWeeks)
+        root.put("periodTimes", JSONArray().apply { d.periodTimes.forEach { put(it) } })
         root.put("semesterName", d.semesterName)
         root.put("themeMode", d.themeMode)
         root.put("uiStyle", d.uiStyle)
@@ -716,6 +722,9 @@ object Codec {
         return AppData(
             semesterStart = root.str("semesterStart", "2026-08-31"),
             totalWeeks = root.optInt("totalWeeks", 20),
+            periodTimes = arr("periodTimes").let { a ->
+                (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
+            },
             semesterName = root.str("semesterName", "2026-2027学年 第1学期"),
             themeMode = root.str("themeMode", "system"),
             uiStyle = root.str("uiStyle", "sky").ifBlank { "sky" },

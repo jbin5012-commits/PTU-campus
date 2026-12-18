@@ -46,6 +46,8 @@ import com.ptu.campus.ui.QrCodeView
 import com.ptu.campus.ui.SectionLabel
 import com.ptu.campus.ui.Segmented
 import com.ptu.campus.ui.TopBar
+import com.ptu.campus.wanxiao.WanxiaoDestination
+import com.ptu.campus.wanxiao.WanxiaoLauncher
 
 @Composable
 fun IdentityScreen(vm: AppViewModel, onBack: () -> Unit, startOnPayment: Boolean, onOpenNfc: () -> Unit = {}) {
@@ -180,18 +182,7 @@ fun IdentityBody(
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = {
-                                val ok = runCatching {
-                                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("wanxiao://17wanxiao.com?page=virtualEcard")).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
-                                    ctx.startActivity(intent)
-                                    true
-                                }.getOrElse { false }
-                                if (!ok) {
-                                    val launch = ctx.packageManager.getLaunchIntentForPackage("com.newcapec.mobile.ncp")
-                                    if (launch != null) { launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK); runCatching { ctx.startActivity(launch) } }
-                                    else vm.note("本机未安装完美校园 App")
-                                }
-                            },
+                            onClick = { WanxiaoLauncher.open(ctx, WanxiaoDestination.CAMPUS_CODE) },
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                             modifier = Modifier.weight(1f),

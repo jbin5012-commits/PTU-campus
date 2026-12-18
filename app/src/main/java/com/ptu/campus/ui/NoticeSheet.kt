@@ -50,13 +50,13 @@ fun AnnouncementDialog(
 ) {
     val p = PtuTheme.palette
     val dark = p.dark
-    val sky = p.styleId != "campus"
     val shape = RoundedCornerShape(p.cardRadius)
-    val accentEnd = if (sky) (if (dark) Color(0xFFA78BFA) else Color(0xFF7FB0FF)) else (if (dark) Color(0xFFFF8F8F) else Color(0xFFF27A86))
-    val headerTint = if (sky) {
-        if (dark) listOf(Color(0xFF23345F), Color(0xFF1A2440)) else listOf(Color(0xFFE3EEFF), Color(0xFFD3E2FF))
-    } else {
-        if (dark) listOf(Color(0xFF42222A), Color(0xFF2A1B1E)) else listOf(Color(0xFFFFE4E4), Color(0xFFFBD3D6))
+    val accentEnd = p.accentEnd
+    val headerTint = when (p.styleId) {
+        "campus" -> if (dark) listOf(Color(0xFF42222A), Color(0xFF2A1B1E)) else listOf(Color(0xFFFFE4E4), Color(0xFFFBD3D6))
+        "mochi" -> if (dark) listOf(Color(0xFF34473A), Color(0xFF2F241D)) else listOf(Color(0xFFE8F1E2), Color(0xFFF7EAD3))
+        "crane" -> if (dark) listOf(Color(0xFF43231F), Color(0xFF241917)) else listOf(Color(0xFFFBE9E2), Color(0xFFF6EBDF))
+        else -> if (dark) listOf(Color(0xFF23345F), Color(0xFF1A2440)) else listOf(Color(0xFFE3EEFF), Color(0xFFD3E2FF))
     }
 
     Dialog(

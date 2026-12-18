@@ -66,6 +66,8 @@ import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.SectionLabel
 import com.ptu.campus.ui.Segmented
+import com.ptu.campus.ui.UI_STYLES
+import com.ptu.campus.ui.uiStyleOf
 import com.ptu.campus.sync.SyncScheduler
 import com.ptu.campus.sync.SyncState
 import com.ptu.campus.sync.RealtimeState
@@ -213,47 +215,69 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
 
         Spacer(Modifier.height(14.dp))
         SectionLabel("壁纸")
-        // 圆形缩略图一排：晴空蓝 / 学院红 / 纯色 / 自定义
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            WallpaperThumb(
-                id = "auto", label = "跟随皮肤", selected = data.wallpaperUri.isBlank() && (data.wallpaperPreset == "auto" || data.wallpaperPreset == ""),
-                colors = if (p.styleId == "campus") listOf(Color(0xFFFFE1DE), Color(0xFFD33A45)) else listOf(Color(0xFFD7E4FF), Color(0xFF3E7BFA)),
-                modifier = Modifier.weight(1f),
-            ) { vm.setWallpaperUri(""); vm.setWallpaperPreset("auto"); vm.note("壁纸已跟随当前皮肤") }
-            WallpaperThumb(
-                id = "sky", label = "晴空蓝", selected = data.wallpaperUri.isBlank() && data.wallpaperPreset == "sky",
-                colors = listOf(Color(0xFFD7E4FF), Color(0xFF6FA5FF)),
-                modifier = Modifier.weight(1f),
-            ) { vm.setWallpaperUri(""); vm.setWallpaperPreset("sky"); vm.note("壁纸已切换为晴空蓝") }
-            WallpaperThumb(
-                id = "campus", label = "学院红", selected = data.wallpaperUri.isBlank() && data.wallpaperPreset == "campus",
-                colors = listOf(Color(0xFFFFE1DE), Color(0xFFE0505C)),
-                modifier = Modifier.weight(1f),
-            ) { vm.setWallpaperUri(""); vm.setWallpaperPreset("campus"); vm.note("壁纸已切换为学院红") }
-            WallpaperThumb(
-                id = "plain", label = "纯色", selected = data.wallpaperUri.isBlank() && data.wallpaperPreset == "plain",
-                colors = listOf(p.bg, p.accent.copy(alpha = 0.35f)),
-                modifier = Modifier.weight(1f),
-            ) { vm.setWallpaperUri(""); vm.setWallpaperPreset("plain"); vm.note("壁纸已切换为纯色") }
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                Box(
-                    Modifier.size(54.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(Brush.linearGradient(listOf(p.chipBg.copy(alpha = 0.90f), p.accentSoft.copy(alpha = 0.85f))))
-                        .border(1.dp, Color.White.copy(alpha = 0.70f), androidx.compose.foundation.shape.CircleShape)
-                        .clickable { pickWallpaper() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = "从相册选壁纸", tint = if (data.wallpaperUri.isNotBlank()) p.accent else p.textDim, modifier = Modifier.size(22.dp))
+        // 内置壁纸按主题分组，每行 4 个：跟随皮肤 / 各主题壁纸 / 纯色 / 自定义。
+        val autoColors = when (p.styleId) {
+            "campus" -> listOf(Color(0xFFFFE1DE), Color(0xFFD33A45))
+            "mochi" -> listOf(Color(0xFFFDF4E4), Color(0xFF5F8D63))
+            "crane" -> listOf(Color(0xFFFBF2E6), Color(0xFFB3261E))
+            else -> listOf(Color(0xFFD7E4FF), Color(0xFF3E7BFA))
+        }
+        val themeThumbColors = mapOf(
+            "sky" to listOf(Color(0xFFD7E4FF), Color(0xFF6FA5FF)),
+            "campus" to listOf(Color(0xFFFFE1DE), Color(0xFFE0505C)),
+            "mochi" to listOf(Color(0xFFFDF4E4), Color(0xFF9CC49A)),
+            "crane" to listOf(Color(0xFFFBF2E6), Color(0xFFE4675A)),
+        )
+        val cells: List<Pair<String, (@Composable () -> Unit)>> = buildList {
+            add("auto" to {
+                WallpaperThumb(
+                    id = "auto", label = "跟随皮肤", selected = data.wallpaperUri.isBlank() && (data.wallpaperPreset == "auto" || data.wallpaperPreset == ""),
+                    colors = autoColors, modifier = Modifier.fillMaxWidth(),
+                ) { vm.setWallpaperUri(""); vm.setWallpaperPreset("auto"); vm.note("壁纸已跟随当前皮肤") }
+            })
+            UI_STYLES.forEach { style ->
+                add(style.id to {
+                    WallpaperThumb(
+                        id = style.id, label = style.name, selected = data.wallpaperUri.isBlank() && data.wallpaperPreset == style.id,
+                        colors = themeThumbColors[style.id] ?: autoColors, modifier = Modifier.fillMaxWidth(),
+                    ) { vm.setWallpaperUri(""); vm.setWallpaperPreset(style.id); vm.note("壁纸已切换为${style.name}") }
+                })
+            }
+            add("plain" to {
+                WallpaperThumb(
+                    id = "plain", label = "纯色", selected = data.wallpaperUri.isBlank() && data.wallpaperPreset == "plain",
+                    colors = listOf(p.bg, p.accent.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth(),
+                ) { vm.setWallpaperUri(""); vm.setWallpaperPreset("plain"); vm.note("壁纸已切换为纯色") }
+            })
+            add("custom" to {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        Modifier.size(54.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(Brush.linearGradient(listOf(p.chipBg.copy(alpha = 0.90f), p.accentSoft.copy(alpha = 0.85f))))
+                            .border(1.dp, Color.White.copy(alpha = 0.70f), androidx.compose.foundation.shape.CircleShape)
+                            .clickable { pickWallpaper() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = "从相册选壁纸", tint = if (data.wallpaperUri.isNotBlank()) p.accent else p.textDim, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text("自定义", fontSize = 10.sp, color = if (data.wallpaperUri.isNotBlank()) p.accent else p.textDim, fontWeight = if (data.wallpaperUri.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
                 }
-                Spacer(Modifier.height(4.dp))
-                Text("自定义", fontSize = 10.sp, color = if (data.wallpaperUri.isNotBlank()) p.accent else p.textDim, fontWeight = if (data.wallpaperUri.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+            })
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            cells.chunked(4).forEach { row ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    row.forEach { (_, content) -> Box(Modifier.weight(1f)) { content() } }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
         Text(
             when {
                 data.wallpaperUri.isNotBlank() -> "当前使用自定义图片 · 点右侧 + 更换，点「跟随皮肤」恢复内置"
-                else -> "当前壁纸：跟随皮肤（${if (p.styleId == "campus") "学院红" else "晴空蓝"}）· 点 + 从相册选自定义图片"
+                else -> "当前壁纸：跟随皮肤（${uiStyleOf(p.styleId).name}）· 点 + 从相册选自定义图片"
             },
             fontSize = 11.sp, color = p.textDim,
         )
