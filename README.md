@@ -132,7 +132,7 @@ ptu/
 │   ├── widget/                  # 6 款 AppWidgetProvider + 位图渲染
 │   ├── reminder/                # AlarmManager 提醒调度
 │   └── pickup/                  # 平台取件码深链、快捷方式、广播接收
-├── app/src/test/                # 21 个测试类，188 条 JVM 单元测试
+├── app/src/test/                # 22 个测试类，195 条 JVM 单元测试
 ├── docs/                        # 接口逆向文档：chaoxing-api.md · jw-api.md · wanxiao-api.md · v1.4-optimization.md
 ├── tools/reverse/               # 抓包 / Frida Hook / 反编译 / 协议回归脚本（逆向工具箱）
 ├── screenshots/                 # README 精选截图
@@ -220,7 +220,7 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 🧪 测试
 
-188 条 JVM 单元测试（不需要设备，21 个测试类）：
+195 条 JVM 单元测试（不需要设备，22 个测试类）：
 
 | 测试类 | 覆盖 |
 | --- | --- |
@@ -297,12 +297,11 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 ## 📦 发布与更新
 
-- `dist/PTU-Campus-v1.4.0-release.apk`：**当前发布版**，正式签名（v1.4.0 / versionCode 5），今日校园自动查寝、四套主题、热路径与交互优化。
-- `dist/PTU-Campus-v1.4.0-debug.apk`：同一源码的 Debug 签名包，可直接安装。
-- `dist/PTU-Campus-v1.4.0-src.zip`：v1.4.0 精简源码包（209 个文件，不含签名材料、构建产物、APK）。
+- `dist/PTU-Campus-v1.5.1-release.apk`：**当前发布版**，正式签名（v1.5.1 / versionCode 7），课表独立底部页签、一次性加群提示，保留今日校园短信登录与完美校园动态码等改动。
+- `dist/PTU-Campus-v1.5.1-debug.apk`：同一源码的 Debug 签名包，可直接安装。
 - `dist/PTU-Campus-debug.apk`：最新 Debug 构建的固定文件名副本。
-- `dist/RELEASE_NOTES_v1.4.0.md`：v1.4.0 GitHub Release 正文（更新内容 + 安装包 SHA-256 + 构建验证 + 限制说明）。
-- `dist/PTU-campus-src.zip`、`dist/RELEASE_NOTES_v1.2.0.md`、各 `v1.1.0` / `v1.2.0` / `v1.3.0` 文件为历史产物，保留备查。
+- `dist/RELEASE_NOTES_v1.5.1.md`：v1.5.1 GitHub Release 正文（更新内容 + 安装包 SHA-256 + 构建验证 + 限制说明）。
+- `dist/PTU-Campus-v1.4.0-release.apk`、`dist/PTU-Campus-v1.4.0-debug.apk`、`dist/PTU-Campus-v1.4.0-src.zip` 为上一版正式包、Debug 包与精简源码包；`dist/PTU-campus-src.zip`、各旧版发布说明与安装包为历史产物，保留备查。
 - `dist/PTU-promo-bgm.mp4`：无旁白配乐版宣传片成品。
 - `dist/icon/`：新图标预览与 512/1024 PNG；`tools/brand/make_icon.py` 为图标生成源（晴空蓝渐变 + 白课表卡片 + 樱粉待办圆点，与默认皮肤 sky 同色系）。
 
@@ -310,8 +309,8 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 - 推送到 `main` 或 Pull Request 时，`.github/workflows/android-release.yml` 运行 JVM 单元测试，并上传测试报告。
 - 推送 `v*` 标签时，单测通过后由 Actions 使用仓库 Secrets（`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`）还原正式签名材料，执行 `assembleRelease`；`versionName` 取标签去掉前缀 `v`，`versionCode` 为 `100 + run_number`。工作流校验签名并发布 GitHub Release，Release 仅附一个正式签名的 `PTU-Campus-<tag>.apk`。
-- 发布命令：`git push origin main`，随后 `git tag -a v1.4.0 -m "PTU Campus v1.4.0"` 与 `git push origin v1.4.0`。签名材料只在 CI 临时还原并在任务结束时删除。
-- `dist/` 下的本地构建产物（`versionCode 5`）保留用于复核；GitHub Release 的 CI APK 以 Actions 产物的 `versionCode 100 + run_number` 与实际 SHA-256 为准。
+- 发布命令：`git push origin main`，随后 `git tag -a v1.5.1 -m "PTU Campus v1.5.1"` 与 `git push origin v1.5.1`。签名材料只在 CI 临时还原并在任务结束时删除。
+- Release 正文取 `dist/RELEASE_NOTES_v1.5.1.md`；最终附件是当前标签源码的本地正式签名构建（默认 `versionCode 7`），发布后核对包名、版本、签名证书与 SHA-256。`dist/` 下的产物不入库，仅供复核。
 
 ---
 
