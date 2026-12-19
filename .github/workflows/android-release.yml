@@ -65,13 +65,8 @@ jobs:
             echo "----- last 120 lines of the Gradle log -----"
             tail -n 120 "$RUNNER_TEMP/android-tests.log"
             echo "----- end of log tail -----"
-            python3 - "$RUNNER_TEMP/android-tests.log" <<'PY'
-            import sys
-            from pathlib import Path
-            text = Path(sys.argv[1]).read_text(errors="replace")[-6000:]
-            escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-            print("::error title=Android JVM unit tests failed::" + escaped)
-            PY
+            MSG=$(tail -n 40 "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+            echo "::error title=Android JVM unit tests failed::$MSG"
           fi
           exit "$rc"
       - name: Upload test reports
