@@ -1,13 +1,43 @@
 package com.ptu.campus.pangguai
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** 只读设备查询所需的可取消接口；实现不得自动重试会发送短信或登录的请求。 */
+internal interface PangguaiApi {
+    suspend fun scanDevice(key: String, value: String): PangguaiResult<PangguaiScan>
+    suspend fun deviceDetails(goodsId: String): PangguaiResult<PangguaiGoods>
+    suspend fun deviceAttachments(goodsId: String): PangguaiResult<List<PangguaiAttachItem>>
+    suspend fun deviceReserves(goodsId: String): PangguaiResult<List<PangguaiReserve>>
+}
+
+/** 登录相关请求的取消接口；只有协程取消会终止 Call，不做任何业务失败自动重试。 */
+internal interface PangguaiAuthApi {
+    suspend fun needCaptchaAsync(phone: String): PangguaiResult<Boolean>
+    suspend fun checkCaptchaAsync(phone: String, verifyParam: String): PangguaiResult<Boolean>
+    suspend fun sendSmsCodeAsync(phone: String): PangguaiResult<String>
+    suspend fun loginAsync(phone: String, smsCode: String): PangguaiResult<PangguaiLogin>
+}
 
 /**
  * 胖乖生活（com.qiekj.user）只读接口客户端。
@@ -23,7 +53,7 @@ class PangguaiClient(
     private val brand: String = "OnePlus",
     private val androidRelease: String = "14",
     private val deviceId: String = "",
-) {
+) : PangguaiApi, PangguaiAuthApi {
     // ---------------- 登录 ----------------
 
     fun needCaptcha(phone: String): PangguaiResult<Boolean> =
@@ -80,46 +110,34 @@ class PangguaiClient(
 
     fun attachList(goodsId: String): PangguaiResult<List<PangguaiAttachItem>> =
         call("/goods/attachList/v3", listOf("goodsId" to goodsId)) { data ->
-            val arr = data as? JSONArray ?: return@call null
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val name = obj.text("name")
-                    if (name.isBlank()) continue
-                    add(
-                        PangguaiAttachItem(
-                            name = name,
-                            price = obj.text("price"),
-                            description = obj.text("description"),
-                            categoryName = obj.text("categoryName"),
-                            tags = obj.text("tags"),
-                        ),
-                    )
-                }
-            }
+            parseAttachments(data)
         }
 
     fun canUseList(goodsId: String): PangguaiResult<List<PangguaiReserve>> =
         call("/appointNew/canUseList", listOf("goodsId" to goodsId)) { data ->
-            val obj = data as? JSONObject ?: return@call null
-            val arr = obj.optJSONArray("items") ?: return@call emptyList()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val name = item.text("functionName")
-                    if (name.isBlank()) continue
-                    add(
-                        PangguaiReserve(
-                            functionName = name,
-                            functionDescribe = item.text("functionDescribe"),
-                            shopName = item.text("shopName"),
-                            deviceName = item.text("deviceName"),
-                            price = item.text("price"),
-                            needMinutes = item.text("needMinutes"),
-                        ),
-                    )
-                }
-            }
+            parseReserves(data)
+        }
+
+    // ---------------- 可取消的设备只读查询（供页面生命周期使用） ----------------
+
+    override suspend fun scanDevice(key: String, value: String): PangguaiResult<PangguaiScan> =
+        callAsync("/goods/scan/v2", listOf(key to value)) { data ->
+            (data as? JSONObject)?.toScan()
+        }
+
+    override suspend fun deviceDetails(goodsId: String): PangguaiResult<PangguaiGoods> =
+        callAsync("/goods/normal/details", listOf("goodsId" to goodsId)) { data ->
+            (data as? JSONObject)?.toGoods()
+        }
+
+    override suspend fun deviceAttachments(goodsId: String): PangguaiResult<List<PangguaiAttachItem>> =
+        callAsync("/goods/attachList/v3", listOf("goodsId" to goodsId)) { data ->
+            parseAttachments(data)
+        }
+
+    override suspend fun deviceReserves(goodsId: String): PangguaiResult<List<PangguaiReserve>> =
+        callAsync("/appointNew/canUseList", listOf("goodsId" to goodsId)) { data ->
+            parseReserves(data)
         }
 
     // ---------------- 签名与传输 ----------------
@@ -169,57 +187,161 @@ class PangguaiClient(
         )
     }
 
+    private fun buildCall(path: String, fields: List<Pair<String, String>>): Call {
+        val signed = signedRequest(path, fields)
+        val builder = Request.Builder().url(signed.url)
+        signed.headers.forEach { (name, value) -> builder.header(name, value) }
+        val request = builder
+            .post(signed.body.toRequestBody(FORM_CONTENT_TYPE.toMediaType()))
+            .build()
+        return http.newCall(request)
+    }
+
+    /** 同步与挂起版本共用同一套响应/业务码解析，协议与错误语义完全一致。 */
+    private fun <T : Any> parseResponse(
+        response: Response,
+        parse: (Any?) -> T?,
+    ): PangguaiResult<T> {
+        val text = response.body?.string().orEmpty()
+        val envelope = runCatching { JSONObject(text) }.getOrNull()
+        if (!response.isSuccessful) {
+            val msg = envelope?.text("msg").orEmpty()
+            val detail = msg.ifBlank { "HTTP ${response.code}" }
+            return PangguaiResult.Err(
+                message = if (response.code == 401) "登录已过期，请重新登录" else "胖乖服务返回错误：$detail",
+                code = envelope?.optInt("code"),
+                unauthorized = response.code == 401 || envelope?.optInt("code") == 401,
+            )
+        }
+        if (envelope == null) {
+            return PangguaiResult.Err("胖乖服务返回了无法解析的数据，请稍后重试")
+        }
+        val code = envelope.optInt("code", Int.MIN_VALUE)
+        if (code == Int.MIN_VALUE) {
+            return PangguaiResult.Err("胖乖服务响应缺少状态码，请稍后重试")
+        }
+        if (code != 0) {
+            val msg = envelope.text("msg").ifBlank { "服务请求失败（$code）" }
+            return PangguaiResult.Err(
+                message = msg,
+                code = code,
+                unauthorized = code == 401,
+            )
+        }
+        val parsed = runCatching { parse(envelope.opt("data")) }.getOrNull()
+        return if (parsed == null) {
+            PangguaiResult.Err("胖乖服务返回的数据格式异常，请稍后重试")
+        } else {
+            PangguaiResult.Ok(parsed)
+            }
+        }
+
+    override suspend fun needCaptchaAsync(phone: String): PangguaiResult<Boolean> =
+        callAsync("/captcha/isNeedCaptcha", loginParams(phone)) { data ->
+            if (data !is JSONObject || !data.has("needCaptcha")) return@callAsync null
+            data.optBoolean("needCaptcha", false)
+        }
+
+    override suspend fun checkCaptchaAsync(phone: String, verifyParam: String): PangguaiResult<Boolean> {
+        if (verifyParam.isBlank()) return PangguaiResult.Err("安全验证结果为空，请重试")
+        return callAsync(
+            "/captcha/checkCaptchaValid",
+            loginParams(phone) + ("captchaVerifyParam" to verifyParam),
+        ) { data ->
+            if (data !is JSONObject || !data.has("result")) return@callAsync null
+            data.optBoolean("result", false)
+        }
+    }
+
+    override suspend fun sendSmsCodeAsync(phone: String): PangguaiResult<String> =
+        callAsync("/common/sms/sendCode/captcha", loginParams(phone)) { "sent" }
+
+    override suspend fun loginAsync(phone: String, smsCode: String): PangguaiResult<PangguaiLogin> =
+        callAsync(
+            "/user/reg",
+            listOf(
+                "channel" to "android_app",
+                "phone" to phone,
+                "verify" to smsCode,
+            ),
+        ) { data ->
+            if (data !is JSONObject) return@callAsync null
+            val token = data.text("token")
+            if (token.isBlank()) return@callAsync null
+            PangguaiLogin(
+                token = token,
+                newRegister = data.optBoolean("newRegister", false),
+                forcedBind = data.optBoolean("forcedBind", false),
+            )
+        }
+
+    private fun networkError(error: Exception): PangguaiResult.Err {
+        val message = when (error) {
+            is SocketTimeoutException -> "网络请求超时，请检查网络后重试"
+            is UnknownHostException, is ConnectException -> "网络请求失败：请检查网络连接后重试"
+            is SSLException -> "网络连接校验失败，请检查网络或稍后重试"
+            is IOException -> "网络请求失败，请检查网络后重试"
+            else -> "请求未完成，请稍后重试"
+        }
+        return PangguaiResult.Err(message)
+    }
+
     private fun <T : Any> call(
         path: String,
         fields: List<Pair<String, String>>,
         parse: (Any?) -> T?,
     ): PangguaiResult<T> {
         return try {
-            val signed = signedRequest(path, fields)
-            val builder = Request.Builder().url(signed.url)
-            signed.headers.forEach { (name, value) -> builder.header(name, value) }
-            val form = FormBody.Builder()
-                .apply { fields.forEach { (name, value) -> add(name, value) } }
-                .apply { if (token.isNotBlank()) add("token", token) }
-                .build()
-            val request = builder.post(form).build()
-            http.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                val envelope = runCatching { JSONObject(text) }.getOrNull()
-                if (!response.isSuccessful) {
-                    val msg = envelope?.text("msg").orEmpty()
-                    val detail = msg.ifBlank { "HTTP ${response.code}" }
-                    return PangguaiResult.Err(
-                        message = if (response.code == 401) "登录已过期，请重新登录" else "胖乖服务返回错误：$detail",
-                        code = envelope?.optInt("code"),
-                        unauthorized = response.code == 401 || envelope?.optInt("code") == 401,
-                    )
-                }
-                if (envelope == null) {
-                    return PangguaiResult.Err("胖乖服务返回了无法解析的数据，请稍后重试")
-                }
-                val code = envelope.optInt("code", Int.MIN_VALUE)
-                if (code == Int.MIN_VALUE) {
-                    return PangguaiResult.Err("胖乖服务响应缺少状态码，请稍后重试")
-                }
-                if (code != 0) {
-                    val msg = envelope.text("msg").ifBlank { "服务请求失败（$code）" }
-                    return PangguaiResult.Err(
-                        message = msg,
-                        code = code,
-                        unauthorized = code == 401,
-                    )
-                }
-                val parsed = runCatching { parse(envelope.opt("data")) }.getOrNull()
-                if (parsed == null) {
-                    PangguaiResult.Err("胖乖服务返回的数据格式异常，请稍后重试")
-                } else {
-                    PangguaiResult.Ok(parsed)
-                }
-            }
+            buildCall(path, fields).execute().use { response -> parseResponse(response, parse) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            PangguaiResult.Err("网络请求失败：${e.message ?: e.javaClass.simpleName}")
+            // 不回显底层异常原文（可能包含地址、证书或内部堆栈信息）。
+            networkError(e)
         }
+    }
+
+    /**
+     * OkHttp 的异步 Call 真正绑定到协程生命周期：取消协程会立即 cancel 底层 Call，
+     * 回调里不吞 CancellationException。短信、验证码与登录仍只走同步版本，不自动重试。
+     */
+    private suspend fun <T : Any> callAsync(
+        path: String,
+        fields: List<Pair<String, String>>,
+        parse: (Any?) -> T?,
+    ): PangguaiResult<T> = suspendCancellableCoroutine { continuation ->
+        val call = try {
+            buildCall(path, fields)
+        } catch (e: CancellationException) {
+            continuation.resumeWithException(e)
+            return@suspendCancellableCoroutine
+        } catch (e: Exception) {
+            continuation.resume(networkError(e))
+            return@suspendCancellableCoroutine
+        }
+        continuation.invokeOnCancellation { runCatching { call.cancel() } }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isCancelled) return
+                continuation.resume(networkError(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (continuation.isCancelled) {
+                    response.close()
+                    return
+                }
+                val result = try {
+                    response.use { parseResponse(it, parse) }
+                } catch (e: CancellationException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                    return
+                } catch (e: Exception) {
+                    networkError(e)
+                }
+                if (continuation.isActive) continuation.resume(result)
+            }
+        })
     }
 
     private fun loginParams(phone: String): List<Pair<String, String>> = listOf(
@@ -251,10 +373,13 @@ class PangguaiClient(
             return String(out)
         }
 
-        private fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
+        internal fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            // 短信/登录请求一旦已发出就不能被连接层透明重放。
+            .retryOnConnectionFailure(false)
             .build()
 
         /** 只接受胖乖实际使用的设备码字段，避免把任意二维码内容当作接口参数。 */
@@ -278,6 +403,48 @@ private fun JSONObject.toScan(): PangguaiScan? {
         shopId = text("shopId"),
         shopCanReserve = optBoolean("shopCanReserve", false),
     )
+}
+
+private fun parseAttachments(data: Any?): List<PangguaiAttachItem>? {
+    val arr = data as? JSONArray ?: return null
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val name = obj.text("name")
+            if (name.isBlank()) continue
+            add(
+                PangguaiAttachItem(
+                    name = name,
+                    price = obj.text("price"),
+                    description = obj.text("description"),
+                    categoryName = obj.text("categoryName"),
+                    tags = obj.text("tags"),
+                ),
+            )
+        }
+    }
+}
+
+private fun parseReserves(data: Any?): List<PangguaiReserve>? {
+    val obj = data as? JSONObject ?: return null
+    val arr = obj.optJSONArray("items") ?: return emptyList()
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val name = item.text("functionName")
+            if (name.isBlank()) continue
+            add(
+                PangguaiReserve(
+                    functionName = name,
+                    functionDescribe = item.text("functionDescribe"),
+                    shopName = item.text("shopName"),
+                    deviceName = item.text("deviceName"),
+                    price = item.text("price"),
+                    needMinutes = item.text("needMinutes"),
+                ),
+            )
+        }
+    }
 }
 
 private fun JSONObject.toGoods(): PangguaiGoods? {

@@ -1,14 +1,21 @@
 package com.ptu.campus.ui.screens
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,8 +40,13 @@ import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.Memory
@@ -45,18 +57,24 @@ import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Sms
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,23 +85,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ptu.campus.pangguai.PangguaiAttachItem
+import com.ptu.campus.pangguai.PangguaiCameraPolicy
 import com.ptu.campus.pangguai.PangguaiClient
+import com.ptu.campus.pangguai.PangguaiFavorite
+import com.ptu.campus.pangguai.PangguaiFavoriteRules
 import com.ptu.campus.pangguai.PangguaiGoods
+import com.ptu.campus.pangguai.PangguaiLoadStatus
 import com.ptu.campus.pangguai.PangguaiReserve
 import com.ptu.campus.pangguai.PangguaiScan
+import com.ptu.campus.pangguai.CameraGate
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.ErrorState
 import com.ptu.campus.ui.GlassButton
 import com.ptu.campus.ui.GlassDivider
 import com.ptu.campus.ui.InfoRow
 import com.ptu.campus.ui.LoadingState
+import com.ptu.campus.ui.PangguaiController
+import com.ptu.campus.ui.PangguaiUiState
 import com.ptu.campus.ui.PillChip
 import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuDialog
@@ -92,14 +122,16 @@ import com.ptu.campus.ui.PtuTextField
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.SectionLabel
 import com.ptu.campus.ui.TopBar
-import com.ptu.campus.ui.PangguaiUiState
 import com.ptu.campus.wanxiao.capture.OfficialQrDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 胖乖生活（v1.6.1）：短信登录 → 识别设备二维码 / 相册识码 / 手动编码 → 只读设备资料。
+ * 胖乖生活（v1.6.2）：
+ * 账号与登录状态 → 相机扫码（主操作）/ 相册识码 / 粘贴链接 / 折叠的手动编码输入 →
+ * 本机收藏 → 只读设备查询结果（设备详情、附加项、可预约服务独立加载，可分别重试）。
+ *
  * 页面全部复用 PtuTheme 与通用组件；不包含解锁、预约提交、下单或支付。
  */
 @Composable
@@ -109,9 +141,86 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
     val controller = vm.pangguai
     val ui = controller.ui
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var scanMode by rememberSaveable { mutableStateOf<String?>(null) }
+
+    var advancedOpen by rememberSaveable { mutableStateOf(false) }
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
+    // 相机只在一个明确的用户点击后打开，离开本页/旋转屏幕即 dispose 释放。
+    var cameraOpen by remember { mutableStateOf(false) }
+    var cameraPermissionRequested by rememberSaveable { mutableStateOf(false) }
+    var cameraGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var cameraPermissionDialog by remember { mutableStateOf<CameraGate?>(null) }
+    var addFavoriteDialog by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<PangguaiFavorite?>(null) }
+    var deleteTarget by remember { mutableStateOf<PangguaiFavorite?>(null) }
+
+    val hasCamera = remember(context) {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+    }
+
+    // 从系统设置页返回时重新读取相机权限（系统设置不会回调权限 launcher）。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                cameraGranted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        cameraPermissionRequested = true
+        cameraGranted = granted
+        if (granted) {
+            cameraOpen = true
+        } else {
+            val activity = context.findActivity()
+            val canAskAgain = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+            if (canAskAgain) {
+                vm.note("未授予相机权限，仍可使用相册识码或粘贴二维码链接")
+            } else {
+                cameraPermissionDialog = CameraGate.OPEN_SETTINGS
+            }
+        }
+    }
+
+    val openCameraRequest: () -> Unit = openAt@{
+        if (cameraOpen || ui.sessionLoading || !ui.loggedIn) return@openAt
+        val activity = context.findActivity()
+        val canAskAgain = activity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+        when (
+            PangguaiCameraPolicy.decision(
+                hasCamera = hasCamera,
+                granted = cameraGranted,
+                permissionRequestedBefore = cameraPermissionRequested,
+                canAskAgain = canAskAgain,
+            )
+        ) {
+            CameraGate.OPEN -> cameraOpen = true
+            CameraGate.REQUEST_PERMISSION -> {
+                cameraPermissionRequested = true
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+            CameraGate.REQUEST_AGAIN -> cameraPermissionDialog = CameraGate.REQUEST_AGAIN
+            CameraGate.OPEN_SETTINGS -> cameraPermissionDialog = CameraGate.OPEN_SETTINGS
+            CameraGate.NO_CAMERA -> vm.note("此设备没有可用的相机，请使用相册识码或粘贴二维码链接")
+        }
+    }
 
     val pickQrImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -120,8 +229,8 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
                 if (decoded.isNullOrBlank()) {
                     vm.note("没有从图片中识别到二维码，请换一张清晰图片或直接粘贴内容")
                 } else {
-                    scanMode = null
-                    controller.updateLookupInput(decoded)
+                    advancedOpen = false
+                    controller.submitScannedCode(decoded)
                 }
             }
         }
@@ -133,11 +242,11 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
             controller.clearNotice()
         }
     }
-    LaunchedEffect(ui.loggedIn) { scanMode = null }
-    BackHandler(enabled = ui.captchaVisible) { controller.cancelCaptcha() }
-    val announcement = remember(ui.goods?.announcementContent) {
-        ui.goods?.announcementContent?.let { announcementText(it) }.orEmpty()
+    LaunchedEffect(ui.loggedIn) {
+        advancedOpen = false
+        if (!ui.loggedIn) cameraOpen = false
     }
+    BackHandler(enabled = ui.captchaVisible) { controller.cancelCaptcha() }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -157,61 +266,133 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(t.spacing.md),
             ) {
                 item(key = "pangguai_hero") { PangguaiHero() }
-                if (!ui.loggedIn) {
-                    item(key = "pangguai_login") { PangguaiLoginCard(ui, controller) }
-                } else {
-                    item(key = "pangguai_account") {
-                        PangguaiAccountCard(ui, onLogout = { confirmLogout = true })
-                    }
-                    item(key = "pangguai_scan") {
-                        PangguaiScanCard(
-                            ui = ui,
-                            scanMode = scanMode,
-                            onMode = { if (!ui.lookupBusy) scanMode = it },
-                            onPickImage = { if (!ui.lookupBusy) pickQrImage.launch("image/*") },
-                            onInputChange = controller::updateLookupInput,
-                            onQuery = { controller.lookup(ui.lookupInput, scanMode) },
-                        )
-                    }
-                    ui.scan?.let { scan ->
-                        item(key = "pangguai_scan_result") {
-                            PangguaiScanSummary(scan, ui.lookupKey)
+
+                when {
+                    ui.sessionLoading -> {
+                        item(key = "pangguai_session_loading") {
+                            PtuCard(Modifier.fillMaxWidth()) { LoadingState("正在读取登录状态…") }
                         }
                     }
-                    if (ui.lookupBusy) {
-                        item(key = "pangguai_lookup_loading") {
-                            PtuCard(Modifier.fillMaxWidth()) { LoadingState("正在识别设备…") }
+
+                    ui.loggedIn -> {
+                        item(key = "pangguai_account") {
+                            PangguaiAccountCard(ui, onLogout = { confirmLogout = true })
                         }
-                    }
-                    if (ui.goodsLoading) {
-                        item(key = "pangguai_goods_loading") {
-                            PtuCard(Modifier.fillMaxWidth()) { LoadingState("正在读取设备详情…") }
+                        item(key = "pangguai_scan") {
+                            PangguaiScanCard(
+                                ui = ui,
+                                controller = controller,
+                                advancedOpen = advancedOpen,
+                                onToggleAdvanced = { advancedOpen = !advancedOpen },
+                                onOpenCamera = openCameraRequest,
+                                onPickImage = { pickQrImage.launch("image/*") },
+                                onPaste = {
+                                    val clip = clipboard.getText()?.text?.trim().orEmpty()
+                                    if (clip.isBlank()) {
+                                        vm.note("剪贴板里没有文本内容")
+                                    } else {
+                                        controller.setLookupMode(null)
+                                        controller.updateLookupInput(clip.take(2048))
+                                        vm.note("已粘贴到输入框，点击「查询设备」开始识别")
+                                    }
+                                },
+                            )
                         }
-                    }
-                    if (ui.goodsError.isNotBlank() && !ui.goodsLoading) {
-                        item(key = "pangguai_goods_error") {
-                            PtuCard(Modifier.fillMaxWidth()) {
-                                ErrorState(
-                                    message = ui.goodsError,
-                                    onRetry = { controller.retryGoods() },
-                                    title = "设备详情读取失败",
+                        item(key = "pangguai_favorites") {
+                            PangguaiFavoritesCard(
+                                ui = ui,
+                                onLookup = controller::lookupFavorite,
+                                onRename = { renameTarget = it },
+                                onDelete = { deleteTarget = it },
+                            )
+                        }
+
+                        val device = ui.device
+                        if (device.lookupBusy) {
+                            item(key = "pangguai_lookup_loading") {
+                                PtuCard(Modifier.fillMaxWidth()) { LoadingState("正在识别设备…") }
+                            }
+                        }
+                        if (ui.lookupInputError.isNotBlank()) {
+                            item(key = "pangguai_lookup_input_error") {
+                                InlineNotice(
+                                    text = ui.lookupInputError,
+                                    tint = p.danger,
+                                    background = p.dangerSoft,
+                                    icon = Icons.Outlined.ErrorOutline,
+                                )
+                            }
+                        }
+                        if (device.lookupError.isNotBlank() && !device.lookupBusy) {
+                            item(key = "pangguai_lookup_error") {
+                                PtuCard(Modifier.fillMaxWidth()) {
+                                    ErrorState(
+                                        message = device.lookupError,
+                                        onRetry = { controller.lookup() },
+                                        title = "设备识别失败",
+                                    )
+                                }
+                            }
+                        }
+                        device.scan?.let { scan ->
+                            item(key = "pangguai_scan_result") {
+                                val favorite = ui.favorites.firstOrNull {
+                                    it.key == device.lookupKey && it.value == device.lookupValue
+                                }
+                                PangguaiScanSummary(
+                                    scan = scan,
+                                    lookupKey = device.lookupKey,
+                                    favorite = favorite,
+                                    onAddFavorite = { addFavoriteDialog = true },
+                                    onRemoveFavorite = { favorite?.let { controller.removeFavorite(it.id) } },
+                                )
+                            }
+                            item(key = "pangguai_details_${device.detailsStatus.name}") {
+                                PangguaiDetailsSection(
+                                    status = device.detailsStatus,
+                                    goods = device.goods,
+                                    error = device.detailsError,
+                                    onRetry = controller::retryDetails,
+                                )
+                            }
+                            item(key = "pangguai_attachments_${device.attachmentsStatus.name}") {
+                                PangguaiAttachmentsSection(
+                                    status = device.attachmentsStatus,
+                                    items = device.attachments,
+                                    error = device.attachmentsError,
+                                    onRetry = controller::retryAttachments,
+                                )
+                            }
+                            item(key = "pangguai_reserves_${device.reservesStatus.name}") {
+                                PangguaiReservesSection(
+                                    status = device.reservesStatus,
+                                    items = device.reserves,
+                                    error = device.reservesError,
+                                    onRetry = controller::retryReserves,
                                 )
                             }
                         }
                     }
-                    ui.goods?.let { goods ->
-                        item(key = "pangguai_goods") { PangguaiGoodsCard(goods) }
-                    }
-                    if (announcement.isNotBlank()) {
-                        item(key = "pangguai_announcement") { PangguaiAnnouncement(announcement) }
-                    }
-                    if (ui.attachments.isNotEmpty()) {
-                        item(key = "pangguai_attachments") { PangguaiAttachments(ui.attachments) }
-                    }
-                    if (ui.reserves.isNotEmpty()) {
-                        item(key = "pangguai_reserves") { PangguaiReserves(ui.reserves) }
+
+                    else -> {
+                        if (ui.sessionLoadFailed) {
+                            item(key = "pangguai_session_error") {
+                                PtuCard(Modifier.fillMaxWidth()) {
+                                    ErrorState(
+                                        message = "本机登录凭证暂时无法读取（系统密钥库可能暂时不可用）。原凭证未被修改，可重试读取；也可以直接在当前页面重新登录。",
+                                        onRetry = { controller.retryLoadSession() },
+                                        title = "登录状态读取失败",
+                                        retryLabel = "重试读取",
+                                    )
+                                }
+                            }
+                        }
+                        item(key = "pangguai_login") {
+                            PangguaiLoginCard(ui, controller)
+                        }
                     }
                 }
+
                 item(key = "pangguai_footer") {
                     Text(
                         text = "胖乖生活为独立第三方服务，接口与设备可用性可能随官方版本调整。",
@@ -222,14 +403,30 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
                 }
             }
         }
+
         if (ui.captchaVisible) {
-            PangguaiCaptchaOverlay(
-                ready = ui.captchaReady,
-                onReady = { controller.onCaptchaReady() },
-                onVerify = { ticket -> controller.submitCaptcha(ticket) },
-                onClose = { controller.cancelCaptcha() },
-                onError = { controller.onCaptchaUnavailable() },
-                onCancel = { controller.cancelCaptcha() },
+            key(ui.captchaAttempt) {
+                PangguaiCaptchaOverlay(
+                    ready = ui.captchaReady,
+                    onReady = { controller.onCaptchaReady() },
+                    onVerify = { ticket -> controller.submitCaptcha(ticket) },
+                    onClose = { controller.cancelCaptcha() },
+                    onError = { controller.onCaptchaUnavailable() },
+                    onCancel = { controller.cancelCaptcha() },
+                    onReload = { controller.reloadCaptcha() },
+                )
+            }
+        }
+
+        if (cameraOpen && ui.loggedIn) {
+            PangguaiCameraScanner(
+                onDecoded = { raw ->
+                    cameraOpen = false
+                    advancedOpen = false
+                    controller.submitScannedCode(raw)
+                },
+                onCancel = { cameraOpen = false },
+                onError = { message -> if (message.isNotBlank()) vm.note(message) },
             )
         }
     }
@@ -238,15 +435,86 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
         PtuDialog(
             onDismissRequest = { confirmLogout = false },
             title = "退出胖乖生活？",
-            text = "将清除本机保存的登录凭证与当前设备查询结果，下次需要重新用短信验证码登录。",
+            text = "将清除本机保存的登录凭证、当前设备查询结果和内存中的收藏。本机收藏记录仍按账号隔离保存在这台设备上，下次登录同一账号可继续使用；再次使用需要重新短信验证码登录。",
             confirmLabel = "退出登录",
             onConfirm = {
                 confirmLogout = false
+                cameraOpen = false
                 controller.logout()
             },
         )
     }
+
+    if (cameraPermissionDialog == CameraGate.REQUEST_AGAIN) {
+        PtuDialog(
+            onDismissRequest = { cameraPermissionDialog = null },
+            title = "需要相机权限",
+            text = "扫描设备二维码需要使用相机。相机只会在你点击「扫描设备二维码」后开启，识别到内容即关闭；也可以继续使用相册识码或粘贴链接。",
+            confirmLabel = "继续授权",
+            onConfirm = {
+                cameraPermissionDialog = null
+                cameraPermissionRequested = true
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            },
+            dismissLabel = "暂不授权",
+        )
+    }
+
+    if (cameraPermissionDialog == CameraGate.OPEN_SETTINGS) {
+        PtuDialog(
+            onDismissRequest = { cameraPermissionDialog = null },
+            title = "相机权限已被拒绝",
+            text = "可以在系统设置中为本应用开启相机权限，然后返回本页再次扫描。也可以直接使用相册识码或粘贴二维码链接。",
+            confirmLabel = "去设置",
+            onConfirm = {
+                cameraPermissionDialog = null
+                openAppSettings(context)
+            },
+            dismissLabel = "取消",
+        )
+    }
+
+    if (addFavoriteDialog) {
+        PangguaiFavoriteNameDialog(
+            title = "收藏设备",
+            initial = "",
+            confirmLabel = "收藏",
+            onDismiss = { addFavoriteDialog = false },
+            onConfirm = { name ->
+                addFavoriteDialog = false
+                controller.addFavorite(name)
+            },
+        )
+    }
+
+    renameTarget?.let { target ->
+        PangguaiFavoriteNameDialog(
+            title = "重命名收藏",
+            initial = target.name,
+            confirmLabel = "保存",
+            onDismiss = { renameTarget = null },
+            onConfirm = { name ->
+                renameTarget = null
+                controller.renameFavorite(target.id, name)
+            },
+        )
+    }
+
+    deleteTarget?.let { target ->
+        PtuDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = "取消收藏？",
+            text = "将删除收藏「${target.displayName}」。仅删除这台设备上的收藏记录，不会影响你的胖乖账号或设备。",
+            confirmLabel = "删除",
+            onConfirm = {
+                deleteTarget = null
+                controller.removeFavorite(target.id)
+            },
+        )
+    }
 }
+
+// ---------------- 引导与登录 ----------------
 
 @Composable
 private fun PangguaiHero() {
@@ -280,7 +548,7 @@ private fun PangguaiHero() {
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "登录后识别设备二维码，查看设备资料、可选附加项与可预约服务。",
+                    "登录后扫描设备二维码，查看设备资料、可选附加项与可预约服务。",
                     color = p.textDim,
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
@@ -298,7 +566,7 @@ private fun PangguaiHero() {
 }
 
 @Composable
-private fun PangguaiLoginCard(ui: PangguaiUiState, controller: com.ptu.campus.ui.PangguaiController) {
+private fun PangguaiLoginCard(ui: PangguaiUiState, controller: PangguaiController) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     PtuCard(Modifier.fillMaxWidth()) {
@@ -315,13 +583,29 @@ private fun PangguaiLoginCard(ui: PangguaiUiState, controller: com.ptu.campus.ui
             fontSize = 13.sp,
             lineHeight = 19.sp,
         )
+        Spacer(Modifier.height(t.spacing.sm))
+        InlineNotice(
+            text = "未在胖乖生活注册过的手机号登录时，官方接口可能自动为你创建一个新账号，请确认手机号属于你本人。",
+            tint = p.amber,
+            background = p.amberSoft,
+            icon = Icons.Outlined.WarningAmber,
+        )
+        if (ui.error.isNotBlank()) {
+            Spacer(Modifier.height(t.spacing.sm))
+            InlineNotice(
+                text = ui.error,
+                tint = p.danger,
+                background = p.dangerSoft,
+                icon = Icons.Outlined.ErrorOutline,
+            )
+        }
         Spacer(Modifier.height(t.spacing.md))
         PtuTextField(
             value = ui.phoneInput,
             onValueChange = controller::updatePhone,
             label = "手机号",
             placeholder = "请输入 11 位手机号",
-            enabled = !ui.busy,
+            enabled = !ui.busy && !ui.captchaVisible,
             leadingIcon = { Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, tint = p.textDim) },
         )
         if (ui.smsSentTo.isNotBlank()) {
@@ -333,15 +617,6 @@ private fun PangguaiLoginCard(ui: PangguaiUiState, controller: com.ptu.campus.ui
                 placeholder = "请输入短信验证码",
                 enabled = !ui.busy,
                 leadingIcon = { Icon(Icons.Outlined.Sms, contentDescription = null, tint = p.textDim) },
-            )
-        }
-        if (ui.error.isNotBlank()) {
-            Spacer(Modifier.height(t.spacing.sm))
-            InlineNotice(
-                text = ui.error,
-                tint = p.danger,
-                background = p.dangerSoft,
-                icon = Icons.Outlined.ErrorOutline,
             )
         }
         if (ui.busy) {
@@ -367,13 +642,13 @@ private fun PangguaiLoginCard(ui: PangguaiUiState, controller: com.ptu.campus.ui
                 else -> "重新获取验证码"
             },
             onClick = { controller.requestSms() },
-            enabled = !ui.busy && ui.smsCooldown == 0,
+            enabled = !ui.busy && ui.smsCooldown == 0 && !ui.captchaVisible,
             modifier = Modifier.fillMaxWidth(),
         )
         if (ui.smsSentTo.isNotBlank()) {
             Spacer(Modifier.height(t.spacing.sm))
             GlassButton(
-                text = "登录",
+                text = if (ui.busy) "请稍候…" else "登录",
                 onClick = { controller.verifySms() },
                 enabled = !ui.busy && ui.codeInput.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
@@ -381,7 +656,7 @@ private fun PangguaiLoginCard(ui: PangguaiUiState, controller: com.ptu.campus.ui
         }
         Spacer(Modifier.height(t.spacing.md))
         Text(
-            "短信验证码仅用于本次登录，不会保存；登录凭证由系统密钥库加密后保存在本机。",
+            "短信验证码仅用于本次登录，不会保存；登录凭证与手机号由系统密钥库加密后保存在本机，退出登录时清除。",
             color = p.textDim,
             fontSize = t.type.caption,
             lineHeight = 18.sp,
@@ -436,96 +711,130 @@ private fun PangguaiAccountCard(ui: PangguaiUiState, onLogout: () -> Unit) {
     }
 }
 
+// ---------------- 识别设备（相机为主操作） ----------------
+
 @Composable
 private fun PangguaiScanCard(
     ui: PangguaiUiState,
-    scanMode: String?,
-    onMode: (String?) -> Unit,
+    controller: PangguaiController,
+    advancedOpen: Boolean,
+    onToggleAdvanced: () -> Unit,
+    onOpenCamera: () -> Unit,
     onPickImage: () -> Unit,
-    onInputChange: (String) -> Unit,
-    onQuery: () -> Unit,
+    onPaste: () -> Unit,
 ) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
+    val device = ui.device
+    val mode = ui.lookupMode
+    val modeLabel = mode?.let { if (it == "goodsId") "商品 ID" else it }
+
     PtuCard(Modifier.fillMaxWidth()) {
         Text("识别设备", color = p.text, fontSize = t.type.section, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(
-            "粘贴设备二维码链接或从相册识码；也可以选择字段后手动输入编码。",
+            "请扫描设备身上的胖乖二维码。也可以从相册选图、粘贴二维码链接，或在下方手动输入设备编码。",
             color = p.textDim,
             fontSize = 13.sp,
             lineHeight = 19.sp,
         )
         Spacer(Modifier.height(t.spacing.md))
-        PtuTextField(
-            value = ui.lookupInput,
-            onValueChange = onInputChange,
-            label = "二维码链接 / 设备编码",
-            placeholder = "粘贴包含 NQT、IMEI 或 SN 的链接",
-            enabled = !ui.lookupBusy,
-            singleLine = false,
-            leadingIcon = { Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = p.textDim) },
+
+        GlassButton(
+            text = "扫描设备二维码",
+            onClick = onOpenCamera,
+            modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(t.spacing.sm))
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
-        ) {
-            PillChip(
-                text = "自动识别",
-                selected = scanMode == null,
-                onClick = { onMode(null) },
-            )
-            PangguaiClient.SCAN_KEYS.forEach { key ->
-                PillChip(
-                    text = if (key == "goodsId") "商品 ID" else key,
-                    selected = scanMode == key,
-                    onClick = { onMode(key) },
-                )
-            }
-        }
         Spacer(Modifier.height(t.spacing.sm))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlassButton(
-                text = if (ui.lookupBusy) "查询中…" else "查询设备",
-                onClick = onQuery,
-                enabled = !ui.lookupBusy && ui.lookupInput.isNotBlank(),
+            PangguaiOutlineButton(
+                text = "相册识别",
+                icon = Icons.Outlined.PhotoLibrary,
+                onClick = onPickImage,
                 modifier = Modifier.weight(1f),
             )
-            OutlinedButton(
-                onClick = onPickImage,
-                enabled = !ui.lookupBusy,
-                modifier = Modifier.weight(1f).heightIn(min = t.spacing.touch),
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, p.line),
-                contentPadding = PaddingValues(horizontal = t.spacing.sm),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = Color.Transparent,
-                    contentColor = p.accent,
-                    disabledContentColor = p.textDim,
-                ),
-            ) {
-                Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("相册识码", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (ui.lookupError.isNotBlank()) {
-            Spacer(Modifier.height(t.spacing.sm))
-            InlineNotice(
-                text = ui.lookupError,
-                tint = p.danger,
-                background = p.dangerSoft,
-                icon = Icons.Outlined.ErrorOutline,
+            PangguaiOutlineButton(
+                text = "粘贴链接",
+                icon = Icons.Outlined.ContentPaste,
+                onClick = onPaste,
+                modifier = Modifier.weight(1f),
             )
         }
+        Spacer(Modifier.height(t.spacing.md))
+
+        PtuTextField(
+            value = ui.lookupInput,
+            onValueChange = controller::updateLookupInput,
+            label = if (modeLabel == null) "设备二维码链接 / 二维码内容" else "设备编码（$modeLabel）",
+            placeholder = if (modeLabel == null) "粘贴胖乖设备二维码链接" else "请输入 $modeLabel 对应的设备编码",
+            singleLine = false,
+            isError = ui.lookupInputError.isNotBlank() || device.lookupError.isNotBlank(),
+            leadingIcon = { Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = p.textDim) },
+        )
+        Spacer(Modifier.height(t.spacing.sm))
+
+        GlassButton(
+            text = if (device.lookupBusy) "查询中…" else "查询设备",
+            onClick = { controller.lookup() },
+            enabled = !device.lookupBusy && ui.lookupInput.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(Modifier.height(t.spacing.xs))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = t.spacing.touch)
+                .clip(RoundedCornerShape(t.spacing.sm))
+                .clickable(onClick = onToggleAdvanced),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("手动输入设备编码（高级）", color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                imageVector = if (advancedOpen) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (advancedOpen) "收起高级输入" else "展开高级输入",
+                tint = p.accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+
+        if (advancedOpen) {
+            Text(
+                "选择设备字段后，在上方输入框填写对应的原始编码。不确定时保持「自动识别」，粘贴完整二维码链接即可。",
+                color = p.textDim,
+                fontSize = t.type.caption,
+                lineHeight = 18.sp,
+            )
+            Spacer(Modifier.height(t.spacing.sm))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
+            ) {
+                PillChip(
+                    text = "自动识别",
+                    selected = mode == null,
+                    onClick = { controller.setLookupMode(null) },
+                )
+                PangguaiClient.SCAN_KEYS.forEach { key ->
+                    PillChip(
+                        text = if (key == "goodsId") "商品 ID" else key,
+                        selected = mode == key,
+                        onClick = { controller.setLookupMode(key) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(t.spacing.xs))
+        }
+
         Spacer(Modifier.height(t.spacing.sm))
         Text(
-            "自动识别读取二维码中的设备参数；手动输入时请先选择对应字段。",
+            "自动识别读取二维码中的设备参数；手动输入时请先选择对应字段。切换字段或修改编码会取消正在进行的查询并清空旧结果。",
             color = p.textDim,
             fontSize = t.type.caption,
             lineHeight = 18.sp,
@@ -534,7 +843,200 @@ private fun PangguaiScanCard(
 }
 
 @Composable
-private fun PangguaiScanSummary(scan: PangguaiScan, lookupKey: String) {
+private fun PangguaiOutlineButton(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = t.spacing.touch),
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, p.line),
+        contentPadding = PaddingValues(horizontal = t.spacing.sm),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.Transparent,
+            contentColor = p.accent,
+            disabledContentColor = p.textDim,
+        ),
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+// ---------------- 收藏设备 ----------------
+
+@Composable
+private fun PangguaiFavoritesCard(
+    ui: PangguaiUiState,
+    onLookup: (PangguaiFavorite) -> Unit,
+    onRename: (PangguaiFavorite) -> Unit,
+    onDelete: (PangguaiFavorite) -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    PtuCard(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
+        ) {
+            Icon(Icons.Outlined.StarBorder, contentDescription = null, tint = p.accent, modifier = Modifier.size(20.dp))
+            Text("收藏设备", color = p.text, fontSize = t.type.section, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (ui.favorites.isNotEmpty()) {
+                PtuStatusBadge("${ui.favorites.size} 台", tint = p.accent, containerColor = p.accentSoft)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "仅保存在本机，按胖乖账号隔离；不保存完整二维码链接。点击收藏的设备即可重新查询。",
+            color = p.textDim,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        when {
+            ui.favoritesLoading -> {
+                LoadingState("正在读取本机收藏…")
+            }
+            ui.favorites.isEmpty() -> {
+                Spacer(Modifier.height(t.spacing.sm))
+                Text(
+                    "还没有收藏设备。成功识别设备后，可在结果卡片里点击「收藏设备」，也可以给设备起个好记的名字。",
+                    color = p.textDim,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            }
+            else -> {
+                Spacer(Modifier.height(t.spacing.xs))
+                ui.favorites.forEachIndexed { index, favorite ->
+                    if (index > 0) GlassDivider(Modifier.padding(horizontal = t.spacing.xs))
+                    PangguaiFavoriteRow(favorite, onLookup, onRename, onDelete)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PangguaiFavoriteRow(
+    favorite: PangguaiFavorite,
+    onLookup: (PangguaiFavorite) -> Unit,
+    onRename: (PangguaiFavorite) -> Unit,
+    onDelete: (PangguaiFavorite) -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = t.spacing.touch)
+            .clip(RoundedCornerShape(t.radii.medium))
+            .clickable { onLookup(favorite) }
+            .padding(vertical = t.spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f).padding(start = t.spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                favorite.displayName,
+                color = p.text,
+                fontSize = t.type.body,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${keyLabel(favorite.key)} · ${PangguaiFavoriteRules.maskValue(favorite.value)}",
+                color = p.textDim,
+                fontSize = t.type.caption,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = { onRename(favorite) }) {
+            Icon(Icons.Outlined.Edit, contentDescription = "重命名 ${favorite.displayName}", tint = p.textDim)
+        }
+        IconButton(onClick = { onDelete(favorite) }) {
+            Icon(Icons.Outlined.DeleteOutline, contentDescription = "删除 ${favorite.displayName}", tint = p.danger)
+        }
+    }
+}
+
+@Composable
+private fun PangguaiFavoriteNameDialog(
+    title: String,
+    initial: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    var name by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(t.radii.sheet),
+        containerColor = p.surface,
+        titleContentColor = p.text,
+        textContentColor = p.textDim,
+        title = { Text(title, color = p.text) },
+        text = {
+            Column {
+                Text(
+                    "给设备起个好记的名字（可选）。留空会使用默认名称：字段类型与脱敏后的设备编码。最多 ${PangguaiFavoriteRules.MAX_NAME_LENGTH} 个字符。",
+                    color = p.textDim,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+                Spacer(Modifier.height(t.spacing.sm))
+                PtuTextField(
+                    value = name,
+                    onValueChange = { name = it.take(PangguaiFavoriteRules.MAX_NAME_LENGTH) },
+                    label = "收藏名称（可选）",
+                    placeholder = "例如：三号楼洗衣机",
+                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null, tint = p.textDim) },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name) },
+                modifier = Modifier.heightIn(min = t.spacing.touch),
+            ) {
+                Text(confirmLabel, color = p.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = t.spacing.touch),
+            ) {
+                Text("取消", color = p.textDim)
+            }
+        },
+    )
+}
+
+// ---------------- 设备查询结果 ----------------
+
+@Composable
+private fun PangguaiScanSummary(
+    scan: PangguaiScan,
+    lookupKey: String,
+    favorite: PangguaiFavorite?,
+    onAddFavorite: () -> Unit,
+    onRemoveFavorite: () -> Unit,
+) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     PtuCard(Modifier.fillMaxWidth()) {
@@ -563,7 +1065,7 @@ private fun PangguaiScanSummary(scan: PangguaiScan, lookupKey: String) {
             }
         }
         Spacer(Modifier.height(t.spacing.sm))
-        InfoRow(Icons.Outlined.Tag, "识别方式：${if (lookupKey == "goodsId") "商品 ID" else lookupKey}")
+        InfoRow(Icons.Outlined.Tag, "识别方式：${keyLabel(lookupKey)}")
         if (scan.categoryCode.isNotBlank()) {
             InfoRow(Icons.Outlined.Sell, "品类编码：${scan.categoryCode}")
         }
@@ -572,6 +1074,168 @@ private fun PangguaiScanSummary(scan: PangguaiScan, lookupKey: String) {
         }
         if (scan.shopCanReserve) {
             InfoRow(Icons.Outlined.EventAvailable, "该门店支持预约")
+        }
+        Spacer(Modifier.height(t.spacing.sm))
+        GlassDivider()
+        Spacer(Modifier.height(t.spacing.sm))
+        if (favorite != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
+            ) {
+                PtuStatusBadge(
+                    "已收藏",
+                    tint = p.accent,
+                    containerColor = p.accentSoft,
+                    icon = Icons.Outlined.Star,
+                )
+                Text(
+                    favorite.displayName,
+                    color = p.textDim,
+                    fontSize = t.type.caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onRemoveFavorite,
+                    modifier = Modifier.heightIn(min = t.spacing.touch),
+                ) {
+                    Text("取消收藏", color = p.danger, fontSize = 13.sp)
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
+            ) {
+                Text(
+                    "下次可直接从本机收藏重新查询",
+                    color = p.textDim,
+                    fontSize = t.type.caption,
+                    modifier = Modifier.weight(1f),
+                )
+                PangguaiOutlineButton(
+                    text = "收藏设备",
+                    icon = Icons.Outlined.StarBorder,
+                    onClick = onAddFavorite,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PangguaiDetailsSection(
+    status: PangguaiLoadStatus,
+    goods: PangguaiGoods?,
+    error: String,
+    onRetry: () -> Unit,
+) {
+    if (status == PangguaiLoadStatus.IDLE) return
+    val t = PtuTheme.tokens
+    val p = PtuTheme.palette
+    Column(Modifier.fillMaxWidth()) {
+        SectionLabel("设备详情")
+        when (status) {
+            PangguaiLoadStatus.LOADING -> PtuCard(Modifier.fillMaxWidth()) {
+                LoadingState("正在读取设备详情…")
+            }
+            PangguaiLoadStatus.ERROR -> PtuCard(Modifier.fillMaxWidth()) {
+                ErrorState(
+                    title = "设备详情读取失败",
+                    message = error.ifBlank { "服务暂时不可用，请稍后重试" },
+                    onRetry = onRetry,
+                    retryLabel = "重试详情",
+                )
+            }
+            PangguaiLoadStatus.LOADED -> if (goods == null) {
+                PtuCard(Modifier.fillMaxWidth()) {
+                    Text("接口未返回设备详情。", color = p.textDim, fontSize = 13.sp)
+                }
+            } else {
+                PangguaiGoodsCard(goods)
+                val announcement = remember(goods.announcementContent) {
+                    announcementText(goods.announcementContent)
+                }
+                if (announcement.isNotBlank()) {
+                    Spacer(Modifier.height(t.spacing.md))
+                    PangguaiAnnouncement(announcement)
+                }
+            }
+            PangguaiLoadStatus.IDLE -> Unit
+        }
+    }
+}
+
+@Composable
+private fun PangguaiAttachmentsSection(
+    status: PangguaiLoadStatus,
+    items: List<PangguaiAttachItem>,
+    error: String,
+    onRetry: () -> Unit,
+) {
+    if (status == PangguaiLoadStatus.IDLE) return
+    val p = PtuTheme.palette
+    Column(Modifier.fillMaxWidth()) {
+        SectionLabel("可选附加项")
+        when (status) {
+            PangguaiLoadStatus.LOADING -> PtuCard(Modifier.fillMaxWidth()) {
+                LoadingState("正在读取可选附加项…")
+            }
+            PangguaiLoadStatus.ERROR -> PtuCard(Modifier.fillMaxWidth()) {
+                ErrorState(
+                    title = "附加项读取失败",
+                    message = error.ifBlank { "服务暂时不可用，请稍后重试" },
+                    onRetry = onRetry,
+                    retryLabel = "重试附加项",
+                )
+            }
+            PangguaiLoadStatus.LOADED -> if (items.isEmpty()) {
+                PtuCard(Modifier.fillMaxWidth()) {
+                    Text("接口未返回可选附加项。", color = p.textDim, fontSize = 13.sp)
+                }
+            } else {
+                PangguaiAttachments(items)
+            }
+            PangguaiLoadStatus.IDLE -> Unit
+        }
+    }
+}
+
+@Composable
+private fun PangguaiReservesSection(
+    status: PangguaiLoadStatus,
+    items: List<PangguaiReserve>,
+    error: String,
+    onRetry: () -> Unit,
+) {
+    if (status == PangguaiLoadStatus.IDLE) return
+    val p = PtuTheme.palette
+    Column(Modifier.fillMaxWidth()) {
+        SectionLabel("可预约服务")
+        when (status) {
+            PangguaiLoadStatus.LOADING -> PtuCard(Modifier.fillMaxWidth()) {
+                LoadingState("正在读取可预约服务…")
+            }
+            PangguaiLoadStatus.ERROR -> PtuCard(Modifier.fillMaxWidth()) {
+                ErrorState(
+                    title = "可预约服务读取失败",
+                    message = error.ifBlank { "服务暂时不可用，请稍后重试" },
+                    onRetry = onRetry,
+                    retryLabel = "重试预约服务",
+                )
+            }
+            PangguaiLoadStatus.LOADED -> if (items.isEmpty()) {
+                PtuCard(Modifier.fillMaxWidth()) {
+                    Text("接口未返回可预约服务。", color = p.textDim, fontSize = 13.sp)
+                }
+            } else {
+                PangguaiReserves(items)
+            }
+            PangguaiLoadStatus.IDLE -> Unit
         }
     }
 }
@@ -590,8 +1254,6 @@ private fun PangguaiGoodsCard(goods: PangguaiGoods) {
         if (goods.isBluetooth == 1) add(Icons.Outlined.Bluetooth to "蓝牙设备")
         if (goods.serviceTelephone.isNotBlank()) add(Icons.Outlined.Phone to "客服电话：${goods.serviceTelephone}")
     }
-    SectionLabel("设备详情")
-    Spacer(Modifier.height(t.spacing.xs))
     PtuCard(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -661,8 +1323,6 @@ private fun PangguaiAnnouncement(text: String) {
 private fun PangguaiAttachments(items: List<PangguaiAttachItem>) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
-    SectionLabel("可选附加项")
-    Spacer(Modifier.height(t.spacing.xs))
     PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
         items.forEachIndexed { index, item ->
             if (index > 0) GlassDivider(Modifier.padding(horizontal = t.spacing.lg))
@@ -694,8 +1354,6 @@ private fun PangguaiAttachments(items: List<PangguaiAttachItem>) {
 private fun PangguaiReserves(items: List<PangguaiReserve>) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
-    SectionLabel("可预约服务")
-    Spacer(Modifier.height(t.spacing.xs))
     PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
         items.forEachIndexed { index, item ->
             if (index > 0) GlassDivider(Modifier.padding(horizontal = t.spacing.lg))
@@ -729,6 +1387,8 @@ private fun PangguaiReserves(items: List<PangguaiReserve>) {
     }
 }
 
+// ---------------- 小组件与工具函数 ----------------
+
 @Composable
 private fun InlineNotice(text: String, tint: Color, background: Color, icon: ImageVector) {
     val t = PtuTheme.tokens
@@ -745,6 +1405,8 @@ private fun InlineNotice(text: String, tint: Color, background: Color, icon: Ima
         Text(text, color = tint, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.weight(1f))
     }
 }
+
+private fun keyLabel(key: String): String = if (key == "goodsId") "商品 ID" else key
 
 private fun formatYuan(raw: String): String {
     val value = raw.trim()
@@ -766,6 +1428,25 @@ private fun announcementText(raw: String): String = raw
     .replace("&#39;", "'")
     .replace(Regex("\\n{3,}"), "\n\n")
     .trim()
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
+
+private fun openAppSettings(context: Context) {
+    runCatching {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+}
 
 private fun decodeQrImage(context: Context, uri: Uri): String? = runCatching {
     val resolver = context.contentResolver

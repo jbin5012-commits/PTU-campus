@@ -111,10 +111,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** 图书馆（馆藏检索 + 空间预约）面板；会话 token 独立加密保存，状态不落盘。 */
-    val library = LibraryController(app)
+    val library = LibraryController(app, viewModelScope)
 
     /** 胖乖生活：短信登录与设备资料只读查询，会话 token 独立加密保存。 */
-    val pangguai = PangguaiController(app)
+    val pangguai = PangguaiController(app, viewModelScope)
 
     val lib get() = library.library
     val opac get() = library.opac
@@ -147,13 +147,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun set(transform: (AppData) -> AppData) {
-        val next = transform(data)
-        val widgetsDirty = widgetsFingerprint(next) != widgetsFingerprint(data)
+        val previous = data
+        val next = transform(previous)
+        // 相同的快照不重复序列化 / 落盘；例如连点同一个主题或重复保存相同设置。
+        if (next == previous) return
+        val widgetsDirty = widgetsFingerprint(next) != widgetsFingerprint(previous)
         data = next
         dataRevision++
         repo.save(next)
         // 只有课程 / 学期这类小组件真正展示的数据变化才重绘桌面小组件；改头像、昵称、皮肤不再连累它。
-        if (widgetsDirty) runCatching { Widgets.updateAll(getApplication()) }
+        // 位图渲染与 JSON 读取放到 IO 线程，不阻塞当前界面操作。
+        if (widgetsDirty) refreshWidgetsAsync()
+    }
+
+    /** 小组件重绘是派生展示，不应占用主线程；失败不影响页面数据。 */
+    private fun refreshWidgetsAsync() {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) { runCatching { Widgets.updateAll(app) } }
     }
 
     /** 小组件渲染只读取这些字段：课程列表与学期起止。 */
@@ -532,6 +542,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var syncingAll by mutableStateOf(false)
         private set
+    /** 短时间多次数据变更只跑最后一次提醒重排。 */
+    private var reminderJob: Job? = null
 
     /** 立即在后台线程跑一次全量同步（学习通 / 教务 / 完美校园），完成后从磁盘重载数据。 */
     fun backgroundSyncNow(silent: Boolean = false) {
@@ -546,7 +558,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (rev != dataRevision) return@launch
                 val changed = widgetsFingerprint(loaded) != widgetsFingerprint(data)
                 data = loaded
-                if (changed) runCatching { Widgets.updateAll(app) }
+                if (changed) refreshWidgetsAsync()
                 syncStamp = System.currentTimeMillis()
                 val done = res.filter { it.message != "未登录，跳过" && it.message != "未绑定水电账号，跳过" }
                 if (!silent && done.isNotEmpty()) {
@@ -579,7 +591,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (rev != dataRevision) return@launch
                 val changed = widgetsFingerprint(loaded) != widgetsFingerprint(data)
                 data = loaded
-                if (changed) runCatching { Widgets.updateAll(app) }
+                if (changed) refreshWidgetsAsync()
                 syncStamp = System.currentTimeMillis()
                 note("实时同步已开启：学习通 / 教务 / 水电 / 快递按周期自动刷新")
             }
@@ -603,7 +615,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val old = data
             data = loaded
             if (widgetsFingerprint(data) != widgetsFingerprint(old)) {
-                runCatching { Widgets.updateAll(getApplication()) }
+                refreshWidgetsAsync()
             }
             syncStamp = System.currentTimeMillis()
         }
@@ -614,6 +626,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        pangguai.onCleared()
+        library.onCleared()
         RealtimeState.removeListener(realtimeListener)
         super.onCleared()
     }
@@ -1465,7 +1479,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun rescheduleReminders() {
-        runCatching { ReminderScheduler.rescheduleAll(getApplication()) }
+        val app = getApplication<Application>()
+        // 整库读取与 AlarmManager 重排移到 IO；用单个 Job 合并短时间内连续触发的重排。
+        reminderJob?.cancel()
+        reminderJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching { ReminderScheduler.rescheduleAll(app) }
+        }
     }
 
     /** 导出当前全部本地数据（JSON，与磁盘格式一致，含加密后的校园网密码）。 */
@@ -1477,7 +1496,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         data = parsed
         dataRevision++
         repo.save(parsed)
-        runCatching { Widgets.updateAll(getApplication()) }
+        refreshWidgetsAsync()
         runCatching { CampusNetService.sync(getApplication(), parsed.net) }
         rescheduleReminders()
         return true
@@ -1488,7 +1507,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.reset()
         data = repo.load()
         dataRevision++
-        runCatching { Widgets.updateAll(getApplication()) }
+        refreshWidgetsAsync()
         runCatching { CampusNetService.stop(getApplication()) }
         runCatching { JwClient.open(getApplication()).logout() }
         rescheduleReminders()

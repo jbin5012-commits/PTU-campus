@@ -26,17 +26,22 @@ enum class WidgetKind { TODAY, DAILY, WEEK, TOMORROW, NEXT }
 object Widgets {
     fun updateAll(context: Context) {
         val mgr = AppWidgetManager.getInstance(context) ?: return
+        // 同一次刷新里多个小组件共用一份快照，避免每个实例都重新解析整库 JSON。
+        var snapshot: AppData? = null
         pairs().forEach { (cls, kind) ->
             val ids = mgr.getAppWidgetIds(ComponentName(context, cls))
-            ids.forEach { id -> updateOne(context, mgr, id, kind) }
+            ids.forEach { id ->
+                val data = snapshot ?: Repository(context).load().also { snapshot = it }
+                updateOne(context, mgr, id, kind, data)
+            }
         }
     }
 
-    fun updateOne(context: Context, mgr: AppWidgetManager, id: Int, kind: WidgetKind) {
+    fun updateOne(context: Context, mgr: AppWidgetManager, id: Int, kind: WidgetKind, data: AppData? = null) {
         val opts = mgr.getAppWidgetOptions(id)
         val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250).coerceIn(110, 600)
         val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, if (kind == WidgetKind.NEXT) 110 else 250).coerceIn(110, 600)
-        val bmp = WidgetRenderer.render(context, kind, wDp, hDp)
+        val bmp = WidgetRenderer.render(context, kind, wDp, hDp, data)
         val rv = RemoteViews(context.packageName, R.layout.widget_image)
         rv.setImageViewBitmap(R.id.widget_image, bmp)
         rv.setOnClickPendingIntent(R.id.widget_image, launch(context, kind))
@@ -93,7 +98,11 @@ object Widgets {
 abstract class BaseWidgetProvider : AppWidgetProvider() {
     abstract val kind: WidgetKind
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        appWidgetIds.forEach { id -> Widgets.updateOne(context, appWidgetManager, id, kind) }
+        var snapshot: AppData? = null
+        appWidgetIds.forEach { id ->
+            val data = snapshot ?: Repository(context).load().also { snapshot = it }
+            Widgets.updateOne(context, appWidgetManager, id, kind, data)
+        }
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: android.os.Bundle) {
@@ -105,7 +114,11 @@ abstract class BaseWidgetProvider : AppWidgetProvider() {
         if (intent.action == Widgets.ACTION_REFRESH) {
             val mgr = AppWidgetManager.getInstance(context) ?: return
             val ids = mgr.getAppWidgetIds(ComponentName(context, this::class.java))
-            ids.forEach { Widgets.updateOne(context, mgr, it, kind) }
+            var snapshot: AppData? = null
+            ids.forEach { id ->
+                val data = snapshot ?: Repository(context).load().also { snapshot = it }
+                Widgets.updateOne(context, mgr, id, kind, data)
+            }
         }
     }
 }
@@ -131,14 +144,14 @@ object WidgetRenderer {
         0xFF881337.toInt(), 0xFF0E4A5A.toInt(), 0xFF312E81.toInt(), 0xFF7C2D12.toInt(),
     )
 
-    fun render(ctx: Context, kind: WidgetKind, widthDp: Int, heightDp: Int): Bitmap {
+    fun render(ctx: Context, kind: WidgetKind, widthDp: Int, heightDp: Int, preloaded: AppData? = null): Bitmap {
         val d = ctx.resources.displayMetrics.density
         val w = max(1, (widthDp * d).toInt())
         val h = max(1, (heightDp * d).toInt())
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(0xFFFFFFFF.toInt())
-        val data = Repository(ctx).load()
+        val data = preloaded ?: Repository(ctx).load()
         val s = d
         when (kind) {
             WidgetKind.TODAY -> drawToday(c, data, w, h, s)

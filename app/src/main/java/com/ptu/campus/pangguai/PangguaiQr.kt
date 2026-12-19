@@ -13,9 +13,10 @@ object PangguaiQr {
     fun parse(raw: String): PangguaiTarget? {
         val text = raw.trim()
         if (text.isEmpty() || text.length > MAX_INPUT) return null
+        val withoutFragment = text.substringBefore('#')
         val query = when {
-            '?' in text -> text.substringAfter('?').substringBefore('#')
-            '=' in text -> text.substringBefore('#')
+            '?' in withoutFragment -> withoutFragment.substringAfter('?')
+            '=' in withoutFragment -> withoutFragment
             else -> return null
         }
         val params = linkedMapOf<String, String>()

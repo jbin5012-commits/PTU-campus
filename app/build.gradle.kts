@@ -31,8 +31,9 @@ android {
         minSdk = 26
         targetSdk = 35
         // CI 用运行编号递增，保证每次发布都能升级安装。
-        versionCode = (providers.gradleProperty("versionCode").orNull ?: "121").toInt()
-        versionName = providers.gradleProperty("versionName").orNull ?: "1.6.1"
+        // 1.6.1 的 GitHub Actions 正式包是 123（100 + run_number），本地默认值需高于它才能覆盖升级。
+        versionCode = (providers.gradleProperty("versionCode").orNull ?: "124").toInt()
+        versionName = providers.gradleProperty("versionName").orNull ?: "1.6.2"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -96,6 +97,11 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.zxing:core:3.5.3")
+    // 胖乖生活设备二维码：应用内相机预览 + 分析（不跳系统相机）。
+    implementation("androidx.camera:camera-core:1.3.4")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
     // 手机端 L2 加密身份认证（与校园网登录页同方法）。
     implementation("org.bouncycastle:bcprov-jdk18on:1.77")
     debugImplementation("androidx.compose.ui:ui-tooling")

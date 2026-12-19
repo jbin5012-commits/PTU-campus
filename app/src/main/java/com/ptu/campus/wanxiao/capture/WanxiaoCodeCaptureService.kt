@@ -154,6 +154,7 @@ class WanxiaoCodeCaptureService : AccessibilityService() {
             keyguardManager?.isKeyguardLocked != true
 
     private fun pollOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (screenshotInFlight) return
         val executor = worker ?: return
         screenshotInFlight = true
@@ -180,6 +181,7 @@ class WanxiaoCodeCaptureService : AccessibilityService() {
     }
 
     private fun handleScreenshot(screenshot: ScreenshotResult) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         var hardwareBuffer: HardwareBuffer? = null
         var hardwareBitmap: Bitmap? = null
         var softwareBitmap: Bitmap? = null

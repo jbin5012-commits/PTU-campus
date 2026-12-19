@@ -7,7 +7,6 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.ptu.campus.net.LibBusySlot
@@ -89,8 +88,7 @@ data class OpacUiState(
 )
 
 /** 图书馆相关动作：统一处理后台线程、错误和 401。状态不落盘，仅挂在进程内。 */
-class LibraryController(private val app: Application) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+class LibraryController(private val app: Application, private val scope: CoroutineScope) {
 
     var library by mutableStateOf(LibraryUiState())
         private set
@@ -107,6 +105,13 @@ class LibraryController(private val app: Application) {
         if (token.isNotBlank()) {
             library = library.copy(loggedIn = true, user = LibUser(id = "", name = LibtopClient.savedUser(app)))
         }
+    }
+
+    /** 与 ViewModel 同步销毁：页面关闭后不再接收会话校验 / 检索 / 预约列表的迟到结果。 */
+    fun onCleared() {
+        opacJob?.cancel()
+        busyJob?.cancel()
+        spacesJob?.cancel()
     }
 
     // ---------------- 登录态 ----------------

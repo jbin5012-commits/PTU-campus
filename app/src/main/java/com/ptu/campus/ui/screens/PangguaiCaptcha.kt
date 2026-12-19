@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,8 +26,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -53,6 +56,7 @@ internal fun PangguaiCaptchaOverlay(
     onClose: () -> Unit,
     onError: () -> Unit,
     onCancel: () -> Unit,
+    onReload: () -> Unit = {},
 ) {
     val p = PtuTheme.palette
     val context = LocalContext.current
@@ -61,7 +65,10 @@ internal fun PangguaiCaptchaOverlay(
     val latestOnVerify = rememberUpdatedState(onVerify)
     val latestOnClose = rememberUpdatedState(onClose)
     val latestOnError = rememberUpdatedState(onError)
-    val latestOnUnavailable = rememberUpdatedState(onError)
+    val latestOnReload = rememberUpdatedState(onReload)
+    // 12s 只是“加载是否超时”的界面判断，关掉覆盖层才真正销毁 WebView。
+    var timedOut by remember { mutableStateOf(false) }
+    LaunchedEffect(ready) { if (ready) timedOut = false }
 
     val webView = remember(context) {
         WebView(context).apply {
@@ -90,7 +97,7 @@ internal fun PangguaiCaptchaOverlay(
                     request: WebResourceRequest?,
                     error: WebResourceError?,
                 ) {
-                    if (request?.isForMainFrame == true) latestOnUnavailable.value()
+                    if (request?.isForMainFrame == true) latestOnError.value()
                 }
             }
         }
@@ -137,7 +144,7 @@ internal fun PangguaiCaptchaOverlay(
 
     LaunchedEffect(webView) {
         delay(12_000)
-        if (!latestReady.value) latestOnUnavailable.value()
+        if (!latestReady.value) timedOut = true
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f))) {
@@ -150,14 +157,34 @@ internal fun PangguaiCaptchaOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(28.dp),
-                            color = p.accent,
-                            strokeWidth = 3.dp,
-                        )
-                        Text("正在加载安全验证，请稍后手动拖动滑块…", color = p.text, fontSize = 15.sp, textAlign = TextAlign.Center)
-                        TextButton(onClick = onCancel) {
-                            Text("取消", color = p.textDim)
+                        if (timedOut) {
+                            Text(
+                                "安全验证加载超时",
+                                color = p.text,
+                                fontSize = 15.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                "请检查网络连接后重新加载；也可以取消后稍再获取验证码。",
+                                color = p.textDim,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                color = p.accent,
+                                strokeWidth = 3.dp,
+                            )
+                            Text("正在加载安全验证，请稍后手动拖动滑块…", color = p.text, fontSize = 15.sp, textAlign = TextAlign.Center)
+                        }
+                        Row(horizontalArrangement = Arrangement.Center) {
+                            TextButton(onClick = { latestOnReload.value() }) {
+                                Text("重新加载", color = p.accent)
+                            }
+                            TextButton(onClick = onCancel) {
+                                Text("取消", color = p.textDim)
+                            }
                         }
                     }
                 }

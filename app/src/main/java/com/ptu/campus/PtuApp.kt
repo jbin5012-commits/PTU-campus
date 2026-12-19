@@ -22,6 +22,7 @@ import com.ptu.campus.sync.RealtimeSyncService
 import com.ptu.campus.util.CrashLog
 import com.ptu.campus.widget.Widgets
 import com.ptu.campus.wanxiao.qr.WanxiaoAutoManager
+import kotlin.concurrent.thread
 
 class PtuApp : Application() {
     override fun onCreate() {
@@ -38,19 +39,24 @@ class PtuApp : Application() {
                 manufacturer = android.os.Build.MANUFACTURER,
             ),
         )
-        Widgets.updateAll(this)
-        ReminderScheduler.rescheduleAll(this)
-        // 自动同步：按设置的间隔（默认 2 小时）周期同步学习通 / 正方教务 / 完美校园；仅在有网且电量不低时跑
-        runCatching { SyncScheduler.schedule(this) }
-        // 实时同步：用户打开过开关则恢复前台轮询服务
-        runCatching { RealtimeSyncService.sync(this) }
-        // 已开启自动认证/后台守护的，进程拉起后恢复前台守护（系统限制后台启动时静默失败，回到 App 保存配置即恢复）
-        runCatching { CampusNetService.sync(this, repository.load().net) }
-        // 今日校园自动查寝：初始化状态存储，并按持久化开关恢复前台调度服务
+        // 今日校园自动查寝：界面会立即读取其状态，初始化仍留在主线程；两个服务恢复只做轻量绑定。
         runCatching { CpdailyManager.init(this) }
         runCatching { CpdailyAutoService.sync(this) }
         // 完美校园：恢复用户本人独立账号的加密会话与可选前台续期
         runCatching { WanxiaoAutoManager.init(this) }
+        // 冷启动只保留 UI 首帧必需任务。桌面小组件重绘、本地提醒重排、后台同步调度、
+        // 守护服务恢复和整库读取都放到单线程后台顺序执行，避免在 Application.onCreate 阻塞首帧。
+        val app = this
+        thread(start = true, isDaemon = true, name = "ptu-startup") {
+            runCatching { Widgets.updateAll(app) }
+            runCatching { ReminderScheduler.rescheduleAll(app) }
+            // 自动同步：按设置的间隔（默认 2 小时）周期同步学习通 / 正方教务 / 完美校园；仅在有网且电量不低时跑
+            runCatching { SyncScheduler.schedule(app) }
+            // 实时同步：用户打开过开关则恢复前台轮询服务
+            runCatching { RealtimeSyncService.sync(app) }
+            // 已开启自动认证/后台守护的，进程拉起后恢复前台守护（系统限制后台启动时静默失败，回到 App 保存配置即恢复）
+            runCatching { CampusNetService.sync(app, repository.load().net) }
+        }
     }
 
     companion object {
