@@ -24,7 +24,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Configure Android SDK
         uses: ./.github/actions/android-sdk
       - uses: gradle/actions/setup-gradle@v4
@@ -54,7 +53,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Configure Android SDK
         uses: ./.github/actions/android-sdk
       - uses: gradle/actions/setup-gradle@v4
@@ -97,7 +95,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Configure Android SDK
         uses: ./.github/actions/android-sdk
       - uses: gradle/actions/setup-gradle@v4

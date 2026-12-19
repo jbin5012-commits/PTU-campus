@@ -49,7 +49,6 @@ jobs:
 
       # Gradle configures the Android target of :shared even for the iOS tasks,
       # so a usable Android SDK is required here too.
-      - uses: android-actions/setup-android@v3
       - name: Configure Android SDK
         uses: ./.github/actions/android-sdk
 
@@ -104,7 +103,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
       - name: Configure Android SDK
         uses: ./.github/actions/android-sdk
 
