@@ -24,12 +24,17 @@ data class PangguaiDeviceSnapshot(
     val reservesStatus: PangguaiLoadStatus = PangguaiLoadStatus.IDLE,
     val reserves: List<PangguaiReserve> = emptyList(),
     val reservesError: String = "",
+    val statusStatus: PangguaiLoadStatus = PangguaiLoadStatus.IDLE,
+    val health: PangguaiHealth? = null,
+    val lastOrder: PangguaiLastOrder? = null,
+    val statusError: String = "",
 ) {
     val isBusy: Boolean
         get() = lookupBusy ||
             detailsStatus == PangguaiLoadStatus.LOADING ||
             attachmentsStatus == PangguaiLoadStatus.LOADING ||
-            reservesStatus == PangguaiLoadStatus.LOADING
+            reservesStatus == PangguaiLoadStatus.LOADING ||
+            statusStatus == PangguaiLoadStatus.LOADING
 }
 
 /**
@@ -50,10 +55,12 @@ internal class PangguaiDeviceQuery(
     private var detailsToken = 0L
     private var attachmentsToken = 0L
     private var reservesToken = 0L
+    private var statusToken = 0L
     private var scanJob: Job? = null
     private var detailsJob: Job? = null
     private var attachmentsJob: Job? = null
     private var reservesJob: Job? = null
+    private var statusJob: Job? = null
 
     var snapshot: PangguaiDeviceSnapshot = PangguaiDeviceSnapshot()
         private set
@@ -92,12 +99,17 @@ internal class PangguaiDeviceQuery(
                             reservesStatus = PangguaiLoadStatus.LOADING,
                             reserves = emptyList(),
                             reservesError = "",
+                            statusStatus = PangguaiLoadStatus.LOADING,
+                            health = null,
+                            lastOrder = null,
+                            statusError = "",
                         ),
                     )
-                    // 三个请求只依赖扫码拿到的设备 id，彼此独立，全部并行；详情先到先显示。
+                    // 四个请求只依赖扫码拿到的设备 id，彼此独立，全部并行；详情先到先显示。
                     launchDetails(queryGeneration, id)
                     launchAttachments(queryGeneration, id)
                     launchReserves(queryGeneration, id)
+                    launchStatus(queryGeneration, id)
                 }
                 is PangguaiResult.Err -> handleFailure(queryGeneration, result.unauthorized) {
                     publish(snapshot.copy(lookupBusy = false, lookupError = result.message))
@@ -125,6 +137,13 @@ internal class PangguaiDeviceQuery(
         if (snapshot.reservesStatus == PangguaiLoadStatus.LOADING || !snapshot.hasCurrentQuery()) return
         publish(snapshot.copy(reservesStatus = PangguaiLoadStatus.LOADING, reservesError = ""))
         launchReserves(generation, id)
+    }
+
+    fun retryStatus() {
+        val id = snapshot.scan?.id ?: return
+        if (snapshot.statusStatus == PangguaiLoadStatus.LOADING || !snapshot.hasCurrentQuery()) return
+        publish(snapshot.copy(statusStatus = PangguaiLoadStatus.LOADING, statusError = ""))
+        launchStatus(generation, id)
     }
 
     private fun PangguaiDeviceSnapshot.hasCurrentQuery(): Boolean =
@@ -211,6 +230,50 @@ internal class PangguaiDeviceQuery(
         }
     }
 
+    /**
+     * 设备状态：先查健康检查，再尽力补一条上次使用记录。
+     *
+     * 健康检查是这一节的主结论，失败就整节失败；上次订单只是补充信息，
+     * 它单独失败时不覆盖已经拿到的健康结论，避免「查不到历史」把「设备正常」也一起吞掉。
+     */
+    private fun launchStatus(queryGeneration: Long, id: String) {
+        val token = ++statusToken
+        statusJob?.cancel()
+        statusJob = scope.launch {
+            val healthResult = read { api.deviceHealth(id) }
+            if (queryGeneration != generation || token != statusToken) return@launch
+            if (healthResult is PangguaiResult.Err) {
+                handleFailure(queryGeneration, healthResult.unauthorized) {
+                    publish(
+                        snapshot.copy(
+                            statusStatus = PangguaiLoadStatus.ERROR,
+                            health = null,
+                            lastOrder = null,
+                            statusError = healthResult.message,
+                        ),
+                    )
+                }
+                return@launch
+            }
+            val health = (healthResult as PangguaiResult.Ok).value
+            publish(
+                snapshot.copy(
+                    statusStatus = PangguaiLoadStatus.LOADED,
+                    health = health,
+                    statusError = "",
+                ),
+            )
+            val orderResult = read { api.deviceLastOrder(id) }
+            if (queryGeneration != generation || token != statusToken) return@launch
+            if (orderResult is PangguaiResult.Ok) {
+                val order = orderResult.value
+                if (order.orderNo.isNotBlank()) {
+                    publish(snapshot.copy(lastOrder = order))
+                }
+            }
+        }
+    }
+
     private inline fun handleFailure(
         queryGeneration: Long,
         unauthorized: Boolean,
@@ -258,12 +321,15 @@ internal class PangguaiDeviceQuery(
         detailsToken++
         attachmentsToken++
         reservesToken++
+        statusToken++
         detailsJob?.cancel()
         attachmentsJob?.cancel()
         reservesJob?.cancel()
+        statusJob?.cancel()
         detailsJob = null
         attachmentsJob = null
         reservesJob = null
+        statusJob = null
     }
 
     private fun publish(next: PangguaiDeviceSnapshot) {

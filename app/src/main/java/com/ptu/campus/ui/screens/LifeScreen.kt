@@ -83,7 +83,7 @@ private val CORE_LIFE_ENTRIES = listOf(
     LifeEntry("express", "快递物流", "单号追踪与驿站状态", Icons.Outlined.LocalShipping, Route.Express, LifeAccent.PINK),
     LifeEntry("rooms", "空教室", "按时段查空闲教室", Icons.Outlined.MeetingRoom, Route.Rooms, LifeAccent.TEAL),
     LifeEntry("campusnet", "校园网", "自动认证与后台守护", Icons.Outlined.Wifi, Route.CampusNet, LifeAccent.BLUE),
-    LifeEntry("cpdaily", "今日校园", "自动查寝与日常考勤", Icons.Outlined.FactCheck, Route.Cpdaily, LifeAccent.PINK),
+    LifeEntry("cpdaily", "今日校园", "查寝时段提醒与考勤记录", Icons.Outlined.FactCheck, Route.Cpdaily, LifeAccent.PINK),
     LifeEntry("perfectcampus", "完美校园", "宿舍水电与热水账单", Icons.Outlined.WaterDrop, Route.PerfectCampus, LifeAccent.AMBER),
     LifeEntry("pangguai", "胖乖生活", "扫码查看饮水与洗烘设备", Icons.Outlined.LocalLaundryService, Route.Pangguai, LifeAccent.TEAL),
     LifeEntry("identity", "校园身份码", "门禁通行与校园身份凭证", Icons.Outlined.Badge, Route.Identity, LifeAccent.TEAL),

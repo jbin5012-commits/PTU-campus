@@ -1,5 +1,7 @@
 package com.ptu.campus.net
 
+import com.ptu.campus.util.HttpClients
+
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -78,14 +80,14 @@ class JwClient private constructor(private val ctx: Context) {
 
     private val jar = JwCookies.get(ctx)
 
-    private val client = OkHttpClient.Builder()
+    private val client = HttpClients.builder()
         .cookieJar(jar)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(40, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private val portalClient = OkHttpClient.Builder()
+    private val portalClient = HttpClients.builder()
         .cookieJar(MemoryCookieJar())
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)

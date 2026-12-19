@@ -86,6 +86,10 @@ class PangguaiController(
             client.deviceAttachments(goodsId)
 
         override suspend fun deviceReserves(goodsId: String) = client.deviceReserves(goodsId)
+
+        override suspend fun deviceHealth(goodsId: String) = client.deviceHealth(goodsId)
+
+        override suspend fun deviceLastOrder(goodsId: String) = client.deviceLastOrder(goodsId)
     }
 
     /** 当前已登录手机号（只驻留内存，用于收藏隔离与过期后预填；退出时清空）。 */
@@ -576,6 +580,10 @@ class PangguaiController(
 
     fun retryReserves() {
         if (ui.loggedIn) query.retryReserves()
+    }
+
+    fun retryStatus() {
+        if (ui.loggedIn) query.retryStatus()
     }
 
     // ---------------- 本机收藏（按账号隔离） ----------------

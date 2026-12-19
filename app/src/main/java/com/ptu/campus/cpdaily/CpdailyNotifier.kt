@@ -19,8 +19,8 @@ object CpdailyNotifier {
         runCatching {
             val nm = app.getSystemService(NotificationManager::class.java) ?: return
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                val ch = NotificationChannel(RESULT_CHANNEL, "今日校园查寝结果", NotificationManager.IMPORTANCE_HIGH)
-                ch.description = "自动签到成功或失败时的提醒"
+                val ch = NotificationChannel(RESULT_CHANNEL, "今日校园查寝提醒", NotificationManager.IMPORTANCE_HIGH)
+                ch.description = "查寝时段提醒，以及签到成功或失败时的通知"
                 nm.createNotificationChannel(ch)
             }
             val intent = Intent(app, MainActivity::class.java).apply {

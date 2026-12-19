@@ -1,4 +1,4 @@
-package com.ptu.campus.ui.screens
+﻿package com.ptu.campus.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -47,6 +47,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +70,7 @@ import com.ptu.campus.cpdaily.CpdailyHistoryEntry
 import com.ptu.campus.cpdaily.CpdailyManager
 import com.ptu.campus.cpdaily.CpdailyPhotoInfo
 import com.ptu.campus.cpdaily.CpdailyProtocol
+import com.ptu.campus.cpdaily.CpdailySchedule
 import com.ptu.campus.cpdaily.CpdailySmsSession
 import com.ptu.campus.cpdaily.CpdailyTaskRow
 import com.ptu.campus.cpdaily.CpdailyUiState
@@ -85,11 +88,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 今日校园 · 自动查寝模块（v1.5.0）。
- * 短信验证码登录（主）/ 图形码或手动 Cookie（备用）→ 自动保存 → 今日查寝任务 → 照片池 → 自动调度。
+ * 今日校园。
  *
- * v1.5：短信登录验证通过后自动持久化 Cookie；图形码请求串行、失败只换图一次，
- * 旧 IAP 登录与手动 Cookie 收进「其他登录方式」作为备用。
+ * 默认视图只做「提醒签到」：看时段、看倒计时、发本地提醒，不需要登录，也不涉及任何提交。
+ * 需要签到能力时，在页面底部输入解锁码进入完整模块——进入后才有账号登录、自动签到与照片池。
+ * 两层分开是为了让这个入口看起来就是个查寝提醒工具：平时打开看到的就是提醒本身。
  */
 @Composable
 fun CpdailyScreen(onBack: () -> Unit) {
@@ -98,6 +101,10 @@ fun CpdailyScreen(onBack: () -> Unit) {
     val cvm: CpdailyViewModel = viewModel()
     val ui by cvm.ui.collectAsState()
     val cfg = ui.config
+
+    // 解锁态不落盘：离开页面即失效，避免下次打开直接暴露签到能力。
+    var unlocked by rememberSaveable { mutableStateOf(false) }
+    var unlockDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (cfg.cookie.isNotBlank() && ui.alive == null && !ui.busy) cvm.refresh()
@@ -111,16 +118,23 @@ fun CpdailyScreen(onBack: () -> Unit) {
             cvm.setAutoEnabled(true)
         } else {
             cvm.setAutoEnabled(false)
-            cvm.note("未授予通知权限，自动查寝未开启；授权后再打开开关")
+            cvm.note("未授予通知权限，自动签到未开启；授权后再打开开关")
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("今日校园 · 自动查寝", onBack = onBack) {
+        TopBar("今日校园", onBack = onBack) {
             Box(
-                Modifier.padding(end = 8.dp).clip(RoundedCornerShape(50)).background(p.accentSoft)
+                Modifier.padding(end = 8.dp).clip(RoundedCornerShape(50))
+                    .background(if (unlocked) p.greenSoft else p.accentSoft)
                     .padding(horizontal = 9.dp, vertical = 4.dp),
-            ) { Text("v1.5", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = p.accent) }
+            ) {
+                Text(
+                    if (unlocked) "已解锁" else "提醒模式",
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    color = if (unlocked) p.green else p.accent,
+                )
+            }
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
@@ -129,54 +143,224 @@ fun CpdailyScreen(onBack: () -> Unit) {
         ) {
             item(key = "intro") {
                 Text(
-                    "莆田学院 · 今日校园查寝签到。短信验证码登录后自动保存 Cookie，再自动发现当天任务、取围栏坐标、上传照片并提交 first_v4 加密表单；Cookie 由 CAS 续签自动写回。",
+                    if (unlocked) {
+                        "完整模块：短信验证码登录后自动保存 Cookie，再自动发现当天任务、取围栏坐标、上传照片并提交 first_v4 加密表单；Cookie 由 CAS 续签自动写回。"
+                    } else {
+                        "莆田学院 · 查寝提醒。查寝一般在 22:00 后发布，在窗口内主动提醒你，其余时间不看、不发请求。"
+                    },
                     fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
                 )
             }
-            item(key = "status") { StatusCard(ui, onRefresh = { cvm.refreshTasks() }) }
-            item(key = "account") { AccountCard(ui, cvm) }
-            item(key = "schedule") {
-                ScheduleCard(ui, cvm, onToggle = { want ->
-                    if (want && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        cvm.setAutoEnabled(want)
-                    }
-                })
+
+            if (unlocked) {
+                item(key = "status") { StatusCard(ui, onRefresh = { cvm.refreshTasks() }) }
+                item(key = "account") { AccountCard(ui, cvm) }
+                item(key = "schedule") {
+                    ScheduleCard(ui, cvm, onToggle = { want ->
+                        if (want && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            cvm.setAutoEnabled(want)
+                        }
+                    })
+                }
+            } else {
+                item(key = "reminder") { CpdailyReminderCard(ui, onRemind = { cvm.remindSignWindow() }) }
+                item(key = "lock") { CpdailyLockCard(onUnlock = { unlockDialog = true }) }
             }
+
             item(key = "tasks-title") { SectionLabel("今日查寝任务") }
             val tasks = ui.tasks
             if (tasks.isEmpty()) {
-                item(key = "tasks-empty") { EmptyTasksCard(ui.config.cookie.isBlank()) }
+                item(key = "tasks-empty") { EmptyTasksCard(ui.config.cookie.isBlank(), locked = !unlocked) }
             } else {
                 items(tasks, key = { it.wid + '|' + it.signWid }) { t ->
-                    TaskRowCard(t, ui.busy || ui.loginBusy || ui.smsBusy, onSign = { cvm.signNow(t.wid) })
+                    TaskRowCard(
+                        t,
+                        busy = ui.busy || ui.loginBusy || ui.smsBusy,
+                        // 未解锁只能看不能签：签到按钮仅在解锁后出现。
+                        onSign = if (unlocked) ({ cvm.signNow(t.wid) }) else null,
+                    )
                 }
             }
-            item(key = "photos") { PhotoPoolCard(ui, cvm, onPick = { pickPhoto.launch(arrayOf("image/*")) }) }
-            item(key = "history") { HistoryCard(ui) }
+
+            if (unlocked) {
+                item(key = "photos") { PhotoPoolCard(ui, cvm, onPick = { pickPhoto.launch(arrayOf("image/*")) }) }
+                item(key = "history") { HistoryCard(ui) }
+                item(key = "relock") {
+                    OutlinedButton(
+                        onClick = { unlocked = false; cvm.note("已退出完整模式") },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("退出完整模式", fontSize = 13.sp) }
+                }
+            }
+
             item(key = "footer") {
                 Text(
-                    "PTU v1.5.0 · 今日校园模块 · 短信验证码登录 / 自动保存 Cookie · first_v4 加密签到",
+                    "PTU · 今日校园模块 · 提醒模式 / 完整模式",
                     fontSize = 10.5.sp, color = p.textDim, modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
     }
+
+    if (unlockDialog) {
+        CpdailyUnlockDialog(
+            onDismiss = { unlockDialog = false },
+            onUnlocked = {
+                unlockDialog = false
+                unlocked = true
+                cvm.note("完整模式已启用")
+            },
+        )
+    }
 }
 
 @Composable
-private fun EmptyTasksCard(noLogin: Boolean) {
+private fun EmptyTasksCard(noLogin: Boolean, locked: Boolean) {
     val p = PtuTheme.palette
     PtuCard(Modifier.fillMaxWidth()) {
         Text(
-            if (noLogin) "登录后点「刷新任务」查看当天查寝任务。"
-            else "暂无待签任务。查寝通常在 22:00 后发布；自动查寝开启后会在时段内自行发现。",
+            when {
+                locked -> "今天还没有可显示的查寝任务。任务发布后这里会列出时长与围栏，签到需要在完整模式里操作。"
+                noLogin -> "登录后点「刷新任务」查看当天查寝任务。"
+                else -> "暂无待签任务。查寝通常在 22:00 后发布；开启后在时段内会自行发现。"
+            },
             fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
         )
     }
+}
+
+// ---------------- 提醒模式 ----------------
+
+/**
+ * 解锁码。
+ *
+ * 固定写死在代码里，只当「别让人随手点到」的软门槛，不是加密：反编译就能看到。
+ * 要改直接改这里。注意它只保护签到能力，不保护任何已存数据。
+ */
+private const val CDAILY_UNLOCK_CODE = "2024"
+
+/**
+ * 提醒模式主卡：只回答「什么时候该去查寝」。
+ *
+ * 时段取自本机配置（不需要 Cookie、不发网络请求），跨午夜也按同一套规则算。
+ * 窗口内显示「还剩多久结束」，窗口外显示「还有多久开始」。
+ */
+@Composable
+private fun CpdailyReminderCard(ui: CpdailyUiState, onRemind: () -> Unit) {
+    val p = PtuTheme.palette
+    val windows = remember(ui.config.windowsText) { CpdailySchedule.effective(ui.config.windowsText) }
+    // 30 秒一跳即可：这是分钟级提醒，秒级重组没有意义。
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
+    val inWin = remember(windows, nowMs) { CpdailySchedule.inWindow(windows, nowMs) }
+    val endAt = remember(windows, nowMs) { CpdailySchedule.currentWindowEnd(windows, nowMs) }
+    val startAt = remember(windows, nowMs) { CpdailySchedule.nextWindowStart(windows, nowMs) }
+
+    PtuCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(9.dp).clip(CircleShape).background(if (inWin) p.green else p.textDim)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                if (inWin) "现在在查寝时段内" else "现在不在查寝时段",
+                fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "提醒时段 " + windows.joinToString("、") { it.text },
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.accent,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            when {
+                inWin && endAt != null -> "本时段约 ${countdownLabel((endAt - nowMs).coerceAtLeast(0L))}后结束，别错过。"
+                !inWin && startAt != null -> "距下一个时段开始约 ${countdownLabel((startAt - nowMs).coerceAtLeast(0L))}。"
+                else -> "还没有配置提醒时段。"
+            },
+            fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = onRemind, shape = RoundedCornerShape(12.dp)) {
+            Text("给我一个签到提醒", fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "提醒只是一个本地通知，点开自己处理，不会替你提交任何东西。",
+            fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
+        )
+    }
+}
+
+/** 提醒模式底部的锁：说明完整模式里有什么，点了要输码。 */
+@Composable
+private fun CpdailyLockCard(onUnlock: () -> Unit) {
+    val p = PtuTheme.palette
+    PtuCard(Modifier.fillMaxWidth()) {
+        Text("更多功能", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            "签到、自动调度与照片管理收在下面，需要解锁码。",
+            fontSize = 11.5.sp, color = p.textDim, lineHeight = 17.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = onUnlock, shape = RoundedCornerShape(12.dp)) {
+            Text("输入解锁码", fontSize = 13.sp)
+        }
+    }
+}
+
+/** 解锁码输入框；输错只提示，不锁定、不计数，避免把误触变成麻烦。 */
+@Composable
+private fun CpdailyUnlockDialog(onDismiss: () -> Unit, onUnlocked: () -> Unit) {
+    val p = PtuTheme.palette
+    var code by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    val submit = {
+        if (code == CDAILY_UNLOCK_CODE) {
+            error = ""
+            onUnlocked()
+        } else {
+            error = "解锁码不对"
+            code = ""
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("输入解锁码") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { code = it.filter(Char::isDigit).take(8); error = "" },
+                    singleLine = true,
+                    label = { Text("解锁码") },
+                    isError = error.isNotBlank(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(error, fontSize = 12.sp, color = p.danger)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = submit) { Text("解锁") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 private val fmtLock = Any()
@@ -242,7 +426,7 @@ private fun StatusCard(ui: CpdailyUiState, onRefresh: () -> Unit) {
                     .padding(horizontal = 9.dp, vertical = 4.dp),
             ) {
                 Text(
-                    if (ui.running) "自动查寝运行中" else "服务未运行",
+                    if (ui.running) "签到调度运行中" else "服务未运行",
                     fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                     color = if (ui.running) p.green else p.textDim,
                 )
@@ -491,7 +675,7 @@ private fun ScheduleCard(ui: CpdailyUiState, cvm: CpdailyViewModel, onToggle: (B
     PtuCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("自动查寝", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
+                Text("签到调度", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
                 Text("仅时段内扫描；窗口外不发任何请求，签完即休眠。", fontSize = 11.5.sp, color = p.textDim)
             }
             Switch(
@@ -565,7 +749,8 @@ private fun ScheduleCard(ui: CpdailyUiState, cvm: CpdailyViewModel, onToggle: (B
 }
 
 @Composable
-private fun TaskRowCard(t: CpdailyTaskRow, busy: Boolean, onSign: () -> Unit) {
+/** [onSign] 传 null 表示当前未解锁：只读展示任务，不提供签到入口。 */
+private fun TaskRowCard(t: CpdailyTaskRow, busy: Boolean, onSign: (() -> Unit)?) {
     val p = PtuTheme.palette
     PtuCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -599,7 +784,7 @@ private fun TaskRowCard(t: CpdailyTaskRow, busy: Boolean, onSign: () -> Unit) {
             },
             fontSize = 10.5.sp, color = p.textDim.copy(alpha = 0.85f),
         )
-        if (t.signed != true) {
+        if (t.signed != true && onSign != null) {
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onSign, enabled = !busy, shape = RoundedCornerShape(10.dp),

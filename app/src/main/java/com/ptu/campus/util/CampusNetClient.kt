@@ -24,7 +24,7 @@ object CampusNetClient {
     data class Captive(val captive: Boolean, val portalUrl: String = "", val via: String = "")
 
     /** 不跟随重定向的探测客户端：看 204 还是 302 Location。 */
-    private val noRedirect = OkHttpClient.Builder()
+    private val noRedirect = HttpClients.builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .followRedirects(false)
@@ -87,7 +87,7 @@ object CampusNetClient {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36 PTUCampus/1.0"
 
-    private val client = OkHttpClient.Builder()
+    private val client = HttpClients.builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .followRedirects(true)

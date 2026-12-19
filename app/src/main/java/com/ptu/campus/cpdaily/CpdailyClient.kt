@@ -1,5 +1,7 @@
 package com.ptu.campus.cpdaily
 
+import com.ptu.campus.util.HttpClients
+
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -26,7 +28,7 @@ class CpdailyClient(
     private val onCookie: (String) -> Unit = {},
 ) {
     private val timeoutSec = 20L
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = HttpClients.builder()
         .connectTimeout(timeoutSec, TimeUnit.SECONDS)
         .readTimeout(timeoutSec, TimeUnit.SECONDS)
         .writeTimeout(timeoutSec, TimeUnit.SECONDS)

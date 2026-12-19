@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
@@ -106,6 +107,9 @@ import com.ptu.campus.pangguai.PangguaiLoadStatus
 import com.ptu.campus.pangguai.PangguaiReserve
 import com.ptu.campus.pangguai.PangguaiScan
 import com.ptu.campus.pangguai.CameraGate
+import com.ptu.campus.pangguai.PangguaiHealth
+import com.ptu.campus.pangguai.PangguaiLastOrder
+import androidx.compose.material.icons.outlined.History
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.ErrorState
 import com.ptu.campus.ui.GlassButton
@@ -353,6 +357,15 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
                                     goods = device.goods,
                                     error = device.detailsError,
                                     onRetry = controller::retryDetails,
+                                )
+                            }
+                            item(key = "pangguai_status_${device.statusStatus.name}") {
+                                PangguaiStatusSection(
+                                    status = device.statusStatus,
+                                    health = device.health,
+                                    lastOrder = device.lastOrder,
+                                    error = device.statusError,
+                                    onRetry = controller::retryStatus,
                                 )
                             }
                             item(key = "pangguai_attachments_${device.attachmentsStatus.name}") {
@@ -1234,6 +1247,101 @@ private fun PangguaiReservesSection(
                 }
             } else {
                 PangguaiReserves(items)
+            }
+            PangguaiLoadStatus.IDLE -> Unit
+        }
+    }
+}
+
+/**
+ * 设备状态：健康检查 + 上次使用记录。
+ *
+ * 两个结论分开呈现——健康检查失败会让整节进入错误态并可重试，
+ * 上次订单只是补充信息，拿不到就整行不显示，不干扰「设备是否可用」这一判断。
+ */
+@Composable
+private fun PangguaiStatusSection(
+    status: PangguaiLoadStatus,
+    health: PangguaiHealth?,
+    lastOrder: PangguaiLastOrder?,
+    error: String,
+    onRetry: () -> Unit,
+) {
+    if (status == PangguaiLoadStatus.IDLE) return
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    Column(Modifier.fillMaxWidth()) {
+        SectionLabel("设备状态")
+        when (status) {
+            PangguaiLoadStatus.LOADING -> PtuCard(Modifier.fillMaxWidth()) {
+                LoadingState("正在检查设备状态…")
+            }
+            PangguaiLoadStatus.ERROR -> PtuCard(Modifier.fillMaxWidth()) {
+                ErrorState(
+                    title = "设备状态读取失败",
+                    message = error.ifBlank { "服务暂时不可用，请稍后重试" },
+                    onRetry = onRetry,
+                    retryLabel = "重试设备状态",
+                )
+            }
+            PangguaiLoadStatus.LOADED -> PtuCard(Modifier.fillMaxWidth()) {
+                val healthy = health?.healthy ?: true
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(9.dp).clip(CircleShape)
+                            .background(if (healthy) p.green else p.danger)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        if (healthy) "设备状态正常" else "设备当前不可用",
+                        color = p.text,
+                        fontSize = t.type.body,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        if (healthy) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = if (healthy) p.green else p.danger,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                val fault = health?.faultDesc.orEmpty()
+                if (!healthy && fault.isNotBlank()) {
+                    Spacer(Modifier.height(t.spacing.xs))
+                    InlineNotice(
+                        text = fault,
+                        tint = p.danger,
+                        background = p.dangerSoft,
+                        icon = Icons.Outlined.WarningAmber,
+                    )
+                }
+                if (lastOrder != null && lastOrder.orderNo.isNotBlank()) {
+                    Spacer(Modifier.height(t.spacing.sm))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Outlined.History,
+                            contentDescription = null,
+                            tint = p.textDim,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "上次使用订单 ${lastOrder.orderNo}",
+                            color = p.textDim,
+                            fontSize = t.type.caption,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(t.spacing.xs))
+                Text(
+                    "健康检查只反映胖乖服务端此刻的判断，机器被他人占用时仍可能显示正常。",
+                    color = p.textDim,
+                    fontSize = t.type.caption,
+                    lineHeight = 16.sp,
+                )
             }
             PangguaiLoadStatus.IDLE -> Unit
         }

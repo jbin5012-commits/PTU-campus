@@ -1,5 +1,7 @@
 package com.ptu.campus.wanxiao.qr
 
+import com.ptu.campus.util.HttpClients
+
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -246,7 +248,7 @@ object WanxiaoTsmProtocol {
 
 private class WanxiaoTsmOkHttpTransport : WanxiaoTsmTransport {
     private val json = "application/json; charset=utf-8".toMediaType()
-    private val http = OkHttpClient.Builder()
+    private val http = HttpClients.builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)

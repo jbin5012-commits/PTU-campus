@@ -1,4 +1,4 @@
-package com.ptu.campus.cpdaily
+﻿package com.ptu.campus.cpdaily
 
 import android.content.Context
 import android.net.Uri
@@ -42,7 +42,7 @@ data class CpdailySnapshot(
 )
 
 /**
- * 今日校园自动查寝模块的大脑（进程内单例）。
+ * 今日校园模块的大脑（进程内单例）。
  * - 凭据：Keystore 加密密码；cookie 支持 IAP 密码登录或手动导入，服务端续签自动落盘
  * - 任务：当天任务 → 详情 → 围栏坐标 → 照片池 LRU → first_v4 加密提交
  * - 调度：时段内轮询、窗口前预热（只读）、失败分类退避、签完即休眠、窗口结束记录漏签
@@ -85,7 +85,7 @@ object CpdailyManager {
             config = cfg,
             history = st.history.reversed(),
             photos = photoInfos(cfg),
-            statusText = if (cfg.autoEnabled) "自动查寝已开启，等待服务启动" else "自动查寝未开启",
+            statusText = if (cfg.autoEnabled) "签到调度已开启，等待服务启动" else "签到调度未开启",
         )
         initialized = true
     }
@@ -104,7 +104,7 @@ object CpdailyManager {
             s.copy(
                 running = running,
                 phase = if (running) s.phase else "idle",
-                statusText = if (!running && !s.config.autoEnabled) "自动查寝未开启" else s.statusText,
+                statusText = if (!running && !s.config.autoEnabled) "签到调度未开启" else s.statusText,
             )
         }
     }
@@ -118,6 +118,33 @@ object CpdailyManager {
         ensure()
         _ui.update { it.copy(message = text) }
     }
+
+    /**
+     * 提醒模式：发一条本地签到提醒。
+     *
+     * 与签到链路完全无关——不读 Cookie、不建客户端、不发请求，
+     * 只是把「现在该去查寝了」变成一条通知。所以未登录也能用。
+     */
+    fun remindSignWindow() {
+        ensure()
+        val cfg = store.config()
+        val wins = CpdailySchedule.effective(cfg.windowsText)
+        val now = System.currentTimeMillis()
+        val inWin = CpdailySchedule.inWindow(wins, now)
+        val text = if (inWin) {
+            "当前在签到时段内，记得去今日校园完成查寝签到。"
+        } else {
+            val next = CpdailySchedule.nextWindowStart(wins, now)
+            "签到时段 " + wins.joinToString("、") { it.text } +
+                if (next != null) "，下一次开始于 " + formatClock(next) else ""
+        }
+        CpdailyNotifier.result(app, "查寝提醒", text)
+        note("已发出查寝提醒")
+    }
+
+    private fun formatClock(ms: Long): String = runCatching {
+        java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(ms))
+    }.getOrDefault("")
 
     // ------------------------------------------------------------------ 配置 / 凭据
     fun saveAccount(username: String, password: String, userId: String) {
@@ -187,7 +214,7 @@ object CpdailyManager {
         _ui.update {
             it.copy(
                 config = cfg,
-                statusText = if (enabled) "正在启动自动查寝服务…" else "自动查寝未开启",
+                statusText = if (enabled) "正在启动签到服务…" else "签到调度未开启",
                 phase = if (enabled) it.phase else "idle",
             )
         }
@@ -975,7 +1002,7 @@ object CpdailyManager {
     }
 
     /**
-     * 自动查寝调度的一次推进，返回下一次醒来前等待的毫秒数。
+     * 签到调度的一次推进，返回下一次醒来前等待的毫秒数。
      * 对应 cpl_service._watch_loop：sleep / warm / scan / day_done / missed。
      */
     suspend fun autoTick(): Long {
@@ -1052,7 +1079,7 @@ object CpdailyManager {
             it.copy(
                 nextWakeAt = after + wait,
                 statusText = when (res.alive) {
-                    false -> "登录态失效，自动查寝已暂停提交，请在模块里重新登录"
+                    false -> "登录态失效，签到已暂停提交，请在模块里重新登录"
                     null -> "网络异常，$clock 重试"
                     else -> "$clock 已扫描：${res.msg} · ${wait / 1000} 秒后再查"
                 },

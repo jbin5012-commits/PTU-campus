@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 object TimetableImporter {
     data class Result(val courses: List<Course>, val errors: List<String>)
 
-    private val client = OkHttpClient.Builder()
+    private val client = HttpClients.builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()

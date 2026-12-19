@@ -1,5 +1,7 @@
 package com.ptu.campus.cpdaily
 
+import com.ptu.campus.util.HttpClients
+
 import okhttp3.Cookie
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -39,14 +41,14 @@ class CpdailySmsSession(
     /** 仅单测注入本地 HTTP 服务；生产必须走 https 的 [CpdailyConfig.campusHost]。 */
     private val campusBaseOverride: String? = null,
 ) {
-    private val mobileHttp = OkHttpClient.Builder()
+    private val mobileHttp = HttpClients.builder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
     private val campusJar = CpdailyCookieJar()
-    private val campusHttp = OkHttpClient.Builder()
+    private val campusHttp = HttpClients.builder()
         .cookieJar(campusJar)
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)

@@ -405,7 +405,12 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.About -> AboutScreen(vm, onBack, onOpenLicenses = { onOpen(Route.Licenses) })
         is Route.Agreement -> AgreementFullScreen(com.ptu.campus.ui.Agreement.ASSET_AGREEMENT, "用户协议", onBack)
         is Route.Privacy -> AgreementFullScreen(com.ptu.campus.ui.Agreement.ASSET_PRIVACY, "隐私政策", onBack)
-        is Route.WebLogin -> com.ptu.campus.ui.screens.WebLoginScreen(vm, route.kind, onBack, route.url)
+        // 智慧树有独立落地页（账号状态 + 已同步待办 + 退出），网页只作为它内部的一步打开。
+        is Route.WebLogin -> if (route.kind == com.ptu.campus.data.WebLoginKind.ZHIHUISHU) {
+            com.ptu.campus.ui.screens.ZhihuishuScreen(vm, onBack)
+        } else {
+            com.ptu.campus.ui.screens.WebLoginScreen(vm, route.kind, onBack, route.url)
+        }
         is Route.Tab -> Box(Modifier.fillMaxSize())
     }
 }

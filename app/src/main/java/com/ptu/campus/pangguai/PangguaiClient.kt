@@ -1,5 +1,7 @@
 package com.ptu.campus.pangguai
 
+import com.ptu.campus.util.HttpClients
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -29,6 +31,8 @@ internal interface PangguaiApi {
     suspend fun deviceDetails(goodsId: String): PangguaiResult<PangguaiGoods>
     suspend fun deviceAttachments(goodsId: String): PangguaiResult<List<PangguaiAttachItem>>
     suspend fun deviceReserves(goodsId: String): PangguaiResult<List<PangguaiReserve>>
+    suspend fun deviceHealth(goodsId: String): PangguaiResult<PangguaiHealth>
+    suspend fun deviceLastOrder(goodsId: String): PangguaiResult<PangguaiLastOrder>
 }
 
 /** 登录相关请求的取消接口；只有协程取消会终止 Call，不做任何业务失败自动重试。 */
@@ -118,6 +122,16 @@ class PangguaiClient(
             parseReserves(data)
         }
 
+    fun checkDeviceStatus(goodsId: String): PangguaiResult<PangguaiHealth> =
+        call("/trade/check_device_status", listOf("goodsId" to goodsId)) { data ->
+            (data as? JSONObject)?.toHealth()
+        }
+
+    fun lastOrder(goodsId: String): PangguaiResult<PangguaiLastOrder> =
+        call("/shower/goods/lastOrder", listOf("goodsId" to goodsId)) { data ->
+            (data as? JSONObject)?.toLastOrder()
+        }
+
     // ---------------- 可取消的设备只读查询（供页面生命周期使用） ----------------
 
     override suspend fun scanDevice(key: String, value: String): PangguaiResult<PangguaiScan> =
@@ -138,6 +152,16 @@ class PangguaiClient(
     override suspend fun deviceReserves(goodsId: String): PangguaiResult<List<PangguaiReserve>> =
         callAsync("/appointNew/canUseList", listOf("goodsId" to goodsId)) { data ->
             parseReserves(data)
+        }
+
+    override suspend fun deviceHealth(goodsId: String): PangguaiResult<PangguaiHealth> =
+        callAsync("/trade/check_device_status", listOf("goodsId" to goodsId)) { data ->
+            (data as? JSONObject)?.toHealth()
+        }
+
+    override suspend fun deviceLastOrder(goodsId: String): PangguaiResult<PangguaiLastOrder> =
+        callAsync("/shower/goods/lastOrder", listOf("goodsId" to goodsId)) { data ->
+            (data as? JSONObject)?.toLastOrder()
         }
 
     // ---------------- 签名与传输 ----------------
@@ -373,7 +397,7 @@ class PangguaiClient(
             return String(out)
         }
 
-        internal fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
+        internal fun defaultHttp(): OkHttpClient = HttpClients.builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -477,3 +501,25 @@ private fun JSONObject.toGoods(): PangguaiGoods? {
         serviceTelephone = text("serviceTelephone"),
     )
 }
+
+/**
+ * `/trade/check_device_status` 的 data 结构：`{health:boolean, faultDesc, msgId}`。
+ *
+ * 只要拿到 data 对象就算解析成功——`health` 缺省按 false 处理会让「正常」被误报成故障，
+ * 所以缺字段时按 true 处理，只用 faultDesc 是否为空区分「有故障说明」和「无额外信息」。
+ */
+private fun JSONObject.toHealth(): PangguaiHealth {
+    val healthy = if (has("health")) optBoolean("health", true) else true
+    return PangguaiHealth(
+        healthy = healthy,
+        faultDesc = text("faultDesc"),
+        msgId = text("msgId"),
+    )
+}
+
+/** `/shower/goods/lastOrder` 的 data 结构：`{lastGoodsId, lastGoodsName, lastOrderNo}`。 */
+private fun JSONObject.toLastOrder(): PangguaiLastOrder = PangguaiLastOrder(
+    orderNo = text("lastOrderNo"),
+    goodsId = text("lastGoodsId"),
+    goodsName = text("lastGoodsName"),
+)

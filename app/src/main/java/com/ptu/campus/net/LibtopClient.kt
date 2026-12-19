@@ -1,5 +1,7 @@
 package com.ptu.campus.net
 
+import com.ptu.campus.util.HttpClients
+
 import android.content.Context
 import android.content.SharedPreferences
 import com.ptu.campus.data.Crypto
@@ -216,7 +218,7 @@ class LibtopClient(
         private val JSON_MEDIA = "application/json;charset=UTF-8".toMediaType()
 
         private fun defaultHttp(): OkHttpClient =
-            OkHttpClient.Builder()
+            HttpClients.builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(20, TimeUnit.SECONDS)
                 .writeTimeout(20, TimeUnit.SECONDS)

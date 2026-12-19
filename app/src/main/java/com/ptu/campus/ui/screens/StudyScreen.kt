@@ -106,19 +106,37 @@ private data class StudyDestination(
     val icon: ImageVector,
     val route: Route,
     val highlightPink: Boolean = false,
+    val group: StudyGroup = StudyGroup.ACADEMIC,
 )
 
+/** 学习服务的分组。课程平台与教务分开，平台类（学习通 / 智慧树）排最前。 */
+private enum class StudyGroup(val label: String) {
+    PLATFORM("课程平台"),
+    ACADEMIC("教务与考务"),
+    TASK("待办与作业"),
+}
+
 private val STUDY_DESTINATIONS = listOf(
-    StudyDestination("chaoxing", "学习通", Icons.Outlined.MenuBook, Route.Chaoxing),
-    StudyDestination("zhihuishu", "智慧树", Icons.Outlined.Language, Route.WebLogin(com.ptu.campus.data.WebLoginKind.ZHIHUISHU)),
+    StudyDestination("chaoxing", "学习通", Icons.Outlined.MenuBook, Route.Chaoxing, group = StudyGroup.PLATFORM),
+    StudyDestination(
+        "zhihuishu", "智慧树", Icons.Outlined.Language,
+        Route.WebLogin(com.ptu.campus.data.WebLoginKind.ZHIHUISHU),
+        group = StudyGroup.PLATFORM,
+    ),
     StudyDestination("jw", "教务系统", Icons.Outlined.School, Route.Jw),
     StudyDestination("grades", "成绩查询", Icons.Outlined.Assessment, Route.Grades),
-    StudyDestination("todo", "统一待办", Icons.Outlined.TaskAlt, Route.Todo(), highlightPink = true),
-    StudyDestination("assignments", "全部作业", Icons.Outlined.Assignment, Route.Assignments),
     StudyDestination("exams", "考试安排", Icons.Outlined.EventNote, Route.Exams),
     StudyDestination("timetable", "课程表", Icons.Outlined.CalendarMonth, Route.Timetable),
     StudyDestination("rooms", "空教室", Icons.Outlined.MeetingRoom, Route.Rooms),
     StudyDestination("calendar", "校历周次", Icons.Outlined.DateRange, Route.Calendar),
+    StudyDestination(
+        "todo", "统一待办", Icons.Outlined.TaskAlt, Route.Todo(),
+        highlightPink = true, group = StudyGroup.TASK,
+    ),
+    StudyDestination(
+        "assignments", "全部作业", Icons.Outlined.Assignment, Route.Assignments,
+        group = StudyGroup.TASK,
+    ),
 )
 
 @Composable
@@ -253,10 +271,19 @@ fun StudyScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             Column(Modifier.padding(horizontal = t.spacing.page)) {
                 SectionLabel("学习服务")
                 Spacer(Modifier.height(t.spacing.xs))
-                StudyServicesGrid(
-                    destinations = STUDY_DESTINATIONS,
-                    onOpen = onOpen,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+                    StudyGroup.entries.forEach { group ->
+                        val items = STUDY_DESTINATIONS.filter { it.group == group }
+                        if (items.isEmpty()) return@forEach
+                        Text(
+                            group.label,
+                            fontSize = t.type.eyebrow,
+                            color = p.textDim,
+                            modifier = Modifier.padding(start = 2.dp),
+                        )
+                        StudyServicesGrid(destinations = items, onOpen = onOpen)
+                    }
+                }
             }
         }
     }

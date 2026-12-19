@@ -1,5 +1,7 @@
 package com.ptu.campus.net
 
+import com.ptu.campus.util.HttpClients
+
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -19,7 +21,7 @@ object WeatherClient {
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m" +
             "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=Asia%2FShanghai&forecast_days=3"
 
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = HttpClients.builder()
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
         .build()
 

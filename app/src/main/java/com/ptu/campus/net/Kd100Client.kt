@@ -1,5 +1,7 @@
 package com.ptu.campus.net
 
+import com.ptu.campus.util.HttpClients
+
 import android.content.Context
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -87,7 +89,7 @@ object Kd100Client {
         synchronized(this) {
             shared?.let { return it }
             val app = ctx.applicationContext
-            val c = OkHttpClient.Builder()
+            val c = HttpClients.builder()
                 .cookieJar(PersistentCookies(app))
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)

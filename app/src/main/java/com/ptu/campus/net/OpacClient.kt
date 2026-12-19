@@ -1,5 +1,7 @@
 package com.ptu.campus.net
 
+import com.ptu.campus.util.HttpClients
+
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -206,7 +208,7 @@ class OpacClient(
         private val JSON_MEDIA = "application/json;charset=UTF-8".toMediaType()
 
         private fun defaultHttp(): OkHttpClient =
-            OkHttpClient.Builder()
+            HttpClients.builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(25, TimeUnit.SECONDS)
                 .build()

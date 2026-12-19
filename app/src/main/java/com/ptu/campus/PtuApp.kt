@@ -1,4 +1,4 @@
-package com.ptu.campus
+﻿package com.ptu.campus
 
 import android.app.Application
 import androidx.compose.runtime.getValue
@@ -39,7 +39,7 @@ class PtuApp : Application() {
                 manufacturer = android.os.Build.MANUFACTURER,
             ),
         )
-        // 今日校园自动查寝：界面会立即读取其状态，初始化仍留在主线程；两个服务恢复只做轻量绑定。
+        // 今日校园：界面会立即读取其状态，初始化仍留在主线程；两个服务恢复只做轻量绑定。
         runCatching { CpdailyManager.init(this) }
         runCatching { CpdailyAutoService.sync(this) }
         // 完美校园：恢复用户本人独立账号的加密会话与可选前台续期

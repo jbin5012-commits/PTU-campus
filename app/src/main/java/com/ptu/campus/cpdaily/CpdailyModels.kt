@@ -1,4 +1,4 @@
-package com.ptu.campus.cpdaily
+﻿package com.ptu.campus.cpdaily
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -234,7 +234,7 @@ data class CpdailyUiState(
     val running: Boolean = false,
     val busy: Boolean = false,
     val phase: String = "idle",
-    val statusText: String = "自动查寝未开启",
+    val statusText: String = "签到调度未开启",
     val nextWakeAt: Long = 0L,
     val lastCheckAt: Long = 0L,
     val history: List<CpdailyHistoryEntry> = emptyList(),

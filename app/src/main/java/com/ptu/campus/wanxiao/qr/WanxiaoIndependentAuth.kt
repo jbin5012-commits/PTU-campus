@@ -1,5 +1,7 @@
 package com.ptu.campus.wanxiao.qr
 
+import com.ptu.campus.util.HttpClients
+
 import org.json.JSONObject
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
@@ -145,7 +147,7 @@ class WanxiaoIndependentAuth(private val client: OkHttpClient = defaultClient())
             JSONObject.quote(it.first) + ":" + JSONObject.quote(it.second)
         }
 
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultClient(): OkHttpClient = HttpClients.builder()
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS).callTimeout(35, TimeUnit.SECONDS).build()
     }

@@ -66,6 +66,11 @@ class CpdailyViewModel(app: Application) : AndroidViewModel(app) {
         CpdailyManager.setAutoEnabled(enabled)
     }
 
+    /** 提醒模式：发一条本地签到提醒。不登录、不请求、不提交。 */
+    fun remindSignWindow() {
+        CpdailyManager.remindSignWindow()
+    }
+
     fun refreshTasks() {
         viewModelScope.launch { CpdailyManager.refreshTasks() }
     }

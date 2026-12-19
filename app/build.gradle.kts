@@ -32,8 +32,8 @@ android {
         targetSdk = 35
         // CI 用运行编号递增，保证每次发布都能升级安装。
         // 1.6.1 的 GitHub Actions 正式包是 123（100 + run_number），本地默认值需高于它才能覆盖升级。
-        versionCode = (providers.gradleProperty("versionCode").orNull ?: "124").toInt()
-        versionName = providers.gradleProperty("versionName").orNull ?: "1.6.2"
+        versionCode = (providers.gradleProperty("versionCode").orNull ?: "126").toInt()
+        versionName = providers.gradleProperty("versionName").orNull ?: "1.6.4"
         vectorDrawables { useSupportLibrary = true }
     }
 

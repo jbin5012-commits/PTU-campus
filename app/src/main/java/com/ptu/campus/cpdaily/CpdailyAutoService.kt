@@ -1,4 +1,4 @@
-package com.ptu.campus.cpdaily
+﻿package com.ptu.campus.cpdaily
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -27,7 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * 今日校园自动查寝前台服务（specialUse）。
+ * 今日校园前台服务（specialUse）。
  * 常驻低优先级主题化通知；调度逻辑全在 CpdailyManager.autoTick：
  *   窗口外休眠（不请求）→ 窗口前预热只读 → 窗口内每 poll_inside 秒扫描并提交 → 签完即睡到下一窗口。
  */
@@ -66,7 +66,7 @@ class CpdailyAutoService : Service() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "自动查寝调度异常：${e.message}")
+                Log.w(TAG, "签到调度异常：${e.message}")
                 CpdailyManager.reportServiceError("调度异常：${e.message ?: e.javaClass.simpleName}")
                 30_000L
             }
@@ -80,14 +80,14 @@ class CpdailyAutoService : Service() {
     private fun updateNotification(text: String) {
         runCatching {
             getSystemService(NotificationManager::class.java)?.notify(
-                NOTIF_ID, buildNotification(this, text.ifBlank { "自动查寝运行中" }),
+                NOTIF_ID, buildNotification(this, text.ifBlank { "签到调度运行中" }),
             )
         }
     }
 
     private fun createChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        val ch = NotificationChannel(CHANNEL_ID, "今日校园自动查寝", NotificationManager.IMPORTANCE_LOW)
+        val ch = NotificationChannel(CHANNEL_ID, "今日校园", NotificationManager.IMPORTANCE_LOW)
         ch.description = "查寝时段内自动签到，常驻显示当前调度状态"
         ch.setShowBadge(false)
         nm.createNotificationChannel(ch)
@@ -117,7 +117,7 @@ class CpdailyAutoService : Service() {
             return NotifTheme.build(
                 ctx = ctx.applicationContext,
                 channelId = CHANNEL_ID,
-                title = "今日校园自动查寝",
+                title = "今日校园",
                 text = text,
                 bigText = text,
                 contentIntent = pi,
@@ -132,7 +132,7 @@ class CpdailyAutoService : Service() {
         fun start(ctx: Context) {
             val app = ctx.applicationContext
             runCatching { ContextCompat.startForegroundService(app, Intent(app, CpdailyAutoService::class.java)) }
-                .onFailure { Log.w(TAG, "自动查寝服务启动失败：${it.message}") }
+                .onFailure { Log.w(TAG, "签到服务启动失败：${it.message}") }
         }
 
         fun stop(ctx: Context) {
@@ -150,7 +150,7 @@ class CpdailyAutoService : Service() {
     }
 }
 
-/** 开机 / 应用更新后恢复自动查寝前台服务（开关状态持久化在配置里）。 */
+/** 开机 / 应用更新后恢复签到前台服务（开关状态持久化在配置里）。 */
 class CpdailyBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return

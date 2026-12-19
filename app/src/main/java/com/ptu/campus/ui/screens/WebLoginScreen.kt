@@ -660,7 +660,7 @@ private const val ZHS_COOKIE_URL = "https://onlineweb.zhihuishu.com/onlinestuden
  * 这里只看「有没有登录票据」，不校验有效性；票据过期时页面自己会退回登录页，
  * [detectZhsSession] 会在那时把状态纠正回来。
  */
-private fun hasZhsSession(): Boolean = runCatching {
+internal fun hasZhsSession(): Boolean = runCatching {
     val cookies = CookieManager.getInstance().getCookie(ZHS_COOKIE_URL).orEmpty()
     cookies.split(';').map { it.substringBefore('=').trim() }.any { it in ZHS_SESSION_COOKIES }
 }.getOrDefault(false)
@@ -672,14 +672,14 @@ private fun hasZhsSession(): Boolean = runCatching {
  * 或 CookieManager 里出现了票据。登录页转场时 URL 会短暂停在 passport，
  * 所以只在明确落在 onlineweb 时才置真，避免把成功判成失败。
  */
-private fun detectZhsSession(url: String): Boolean {
+internal fun detectZhsSession(url: String): Boolean {
     val landedOnPortal = url.contains("onlineweb.zhihuishu.com") &&
         !url.contains("/login", ignoreCase = true)
     return landedOnPortal || hasZhsSession()
 }
 
 /** 清除本机智慧树网页登录态，并同步清掉 WebView 内存里的会话与缓存凭据。 */
-private fun clearZhsSession() {
+internal fun clearZhsSession() {
     runCatching {
         val mgr = CookieManager.getInstance()
         mgr.getCookie(ZHS_COOKIE_URL).orEmpty()
@@ -692,8 +692,8 @@ private fun clearZhsSession() {
                 // host-only 与带点域两种写法都要删，否则残留的域 Cookie 会让退出失效。
                 mgr.setCookie(ZHS_COOKIE_URL, "$name=; Max-Age=0; path=/")
                 mgr.setCookie(ZHS_COOKIE_URL, "$name=; Max-Age=0; path=/; domain=.zhihuishu.com")
+                mgr.setCookie(ZHS_COOKIE_URL, "$name=; Max-Age=0; path=/; domain=passport.zhihuishu.com")
             }
         mgr.flush()
-        CookieManager.getInstance().removeAllCookies(null)
     }
 }

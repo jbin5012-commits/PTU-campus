@@ -121,6 +121,43 @@ class PangguaiClientTest {
     }
 
     @Test
+    fun checkDeviceStatus_reports_health_and_fault_text() {
+        server.enqueue(ok("""{"health":false,"faultDesc":"滤芯已到期","msgId":"m-1"}"""))
+        val result = client().checkDeviceStatus("g-1")
+        val health = (result as? PangguaiResult.Ok)?.value ?: error("health should succeed")
+        assertFalse(health.healthy)
+        assertEquals("滤芯已到期", health.faultDesc)
+        assertEquals("m-1", health.msgId)
+
+        val request = server.takeRequest()
+        assertEquals("/trade/check_device_status", request.path)
+        assertEquals("goodsId=g-1&token=tok_123", request.body.readUtf8())
+    }
+
+    @Test
+    fun checkDeviceStatus_without_health_field_stays_healthy() {
+        // 缺 health 字段时按健康处理：把「服务端没给结论」误报成故障比漏报更扰人。
+        server.enqueue(ok("""{"faultDesc":"","msgId":"m-2"}"""))
+        val result = client().checkDeviceStatus("g-2")
+        val health = (result as? PangguaiResult.Ok)?.value ?: error("health should succeed")
+        assertTrue(health.healthy)
+    }
+
+    @Test
+    fun lastOrder_parses_previous_order_fields() {
+        server.enqueue(ok("""{"lastOrderNo":"SO20241219001","lastGoodsId":"g-1","lastGoodsName":"东苑饮水机"}"""))
+        val result = client().lastOrder("g-1")
+        val order = (result as? PangguaiResult.Ok)?.value ?: error("lastOrder should succeed")
+        assertEquals("SO20241219001", order.orderNo)
+        assertEquals("g-1", order.goodsId)
+        assertEquals("东苑饮水机", order.goodsName)
+
+        val request = server.takeRequest()
+        assertEquals("/shower/goods/lastOrder", request.path)
+        assertEquals("goodsId=g-1&token=tok_123", request.body.readUtf8())
+    }
+
+    @Test
     fun login_uses_verify_code_without_auth_token_and_parses_forced_bind() {
         server.enqueue(ok("""{"token":"session-abc","newRegister":true,"forcedBind":true,"forcedBindToken":"bind"}"""))
         val result = client(token = "").login("13800138000", "123456")

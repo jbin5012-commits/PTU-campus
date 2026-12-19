@@ -1,5 +1,7 @@
 package com.ptu.campus.cpdaily
 
+import com.ptu.campus.util.HttpClients
+
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
@@ -77,14 +79,14 @@ class CpdailyLoginSession(
     private val tenantInfoUrl: String = TENANT_INFO,
 ) {
     private val jar = CpdailyCookieJar()
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = HttpClients.builder()
         .cookieJar(jar)
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
-    private val httpNoRedirect: OkHttpClient = OkHttpClient.Builder()
+    private val httpNoRedirect: OkHttpClient = HttpClients.builder()
         .cookieJar(jar)
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)

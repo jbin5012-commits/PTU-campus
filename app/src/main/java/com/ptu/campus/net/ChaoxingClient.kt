@@ -1,5 +1,7 @@
 package com.ptu.campus.net
 
+import com.ptu.campus.util.HttpClients
+
 import android.content.Context
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -11,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -50,7 +53,7 @@ class ChaoxingClient private constructor(context: Context) {
             store.all().filter { it.matches(url) }
     }
 
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = HttpClients.builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
@@ -60,8 +63,14 @@ class ChaoxingClient private constructor(context: Context) {
     /** 判断「是否被重定向到登录页」需要关掉自动跟随。 */
     private val manualHttp: OkHttpClient = http.newBuilder().followRedirects(false).build()
 
-    /** 并发拉取课程 / 作业 / 考试的线程池（OkHttp 连接池 + CookieStore 同步写均线程安全）。 */
-    private val pool = Executors.newFixedThreadPool(6) { r -> Thread(r, "cx-sync").apply { isDaemon = true } }
+    /**
+     * 并发拉取课程 / 作业 / 考试的线程池（OkHttp 连接池 + CookieStore 同步写均线程安全）。
+     *
+     * 原来是 `private val`：每次 `ChaoxingClient.open()` 都新建一个 6 线程池，而客户端本身是
+     * 一次同步用完即弃的，池却**从来没人 shutdown**——工作线程持有 executor 引用，池不会随客户端
+     * 被回收。定时同步每跑一次就多留几条 `cx-sync` 线程。改成进程内共享一个池，线程数封顶 6。
+     */
+    private val pool: ExecutorService get() = sharedPool
 
     // ---------------- 数据模型 ----------------
 
@@ -382,6 +391,11 @@ class ChaoxingClient private constructor(context: Context) {
         }
 
         fun open(context: Context): ChaoxingClient = ChaoxingClient(context)
+
+        /** 进程级共享，daemon 线程不阻塞退出；同步任务最多 6 个并发，两路同时同步也只占这 6 条。 */
+        private val sharedPool: ExecutorService = Executors.newFixedThreadPool(6) { r ->
+            Thread(r, "cx-sync").apply { isDaemon = true }
+        }
     }
 
     /** 作业截止时间本地缓存：SharedPreferences 存 JSON 对象 { "courseId|detailPath": dueAt }，上限 400 条。 */

@@ -1,5 +1,7 @@
 package com.ptu.campus.net
 
+import com.ptu.campus.util.HttpClients
+
 import android.content.Context
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,7 +26,7 @@ object AnnouncementChecker {
 
     const val FETCH_INTERVAL_MS: Long = 60L * 60 * 1000
 
-    private val http = OkHttpClient.Builder()
+    private val http = HttpClients.builder()
         .callTimeout(10, TimeUnit.SECONDS)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)

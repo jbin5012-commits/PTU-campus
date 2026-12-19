@@ -69,3 +69,27 @@ data class PangguaiReserve(
     val price: String,
     val needMinutes: String,
 )
+
+/**
+ * `/trade/check_device_status` 返回的设备健康检查结果。
+ *
+ * `health=false` 表示后端认为这台机器不可用，[faultDesc] 通常带具体故障描述；
+ * 接口不给额外信息时两个字段都可能为空，此时只能确认「健康」这一结论本身。
+ */
+data class PangguaiHealth(
+    val healthy: Boolean,
+    val faultDesc: String,
+    val msgId: String,
+)
+
+/**
+ * `/shower/goods/lastOrder` 返回的上一次使用记录。
+ *
+ * 只用于告诉用户「这台机器上次是谁在用/上次订单号」，不参与任何下单流程。
+ * 设备从未被使用过时接口可能返回空对象，此时 [orderNo] 为空。
+ */
+data class PangguaiLastOrder(
+    val orderNo: String,
+    val goodsId: String,
+    val goodsName: String,
+)

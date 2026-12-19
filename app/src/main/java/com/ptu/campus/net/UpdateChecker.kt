@@ -1,5 +1,7 @@
 package com.ptu.campus.net
 
+import com.ptu.campus.util.HttpClients
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -41,7 +43,7 @@ object UpdateChecker {
 
     const val AUTO_CHECK_INTERVAL_MS: Long = 30L * 60 * 1000
 
-    private val http = OkHttpClient.Builder()
+    private val http = HttpClients.builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)

@@ -5,6 +5,8 @@ import com.ptu.campus.pangguai.PangguaiAttachItem
 import com.ptu.campus.pangguai.PangguaiDeviceQuery
 import com.ptu.campus.pangguai.PangguaiDeviceSnapshot
 import com.ptu.campus.pangguai.PangguaiGoods
+import com.ptu.campus.pangguai.PangguaiHealth
+import com.ptu.campus.pangguai.PangguaiLastOrder
 import com.ptu.campus.pangguai.PangguaiLoadStatus
 import com.ptu.campus.pangguai.PangguaiReserve
 import com.ptu.campus.pangguai.PangguaiResult
@@ -79,6 +81,24 @@ class PangguaiDeviceQueryTest {
             reservesCalls += goodsId
             reservesJob = currentCoroutineContext()[Job]
             return reservesHandler?.invoke(goodsId) ?: reservesGate.await()
+        }
+
+        // 设备状态默认立即成功：它不参与本组测试要断言的时序，留 gate 会把已有用例全部拖住。
+        val healthCalls = mutableListOf<String>()
+        val lastOrderCalls = mutableListOf<String>()
+        var healthHandler: (suspend (String) -> PangguaiResult<PangguaiHealth>)? = null
+        var lastOrderHandler: (suspend (String) -> PangguaiResult<PangguaiLastOrder>)? = null
+
+        override suspend fun deviceHealth(goodsId: String): PangguaiResult<PangguaiHealth> {
+            healthCalls += goodsId
+            return healthHandler?.invoke(goodsId)
+                ?: PangguaiResult.Ok(PangguaiHealth(healthy = true, faultDesc = "", msgId = ""))
+        }
+
+        override suspend fun deviceLastOrder(goodsId: String): PangguaiResult<PangguaiLastOrder> {
+            lastOrderCalls += goodsId
+            return lastOrderHandler?.invoke(goodsId)
+                ?: PangguaiResult.Ok(PangguaiLastOrder(orderNo = "", goodsId = "", goodsName = ""))
         }
     }
 
@@ -685,5 +705,69 @@ class PangguaiDeviceQueryTest {
         assertEquals(attachments, recovered.attachments)
         assertEquals(reserves, recovered.reserves)
         assertFalse(recovered.isBusy)
+    }
+
+    // ------------------------------------------------------------------ 设备状态（健康检查 + 上次订单）
+
+    @Test
+    fun statusSection_publishesHealthAndLastOrder() = queryTest {
+        api.healthHandler = {
+            PangguaiResult.Ok(PangguaiHealth(healthy = false, faultDesc = "滤芯到期", msgId = "m-1"))
+        }
+        query.lookup(PangguaiTarget("NQT", "nqt-1"))
+        awaitUntil("scan 请求已发起") { api.scanCalls.size == 1 }
+        api.scanGate.complete(PangguaiResult.Ok(scanA))
+
+        val loaded = awaitSnapshot("设备状态已加载") {
+            it.statusStatus == PangguaiLoadStatus.LOADED
+        }
+        assertEquals(false, loaded.health?.healthy)
+        assertEquals("滤芯到期", loaded.health?.faultDesc)
+        assertEquals(listOf("goods-A"), api.healthCalls)
+        // 默认的上次订单为空字符串，表示「这台机器没有历史记录」，不应写成一条空记录。
+        assertNull(loaded.lastOrder)
+    }
+
+    @Test
+    fun statusSection_healthFailureMarksOnlyItsOwnSection() = queryTest {
+        api.healthHandler = { PangguaiResult.Err("健康检查服务不可用") }
+        query.lookup(PangguaiTarget("NQT", "nqt-1"))
+        awaitUntil("scan 请求已发起") { api.scanCalls.size == 1 }
+        api.scanGate.complete(PangguaiResult.Ok(scanA))
+
+        val failed = awaitSnapshot("设备状态失败") {
+            it.statusStatus == PangguaiLoadStatus.ERROR
+        }
+        assertEquals("健康检查服务不可用", failed.statusError)
+        assertNull(failed.health)
+        // 其它三个模块不受影响，仍各自独立加载。
+        assertEquals(PangguaiLoadStatus.LOADING, failed.detailsStatus)
+        assertEquals(PangguaiLoadStatus.LOADING, failed.attachmentsStatus)
+        assertEquals(PangguaiLoadStatus.LOADING, failed.reservesStatus)
+    }
+
+    @Test
+    fun statusSection_lastOrderFailureKeepsTheHealthConclusion() = queryTest {
+        api.lastOrderHandler = { PangguaiResult.Err("历史订单查询失败") }
+        query.lookup(PangguaiTarget("NQT", "nqt-1"))
+        awaitUntil("scan 请求已发起") { api.scanCalls.size == 1 }
+        api.scanGate.complete(PangguaiResult.Ok(scanA))
+
+        val loaded = awaitSnapshot("设备状态已加载") {
+            it.statusStatus == PangguaiLoadStatus.LOADED
+        }
+        awaitUntil("上次订单请求已发起") { api.lastOrderCalls.size == 1 }
+        assertEquals(PangguaiLoadStatus.LOADED, loaded.statusStatus)
+        assertEquals("", loaded.statusError)
+        assertNull(loaded.lastOrder)
+    }
+
+    @Test
+    fun scanSuccess_startsStatusRequestToo() = queryTest {
+        query.lookup(PangguaiTarget("NQT", "nqt-1"))
+        awaitUntil("scan 请求已发起") { api.scanCalls.size == 1 }
+        api.scanGate.complete(PangguaiResult.Ok(scanA))
+        awaitUntil("设备状态请求与其他三个一起发起") { api.healthCalls.size == 1 }
+        assertEquals(listOf("goods-A"), api.healthCalls)
     }
 }
