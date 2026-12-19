@@ -68,27 +68,39 @@ enum ServiceDestination: String, CaseIterable, Identifiable {
     /// missing view in a switch would fail the whole target compile.
     var isAvailable: Bool {
         switch self {
-        // The type reference only compiles while Features/Cpdaily is part of the
-        // app target; keeping it here makes a missing module a build error.
+        // Each type reference below only compiles while that module is part of
+        // the app target; keeping them here makes a missing module a build error
+        // instead of a silently empty tab.
+        case .jw: return JwService.self != nil
         case .cpdaily: return CpdailyService.self != nil
-        case .jw: return false
-        case .library: return false
-        case .wanxiao: return false
-        case .campusNet: return false
-        case .parcelTrack: return false
-        case .classroom: return false
+        case .library: return LibraryService.self != nil
+        case .wanxiao: return WanxiaoService.self != nil
+        case .campusNet: return CampusNetService.self != nil
+        case .parcelTrack: return ParcelTrackService.self != nil
+        case .classroom: return ClassroomEngine.self != nil
         }
     }
 
     /// Every service screen is pushed into an existing NavigationStack, so the
     /// hub only has to build the destination itself.
+    /// - Parameter timetableSink: lets 教务 write the fetched timetable into the
+    ///   local data store; `nil` keeps the sync in-memory only.
     @ViewBuilder
-    var destinationView: some View {
+    func destinationView(
+        timetableSink: ((String) -> (added: Int, errors: [String]))? = nil
+    ) -> some View {
         switch self {
+        case .jw:
+            JwView(timetableSink: timetableSink)
         case .cpdaily: CpdailyView()
-        default: ServiceUnavailableView(title: title)
+        case .library: LibraryView()
+        case .wanxiao: WanxiaoView()
+        case .campusNet: CampusNetView()
+        case .parcelTrack: ParcelTrackView()
+        case .classroom: ClassroomView()
         }
     }
+
 }
 
 /// Grid of service cards used from the "我的" tab.
@@ -96,6 +108,15 @@ struct ServicesHubView: View {
     @EnvironmentObject var store: AppStore
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    /// Bridge from the 教务 module to the shared local store, so a successful
+    /// 教务 sync can fill the timetable this app already renders.
+    private var timetableSink: (String) -> (added: Int, errors: [String]) {
+        { text in
+            let result = store.importTimetable(text)
+            return (added: result.added, errors: result.errors)
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -111,7 +132,7 @@ struct ServicesHubView: View {
                     ForEach(ServiceDestination.allCases) { item in
                         if item.isAvailable {
                             NavigationLink {
-                                item.destinationView
+                                item.destinationView(timetableSink: timetableSink)
                                     .navigationTitle(item.title)
                                     .navigationBarTitleDisplayMode(.inline)
                             } label: {
