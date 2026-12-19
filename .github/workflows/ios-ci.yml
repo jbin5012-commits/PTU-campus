@@ -12,6 +12,7 @@ on:
       - 'settings.gradle.kts'
       - 'gradle.properties'
       - 'app/build.gradle.kts'
+      - 'iosApp/project.yml'
       - '.github/workflows/ios-ci.yml'
   pull_request:
     paths:
@@ -23,6 +24,7 @@ on:
       - 'settings.gradle.kts'
       - 'gradle.properties'
       - 'app/build.gradle.kts'
+      - 'iosApp/project.yml'
       - '.github/workflows/ios-ci.yml'
   workflow_dispatch:
 
@@ -168,6 +170,25 @@ jobs:
         run: |
           rc=$(cat "$RUNNER_TEMP/xcodebuild.rc" 2>/dev/null || echo 0)
           [ "$rc" = "0" ] || exit "$rc"
+
+      - name: Assert every Swift source reached the compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          # XcodeGen collects sources by directory, so a Swift file outside the
+          # target's source paths compiles nowhere and its errors only surface
+          # later as "cannot find type". Compare disk against project.pbxproj.
+          find iosApp/PTUCampus -name '*.swift' -not -path '*/.*' | sed 's|^iosApp/||' | LC_ALL=C sort > "$RUNNER_TEMP/on_disk.txt"
+          grep -oE '[A-Za-z0-9_./+-]*\.swift' iosApp/PTUCampus.xcodeproj/project.pbxproj \
+            | grep -v '^/usr/' | grep '/' | sed 's|^PTUCampus/||' | LC_ALL=C sort -u > "$RUNNER_TEMP/in_project.txt"
+          missing=$(LC_ALL=C comm -23 "$RUNNER_TEMP/on_disk.txt" "$RUNNER_TEMP/in_project.txt")
+          if [ -n "$missing" ]; then
+            printf '%s\n' "$missing" | head -n 20 | while IFS= read -r file; do
+              echo "::error title=Swift file outside the app target::$file is on disk but not in PTUCampus.xcodeproj (check iosApp/project.yml sources)"
+            done
+            exit 1
+          fi
+          echo "all $(wc -l < "$RUNNER_TEMP/on_disk.txt" | tr -d ' ') Swift files are in the app target"
 
       - name: Upload Xcode build log
         if: always()

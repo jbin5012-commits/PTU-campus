@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+// The KMP shared framework is linked into the app target; Course's computed
+// properties call CourseRules from it, so the target needs this import.
+import Shared
 
 // MARK: - Shared formatting
 

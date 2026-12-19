@@ -73,6 +73,9 @@ struct SettingsView: View {
             }
 
             Section("数据管理") {
+                Text("本地快递（取件码、驿站）仍在「快递」页面；在线查询轨迹与其它校园服务在「服务」标签页。")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
                 Button {
                     copyBackup()
                 } label: {

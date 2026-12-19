@@ -25,9 +25,9 @@ struct RootView: View {
             .tag(2)
 
             NavigationStack {
-                ParcelsView()
+                ServicesHubView()
             }
-            .tabItem { Label("快递", systemImage: "shippingbox.fill") }
+            .tabItem { Label("服务", systemImage: "square.grid.2x2.fill") }
             .tag(3)
 
             NavigationStack {

@@ -171,7 +171,7 @@ struct HomeView: View {
             HStack(spacing: 10) {
                 QuickEntry(title: "添加课程", icon: "plus.circle.fill", color: .ptuBlue) { onOpenTab(1) }
                 QuickEntry(title: "记录作业", icon: "square.and.pencil", color: .ptuOrange) { onOpenTab(2) }
-                QuickEntry(title: "录入快递", icon: "shippingbox.fill", color: .ptuGreen) { onOpenTab(3) }
+                QuickEntry(title: "校园服务", icon: "square.grid.2x2.fill", color: .ptuGreen) { onOpenTab(3) }
                 QuickEntry(title: "数据备份", icon: "externaldrive.fill", color: .ptuPurple) { onOpenTab(4) }
             }
         }
