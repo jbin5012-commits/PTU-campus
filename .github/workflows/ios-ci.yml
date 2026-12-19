@@ -67,16 +67,25 @@ jobs:
         run: |
           set -uo pipefail
           chmod +x gradlew
-          sh ./gradlew :shared:iosSimulatorArm64Test --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/kmp-ios-tests.log"
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            echo "----- last 120 lines of the Gradle log -----"
-            tail -n 120 "$RUNNER_TEMP/kmp-ios-tests.log"
-            echo "----- end of log tail -----"
-            MSG=$(tail -n 12 "$RUNNER_TEMP/kmp-ios-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
-            echo "::error title=KMP iOS shared tests failed::$MSG"
-          fi
-          exit "$rc"
+          rc=0
+          ./gradlew :shared:iosSimulatorArm64Test --no-daemon --stacktrace --console=plain > "$RUNNER_TEMP/kmp-ios-tests.log" 2>&1 || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/kmp-ios-tests.rc"
+          tail -n 80 "$RUNNER_TEMP/kmp-ios-tests.log"
+          exit 0
+
+      - name: Annotate KMP iOS test failure
+        shell: bash
+        run: |
+          rc=$(cat "$RUNNER_TEMP/kmp-ios-tests.rc" 2>/dev/null || echo 0)
+          [ "$rc" = "0" ] && exit 0
+          MSG=$(tail -n 12 "$RUNNER_TEMP/kmp-ios-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+          echo "::error title=KMP iOS shared tests failed::$MSG"
+
+      - name: Fail when the KMP iOS tests failed
+        shell: bash
+        run: |
+          rc=$(cat "$RUNNER_TEMP/kmp-ios-tests.rc" 2>/dev/null || echo 0)
+          [ "$rc" = "0" ] || exit "$rc"
 
       - name: Upload KMP logs
         if: always()
@@ -132,6 +141,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          rc=0
           xcodebuild \
             -project iosApp/PTUCampus.xcodeproj \
             -scheme PTUCampus \
@@ -140,17 +150,24 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            echo "----- last 150 lines of xcodebuild output -----"
-            grep -E "error:|warning: .*deprecated|ld:|clang|failed|Command " "$RUNNER_TEMP/xcodebuild.log" | tail -n 60 || true
-            echo "----- tail -----"
-            tail -n 90 "$RUNNER_TEMP/xcodebuild.log"
-            MSG=$(grep -E "error:|Command |BUILD FAILED" "$RUNNER_TEMP/xcodebuild.log" | tail -n 10 | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
-            echo "::error title=Xcode simulator build failed::${MSG:-no error lines found}"
-          fi
-          exit "$rc"
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1 || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/xcodebuild.rc"
+          grep -E "error:|BUILD FAILED|BUILD SUCCEEDED" "$RUNNER_TEMP/xcodebuild.log" | tail -n 40 || tail -n 60 "$RUNNER_TEMP/xcodebuild.log"
+          exit 0
+
+      - name: Annotate Xcode build failure
+        shell: bash
+        run: |
+          rc=$(cat "$RUNNER_TEMP/xcodebuild.rc" 2>/dev/null || echo 0)
+          [ "$rc" = "0" ] && exit 0
+          MSG=$(grep -E "error:|BUILD FAILED" "$RUNNER_TEMP/xcodebuild.log" | tail -n 10 | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+          echo "::error title=Xcode simulator build failed::${MSG:-no error lines found}"
+
+      - name: Fail when the Xcode build failed
+        shell: bash
+        run: |
+          rc=$(cat "$RUNNER_TEMP/xcodebuild.rc" 2>/dev/null || echo 0)
+          [ "$rc" = "0" ] || exit "$rc"
 
       - name: Upload Xcode build log
         if: always()

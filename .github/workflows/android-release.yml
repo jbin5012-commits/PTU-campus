@@ -32,16 +32,37 @@ jobs:
       - name: Compare against committed dependency snapshot
         # Not continue-on-error: drift or a tampered artifact must fail the run.
         # Every mismatch is also printed as a ::error annotation naming the module.
+        id: dep_snapshot
         run: |
-          set -euo pipefail
-          python3 ci/dependency_snapshot.py manifest --checksums-only build/reports/dependency-snapshot/generated.json 2>&1 | tee "$RUNNER_TEMP/dependency-manifest.log"
-          python3 ci/dependency_snapshot.py verify ci/dependency-snapshot.json build/reports/dependency-snapshot/generated.json
+          set -uo pipefail
+          rc=0
+          python3 ci/dependency_snapshot.py manifest --checksums-only build/reports/dependency-snapshot/generated.json > "$RUNNER_TEMP/dependency-manifest.log" 2>&1 || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            python3 ci/dependency_snapshot.py verify ci/dependency-snapshot.json build/reports/dependency-snapshot/generated.json >> "$RUNNER_TEMP/dependency-manifest.log" 2>&1 || rc=$?
+          fi
+          echo "$rc" > "$RUNNER_TEMP/dependency-manifest.rc"
+          tail -n 60 "$RUNNER_TEMP/dependency-manifest.log"
+          exit 0
+      - name: Annotate dependency snapshot failure
+        shell: bash
+        run: |
+          rc=$(cat "$RUNNER_TEMP/dependency-manifest.rc" 2>/dev/null || echo 0)
+          [ "$rc" = "0" ] && exit 0
+          MSG=$(tail -n 12 "$RUNNER_TEMP/dependency-manifest.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+          echo "::error title=Dependency snapshot check failed::$MSG"
+      - name: Fail when the dependency snapshot check failed
+        shell: bash
+        run: |
+          rc=$(cat "$RUNNER_TEMP/dependency-manifest.rc" 2>/dev/null || echo 0)
+          [ "$rc" = "0" ] || exit "$rc"
       - name: Upload dependency report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: dependency-snapshot
-          path: build/reports/dependency-snapshot/
+          path: |
+            build/reports/dependency-snapshot/
+            ${{ runner.temp }}/dependency-manifest.log
           if-no-files-found: ignore
 
   test:
@@ -63,16 +84,23 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/android-tests.log"
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            echo "----- last 120 lines of the Gradle log -----"
-            tail -n 120 "$RUNNER_TEMP/android-tests.log"
-            echo "----- end of log tail -----"
-            MSG=$(tail -n 12 "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
-            echo "::error title=Android JVM unit tests failed::$MSG"
-          fi
-          exit "$rc"
+          rc=0
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace --console=plain > "$RUNNER_TEMP/android-tests.log" 2>&1 || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/android-tests.rc"
+          tail -n 80 "$RUNNER_TEMP/android-tests.log"
+          exit 0
+      - name: Annotate JVM unit test failure
+        shell: bash
+        run: |
+          rc=$(cat "$RUNNER_TEMP/android-tests.rc" 2>/dev/null || echo 0)
+          [ "$rc" = "0" ] && exit 0
+          MSG=$(tail -n 12 "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+          echo "::error title=Android JVM unit tests failed::$MSG"
+      - name: Fail when the JVM unit tests failed
+        shell: bash
+        run: |
+          rc=$(cat "$RUNNER_TEMP/android-tests.rc" 2>/dev/null || echo 0)
+          [ "$rc" = "0" ] || exit "$rc"
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
