@@ -790,6 +790,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         note("已导入「${result.source}」${result.assignments.size} 项作业、${result.exams.size} 场考试")
     }
 
+    /**
+     * 合并智慧树学生端 WebView 读到的待办。
+     *
+     * 与 [importExternalTodos] 的区别：这里按 id 前缀 `zhs` 覆盖同来源旧条目（页面每次读到的就是全量），
+     * 并保留用户已勾选的完成状态。只处理作业与考试，不动课表。
+     */
+    fun mergeZhihuishuItems(assignments: List<Assignment>, exams: List<Exam>) {
+        set { d ->
+            val oldSubmitted = d.assignments.filter { it.id.startsWith("zhs") && it.submitted }
+                .associateBy { it.id.substringBefore('_') + "|" + it.title }
+            val keptA = d.assignments.filterNot { it.id.startsWith("zhs") }
+            val mergedA = assignments.map { a ->
+                a.copy(submitted = oldSubmitted.containsKey(a.id + "|" + a.title))
+            }
+            val keptE = d.exams.filterNot { it.id.startsWith("zhs") && it.id.endsWith("e") }
+            d.copy(assignments = keptA + mergedA, exams = keptE + exams)
+        }
+        rescheduleReminders()
+        note("已读取智慧树 ${assignments.size} 项作业、${exams.size} 场考试")
+    }
+
     fun addAssignment(a: Assignment) {
         set { d -> d.copy(assignments = d.assignments + a.copy(id = "a" + System.currentTimeMillis())) }
         rescheduleReminders()

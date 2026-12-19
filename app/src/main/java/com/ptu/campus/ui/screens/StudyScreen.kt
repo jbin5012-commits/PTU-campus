@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.MeetingRoom
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Schedule
@@ -109,6 +110,7 @@ private data class StudyDestination(
 
 private val STUDY_DESTINATIONS = listOf(
     StudyDestination("chaoxing", "学习通", Icons.Outlined.MenuBook, Route.Chaoxing),
+    StudyDestination("zhihuishu", "智慧树", Icons.Outlined.Language, Route.WebLogin(com.ptu.campus.data.WebLoginKind.ZHIHUISHU)),
     StudyDestination("jw", "教务系统", Icons.Outlined.School, Route.Jw),
     StudyDestination("grades", "成绩查询", Icons.Outlined.Assessment, Route.Grades),
     StudyDestination("todo", "统一待办", Icons.Outlined.TaskAlt, Route.Todo(), highlightPink = true),

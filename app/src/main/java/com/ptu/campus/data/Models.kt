@@ -395,6 +395,10 @@ data class AppData(
             "http://192.168.115.8/a79.htm?wlanacname=PTXY-Core&wlanuserip=10.31.219.65"
         const val CHAOXING_HOME = "https://i.chaoxing.com"
         const val WANXIAO_SITE = "https://www.17wanxiao.com"
+        /** 智慧树学生端（网页版在线学堂），WebView 直接打开。 */
+        const val ZHIHUISHU_HOME = "https://onlineweb.zhihuishu.com/onlinestudentweb/main"
+        /** 智慧树登录入口（扫码登录 source=-999）。 */
+        const val ZHIHUISHU_LOGIN = "https://passport.zhihuishu.com/login?source=-999"
     }
 }
 
@@ -404,6 +408,8 @@ enum class WebLoginKind(val title: String, val startUrl: String) {
     JIAOWU("教务系统登录", ""),
     WANXIAO("完美校园登录", AppData.WANXIAO_SITE),
     PORTAL("校园网认证", AppData.DEFAULT_PORTAL_URL),
+    /** 智慧树 / 知到：官方网页版学生端（扫码或账号登录由官方页完成，本应用只保留 Cookie 会话）。 */
+    ZHIHUISHU("智慧树", AppData.ZHIHUISHU_HOME),
 }
 
 // ---------------- JSON codec ----------------

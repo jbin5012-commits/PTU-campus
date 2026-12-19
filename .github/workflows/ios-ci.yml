@@ -120,7 +120,9 @@ jobs:
 
       - name: Generate Xcode project
         working-directory: iosApp
-        run: xcodegen generate
+        run: |
+          set -o pipefail
+          xcodegen generate 2>&1 | tee "$RUNNER_TEMP/xcodegen.log"
 
       - name: Build iOS simulator app
         id: xcodebuild

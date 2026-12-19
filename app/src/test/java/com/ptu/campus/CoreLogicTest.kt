@@ -139,6 +139,6 @@ class CoreLogicTest {
     @Test
     fun web_login_kinds_are_complete() {
         val kinds = WebLoginKind.entries.map { it.name }.toSet()
-        assertEquals(setOf("CHAOXING", "JIAOWU", "WANXIAO", "PORTAL"), kinds)
+        assertEquals(setOf("CHAOXING", "JIAOWU", "WANXIAO", "PORTAL", "ZHIHUISHU"), kinds)
     }
 }
