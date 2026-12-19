@@ -34,10 +34,66 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  simulator:
-    name: KMP tests + Xcode simulator build
+  shared-tests:
+    name: KMP iOS shared tests
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Select Xcode 16.4
+        run: |
+          set -euo pipefail
+          test -d /Applications/Xcode_16.4.app
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Run shared iOS tests
+        id: shared_tests
+        shell: bash
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          sh ./gradlew :shared:iosSimulatorArm64Test --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/kmp-ios-tests.log"
+
+      - name: Report KMP test failure in check annotations
+        if: steps.shared_tests.outcome == 'failure'
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/kmp-ios-tests.log" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          text = p.read_text(errors="replace") if p.exists() else "log file missing"
+          text = text[-14000:]
+          escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::error title=KMP iOS shared tests failed::" + escaped)
+          PY
+
+      - name: Upload KMP logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-kmp-logs-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/kmp-ios-tests.log
+            shared/build/reports/tests/
+            shared/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  xcode-build:
+    name: Xcode simulator build
+    runs-on: macos-15
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
@@ -62,16 +118,13 @@ jobs:
           brew install xcodegen
           xcodegen --version
 
-      - name: Run shared iOS tests
-        run: |
-          chmod +x gradlew
-          sh ./gradlew :shared:iosSimulatorArm64Test --no-daemon --stacktrace --console=plain
-
       - name: Generate Xcode project
         working-directory: iosApp
         run: xcodegen generate
 
       - name: Build iOS simulator app
+        id: xcodebuild
+        shell: bash
         run: |
           set -o pipefail
           xcodebuild \
@@ -82,15 +135,28 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            build | tee "$RUNNER_TEMP/xcodebuild.log"
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
 
-      - name: Upload iOS CI logs
+      - name: Report Xcode build failure in check annotations
+        if: steps.xcodebuild.outcome == 'failure'
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/xcodebuild.log" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          text = p.read_text(errors="replace") if p.exists() else "log file missing"
+          text = text[-18000:]
+          escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::error title=Xcode simulator build failed::" + escaped)
+          PY
+
+      - name: Upload Xcode build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-ci-logs-${{ github.run_attempt }}
+          name: ios-xcode-logs-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/xcodebuild.log
-            shared/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 14

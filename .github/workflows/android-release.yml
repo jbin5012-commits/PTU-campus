@@ -28,13 +28,33 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
       - name: Run JVM unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+        id: android_tests
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/android-tests.log"
+      - name: Report Android test failure in check annotations
+        if: steps.android_tests.outcome == 'failure'
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/android-tests.log" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          text = p.read_text(errors="replace") if p.exists() else "log file missing"
+          text = text[-18000:]
+          escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::error title=Android JVM unit tests failed::" + escaped)
+          PY
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-reports
-          path: app/build/reports/tests/
+          path: |
+            app/build/reports/tests/
+            shared/build/reports/tests/
+            ${{ runner.temp }}/android-tests.log
           if-no-files-found: ignore
 
   release:
