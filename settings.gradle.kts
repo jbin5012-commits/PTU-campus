@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "PTUCampus"
 include(":app")
+include(":shared")

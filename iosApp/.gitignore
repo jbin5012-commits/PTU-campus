@@ -1,0 +1,16 @@
+# Xcode per-user state (window layout, breakpoints, signing UI selections)
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+
+# Local build output / DerivedData
+DerivedData/
+build/
+*.xcresult/
+
+# macOS
+.DS_Store
+
+# NOTE: the generated PTUCampus.xcodeproj is intentionally NOT ignored.
+# Regenerate it on macOS with `xcodegen generate` (preferred), or commit it
+# after review if the team decides to check in the generated project.

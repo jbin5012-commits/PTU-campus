@@ -1,5 +1,6 @@
 package com.ptu.campus.data
 
+import com.ptu.campus.shared.CourseRules
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -37,34 +38,16 @@ data class Course(
         }
     }
 
-    fun parityLabel(): String = when (parity) {
-        "ODD" -> "单周"
-        "EVEN" -> "双周"
-        else -> "每周"
-    }
+    fun parityLabel(): String = CourseRules.parityLabel(parity)
 
     val isLab: Boolean
         get() = labCenter.isNotBlank() || labProject.isNotBlank() || labGroup.isNotBlank() || name.contains("实验")
 
     /** 展示用的周次文字；连续周次折叠为范围，零散周次逐周列出。 */
-    fun weeksLabel(): String {
-        if (weeks.isEmpty()) {
-            val tail = if (parity == "ODD" || parity == "EVEN") parityLabel() else ""
-            return "第${weekStart}-${weekEnd}周$tail"
-        }
-        val sorted = weeks.filter { it > 0 }.distinct().sorted()
-        if (sorted.isEmpty()) return "周次待定"
-        val parts = mutableListOf<String>()
-        var a = sorted.first()
-        var b = a
-        for (w in sorted.drop(1)) {
-            if (w == b + 1) { b = w; continue }
-            parts += if (a == b) "$a" else if (b == a + 1) "$a、$b" else "$a-$b"
-            a = w; b = w
-        }
-        parts += if (a == b) "$a" else if (b == a + 1) "$a、$b" else "$a-$b"
-        return "第${parts.joinToString("、")}周"
-    }
+    fun weeksLabel(): String = CourseRules.weeksLabel(
+        weekStart = weekStart, weekEnd = weekEnd, parity = parity,
+        weeksCsv = weeks.joinToString(","),
+    )
 
     companion object {
         const val SOURCE_LAB = "实验平台"

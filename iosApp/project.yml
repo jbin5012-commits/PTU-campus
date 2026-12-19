@@ -1,0 +1,70 @@
+# XcodeGen project spec for the native iOS MVP.
+#
+#   cd iosApp
+#   xcodegen generate
+#   open PTUCampus.xcodeproj
+#
+# This file (and the generated .xcodeproj) is the source of truth for the
+# iOS app target. Do not add signing teams or certificates here: the project
+# uses Automatic signing with an empty DEVELOPMENT_TEAM so that each developer
+# selects their own Personal Team in Xcode (Signing & Capabilities).
+name: PTUCampus
+
+options:
+  bundleIdPrefix: com.ptu
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    # The Gradle "Embed Shared KMP framework" script needs to run under the
+    # normal user environment; Xcode 15+ defaults this to YES and would block it.
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+targets:
+  PTUCampus:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: PTUCampus
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: PTUCampus
+        PRODUCT_BUNDLE_IDENTIFIER: com.ptu.campus
+        MARKETING_VERSION: "1.6.2"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: PTUCampus/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # Output directory of :shared:embedAndSignAppleFrameworkForXcode.
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Shared"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+      configs:
+        Debug:
+          ONLY_ACTIVE_ARCH: YES
+    preBuildScripts:
+      - name: "Embed Shared KMP framework"
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          cd "$SRCROOT/.."
+          /bin/sh "$SRCROOT/../gradlew" :shared:embedAndSignAppleFrameworkForXcode
