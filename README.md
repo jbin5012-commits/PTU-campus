@@ -23,9 +23,9 @@
 
 </div>
 
-> **v1.6.0 已发布**：`versionName 1.6.0`，正式签名包见 GitHub Releases。本版为 **Gemini UI 界面焕新**：首页服务搜索与今日动态、学习页紧迫度概览、课表冲突总览与课程编辑、生活页高频 / 更多工具分区、我的页账号同步与外观数据设置重排；登录、同步、图书馆等业务协议与本地数据保持不变。更新内容见 [CHANGELOG](CHANGELOG.md)。
+> **v1.6.1 已发布**：`versionName 1.6.1`，正式签名包见 GitHub Releases。本版在「生活」新增 **胖乖生活只读查询**：手机号 + 短信验证码登录（阿里云滑块由用户手动完成），粘贴二维码 / 相册识码或手动选字段，查看饮水、洗烘等设备的资料、可选附加项与可预约服务；界面沿用 PtuTheme，不解锁、不预约、不下单、不支付。更新内容见 [CHANGELOG](CHANGELOG.md)。
 >
-> 上一正式版 v1.5.2 新增图书馆馆藏检索与空间预约，协议与边界见 [图书馆接口说明](docs/libtop-api.md)。
+> 上一正式版 v1.6.0 为 Gemini UI 界面焕新；更早的 v1.5.2 新增图书馆馆藏检索与空间预约，协议与边界见 [图书馆接口说明](docs/libtop-api.md)。
 
 > **v2.0.0 测试版**：`versionName 2.0.0` / `versionCode 8`，已构建**内部测试包**，未发布。本版新增实验课逐周导入与冲突分栏、作业+考试统一待办、提醒直达条目、10 款界面字体；与演示视频的逐项对照及未接入项见 [v2.0 对标说明](docs/v2.0-benchmark.md)。
 
@@ -38,7 +38,7 @@
 - **学习不漏事**：正方教务 + 学习通同步课表、作业、考试，空教室实时查询，作业和考试提前 1 小时提醒。
 - **实验课也进同一张课表**：实验平台导出 JSON / CSV 导入，按精确周次排入；与理论课撞节次时并排显示，实验项目、实验室、分组在详情里可查。
 - **一个待办页收齐**：作业与考试按截止时间合并，已逾期 / 3 天内 / 之后分组，按学习通、智慧树、教务、手动筛选，点通知直接跳到对应条目。
-- **生活少切换**：快递物流与取件码聚合、图书馆馆藏检索与空间预约、完美校园水电与一卡通入口、校园身份码、NFC 读卡，常用功能一处直达。
+- **生活少切换**：快递物流与取件码聚合、图书馆馆藏检索与空间预约、胖乖生活饮水洗烘设备只读查询、完美校园水电与一卡通入口、校园身份码、NFC 读卡，常用功能一处直达。
 - **校园网自动认证**：检测到校园网未认证时自动完成 Portal 登录，不用每次手动输账号密码。
 - **今日校园 · 自动查寝**：任务查询与签到、可配置时间窗、定位与照片池、运行历史，登录凭据由 Android Keystore 加密保存。
 - **四套主题 + 10 款字体 + 深色模式**：晴空蓝、学院红、奶油手账、朱砂丹青；默认、宋体、楷体、手写体等 10 款字体（含 6 款内置 OFL 中文字体）；通知、公告弹窗和底部导航都会跟随主题与深浅色变化。
@@ -78,6 +78,7 @@
 | 模块 | 能力 |
 | --- | --- |
 | **完美校园** | 全链路独立闭环，不需要安装或打开官方 App：App 内手机号短信登录得到独立会话 → TSM 同步取料 → 本机原生算法每秒刷新动态码，密钥仅在内存；同一会话只读同步智能水电（电/水余量、今日/累计、近两月日用量）与一卡通余额/流水。后台自动同步也只用独立会话，不再读旧官方 H5 令牌。详见 [TSM 与独立闭环](docs/wanxiao-tsm.md)、[原生二维码说明](docs/wanxiao-qr-native.md) |
+| **胖乖生活** | 「生活 → 胖乖生活」只读查询：手机号 + 短信验证码登录，阿里云安全验证由用户手动拖动滑块完成；支持粘贴二维码链接、相册识码或手动选择字段输入设备编码，查看扫码摘要、设备详情与公告、可选附加项、可预约服务。仅提供信息查询，不解锁、不预约、不下单、不支付；短信验证码不保存，登录凭证由 Keystore 加密保存 |
 | **今日校园 · 自动查寝** | 独立 `cpdaily` 模块：手机号 + 短信验证码登录并自动保存 Cookie（IAP 图形码 / 手动 Cookie 备用），任务列表与详情拉取，按配置时间段预热、轮询、提交签到（秒级时间抖动与随机延迟可调），无感定位 / 相册选图与照片池轮换；前台服务 + 开机恢复，登录凭据 Keystore 加密保存 |
 | **校园网自动认证** | 检测 Wi-Fi 状态与系统联网校验结果；未认证时动态发现 Captive Portal 并提交 Dr.COM 表单（账号密码 Keystore AES-256-GCM 保存）；支持前台守护服务、网络变化监听、应用内认证页手动兜底 |
 | **图书馆** | 馆藏检索（超星发现，匿名可查，含在架 / 馆藏 / 电子书数量）；空间预约经智慧莆院统一认证登录后查询静音舱 / 研讨室房间与已被预约时段，按官方预约规则（单位时长、开放时间、人数、提前天数）生成可选时段并提交预约；我的预约可取消、可看审核状态与开门密码。详见 [图书馆接口说明](docs/libtop-api.md) |
@@ -137,12 +138,13 @@ ptu/
 │   ├── sync/                    # AutoSync（全量同步编排）、AutoSyncJobService、RealtimeSyncService
 │   ├── util/                    # CampusNetClient（Portal 探测 / Dr.COM 表单）、Code128、NfcParser、导入器、时间工具
 │   ├── cpdaily/                 # 今日校园自动查寝：协议加密、登录、任务调度、自动服务、通知、照片池
+│   ├── pangguai/                # 胖乖生活只读客户端、签名、二维码解析、Keystore 加密会话
 │   ├── ui/                      # AppViewModel、Theme（晴空蓝 / 学院红 / 奶油手账 / 朱砂丹青四套主题）、Wallpaper、Components、Route、NfcReader
-│   │   └── screens/             # 课表 / 学习 / 快递 / 我的 / 教务 / 学习通 / 完美校园 / 校园网 / 空教室 / NFC / 取件码 …
+│   │   └── screens/             # 课表 / 学习 / 快递 / 我的 / 教务 / 学习通 / 完美校园 / 胖乖生活 / 校园网 / 空教室 / NFC / 取件码 …
 │   ├── widget/                  # 6 款 AppWidgetProvider + 位图渲染
 │   ├── reminder/                # AlarmManager 提醒调度
 │   └── pickup/                  # 平台取件码深链、快捷方式、广播接收
-├── app/src/test/                # 25 个测试类，249 条 JVM 单元测试
+├── app/src/test/                # 27 个测试类，264 条 JVM 单元测试
 ├── docs/                        # 接口逆向文档：chaoxing-api.md · jw-api.md · wanxiao-api.md · v1.4-optimization.md
 ├── tools/reverse/               # 抓包 / Frida Hook / 反编译 / 协议回归脚本（逆向工具箱）
 ├── screenshots/                 # README 精选截图
@@ -225,13 +227,13 @@ adb shell am start -n com.ptu.campus/.MainActivity
 - 教务 / 学习通 / 完美校园 / 快递 100 的密码或会话 Cookie 分别存于各自命名空间，账号密码经 Android Keystore（AES-256-GCM，别名 `ptu_campus_net_key`）加密后再落盘。
 - 校园网认证仅在本机向认证页提交表单，不保存明文密码。
 - 备份导出为 JSON 文本（经剪贴板或文件）。
-- 请求直接发往各平台官方域名（`*.chaoxing.com`、`webvpn.ptu.edu.cn`、`172-16-9-206.webvpn.ptu.edu.cn`、`open.17wanxiao.com`、`xqh5.17wanxiao.com`、`m.kuaidi100.com`、`www.kuaidi100.com`、`mptu.ic.libtop.com`、`mfindptu.libsp.cn`）。
+- 请求直接发往各平台官方域名（`*.chaoxing.com`、`webvpn.ptu.edu.cn`、`172-16-9-206.webvpn.ptu.edu.cn`、`open.17wanxiao.com`、`xqh5.17wanxiao.com`、`m.kuaidi100.com`、`www.kuaidi100.com`、`mptu.ic.libtop.com`、`mfindptu.libsp.cn`、`userapi.qiekj.com`）；阿里云滑块验证资源由 `*.alicdn.com` / `*.aliyuncs.com` / `*.aliyun.com` 加载。
 
 ---
 
 ## 🧪 测试
 
-249 条 JVM 单元测试（不需要设备，25 个测试类）：
+264 条 JVM 单元测试（不需要设备，27 个测试类）：
 
 | 测试类 | 覆盖 |
 | --- | --- |
@@ -254,6 +256,8 @@ adb shell am start -n com.ptu.campus/.MainActivity
 | `ThemeTokensTest` | v1.5.1 四套主题 / 深浅色下课程块与文字对比度，以及现有主题令牌约束 |
 | `V2FeaturesTest` | v2.0.0：新旧数据编解码、精确周次与实验导入、冲突分栏车道、统一待办聚合、外部待办坏行与日期格式、字体目录 |
 | `LibraryTest` | v1.5.2 图书馆：规则解析与身份匹配、时段生成与校验、`LibtopClient` 请求形状（MockWebServer）、401 识别、OPAC 检索与在架数量合并 |
+| `PangguaiClientTest` | v1.6.1 胖乖生活：固定时间戳签名向量、`needCaptcha` / `sendCode` / `login` / `checkCaptcha` 请求与响应、MockWebServer 扫码字段、设备详情、附加项与可预约服务解析、空附加项过滤 |
+| `PangguaiQrTest` | v1.6.1 胖乖生活：二维码链接 / 纯文本解析、`NQT` > `IMEI` > `SN` 优先级、`goodsId` 兼容、手机号规范化与边界 |
 
 ---
 
@@ -313,10 +317,12 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 - `dist/PTU-Campus-v2.0.0-test.apk`：**内部测试包**，与正式包相同的签名证书（v2.0.0 / versionCode 8），可覆盖升级已安装的正式版。包含独立账号智能水电同步（本人账号真机联调通过）、一卡通同步入口与独立动态码入口；一卡通 H5 token 仍在排查，动态码供料与部分页面仍需实测，不作为正式发布包。
 - `dist/PTU-Campus-v2.0.0-source.zip`：**精简可构建源码快照**（v2.0.0，仅保留运行源码与构建所需文件：`app/src/main`、字体及 OFL 许可、Gradle Wrapper、构建脚本、README、LICENSE 和签名配置示例）。不含单元测试、截图、接口文档、CI、变更日志、正式签名密钥、口令、个人登录资料或抓包/反编译输出；签名配置请从 `keystore.properties.example` 复制后自行填写。
-- `dist/PTU-Campus-v1.6.0-release.apk`：**当前发布版**，正式签名（v1.6.0 / versionCode 120），Gemini UI 界面焕新；登录、同步、图书馆等业务协议与本地数据保持不变。
+- `dist/PTU-Campus-v1.6.1-release.apk`：**当前发布版**，正式签名（v1.6.1 / 本地 versionCode 121），生活新增胖乖生活只读接入；CI 正式附件以 Release 页面为准。
+- `dist/RELEASE_NOTES_v1.6.1.md`：v1.6.1 GitHub Release 正文（更新内容 + 安装包 SHA-256 + 构建验证 + 限制说明）。
+- `dist/PTU-Campus-v1.6.0-release.apk`：上一发布版，正式签名（v1.6.0 / versionCode 120），Gemini UI 界面焕新；登录、同步、图书馆等业务协议与本地数据保持不变。
 - `dist/RELEASE_NOTES_v1.6.0.md`：v1.6.0 GitHub Release 正文（更新内容 + 安装包 SHA-256 + 构建验证 + 限制说明）。
 - `dist/PTU-Campus-v1.6.0-source.zip`：v1.6.0 源码快照（含运行源码、单元测试、接口文档、截图与 CI 配置；不含签名密钥、口令、个人数据与抓包/逆向产物）。
-- `dist/PTU-Campus-v1.5.2-release.apk`：上一发布版，正式签名（v1.5.2 / versionCode 9），新增图书馆馆藏检索与空间预约，其余功能与 v1.5.1 一致。
+- `dist/PTU-Campus-v1.5.2-release.apk`：更早发布版，正式签名（v1.5.2 / versionCode 9），新增图书馆馆藏检索与空间预约，其余功能与 v1.5.1 一致。
 - `dist/PTU-Campus-v1.5.2-source.zip`：v1.5.2 源码快照（含运行源码、单元测试、接口文档、截图与 CI 配置；不含签名密钥、口令、个人数据与抓包/逆向产物）。
 - `dist/RELEASE_NOTES_v1.5.2.md`：v1.5.2 GitHub Release 正文（更新内容 + 安装包 SHA-256 + 构建验证 + 限制说明）。
 - `dist/PTU-Campus-v1.5.1-release.apk`：**上一发布版**，正式签名（v1.5.1 / versionCode 7），课表独立底部页签、一次性加群提示，保留今日校园短信登录与完美校园动态码等改动。
@@ -331,8 +337,8 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 - 推送到 `main` 或 Pull Request 时，`.github/workflows/android-release.yml` 运行 JVM 单元测试，并上传测试报告。
 - 推送 `v*` 标签时，单测通过后由 Actions 使用仓库 Secrets（`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`）还原正式签名材料，执行 `assembleRelease`；`versionName` 取标签去掉前缀 `v`，`versionCode` 为 `100 + run_number`。工作流校验签名并发布 GitHub Release，Release 仅附一个正式签名的 `PTU-Campus-<tag>.apk`。
-- 发布命令：`git push origin main`，随后 `git tag -a v1.6.0 -m "PTU Campus v1.6.0"` 与 `git push origin v1.6.0`。签名材料只在 CI 临时还原并在任务结束时删除。
-- Release 正文取 `dist/RELEASE_NOTES_v1.6.0.md`；CI 附件为当前标签源码的正式签名构建（`versionCode = 100 + run_number`），本地同时以相同版本号构建并核对包名、版本、签名证书与 SHA-256。`dist/` 下的产物不入库，仅供复核。
+- 发布命令：`git push origin main`，随后 `git tag -a v1.6.1 -m "PTU Campus v1.6.1"` 与 `git push origin v1.6.1`。签名材料只在 CI 临时还原并在任务结束时删除。
+- Release 正文参考 `dist/RELEASE_NOTES_v1.6.1.md`；CI 附件为当前标签源码的正式签名构建（`versionCode = 100 + run_number`），本地同时构建并核对包名、版本、签名证书与 SHA-256。`dist/` 下的产物不入库，仅供复核。
 
 ---
 

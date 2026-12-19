@@ -1,0 +1,1225 @@
+{
+  "metadata": {
+    "app": "胖乖生活 (com.qiekj.user)",
+    "app_version": "1.153.0",
+    "version_code": 405,
+    "apk_sha256": "e2ba9548d640fdb3fa89476e7ae75f78ddadd3722b43a6e5970ec7cc0820676b",
+    "base_url": "https://userapi.qiekj.com",
+    "transport": "HTTPS; Retrofit @FormUrlEncoded; 响应为 JSON",
+    "source": [
+      "classes3.dex: com.qiekj.user.http.interceptor.HeadInterceptor",
+      "classes3.dex: com.qiekj.user.http.ApiService",
+      "classes13.dex / classes3.dex: 业务 ViewModel 与实体类"
+    ],
+    "scope": "洗烘/饮水/扫一扫及其直接依赖的预约、设备状态、下单支付入口；共 40 个业务子命令；另复刻手机号+短信验证码登录链路(5 个 login* 子命令)。",
+    "safety_note": "未对真实设备发送解锁/结束/下单/支付请求；验证只涉及只读接口和假设备码。"
+  },
+  "authentication": {
+    "token_use": "登录 token 放入 Authorization 请求头，并在非 GET 请求的 urlencoded 表单末尾追加 token=<token>（token 为空就不追加）。",
+    "anonymous": "签名算法可无 token 计算，但实测匿名访问 water/sync、shower/sync 返回 未登录；scan 匿名返回版本过低。不要把它当授权绕过。",
+    "capture_note": "不要提交 HAR/日志中的真实 token、OAID 或支付宝签约 URL。"
+  },
+  "signing": {
+    "normal": {
+      "algorithm": "SHA-256，小写 hex",
+      "plaintext": "appSecret={secret}&channel=android_app&timestamp={ms}&token={token}&version={version}&{encodedPath}",
+      "secret_decoded": "nFU9pbG8YQoAe1kFh+E7eyrdlSLglwEJeA0wwHB1j5o=",
+      "headers": {
+        "Authorization": "{token}",
+        "Version": "{version}",
+        "channel": "android_app",
+        "phoneBrand": "{brand}",
+        "deviceId": "{oaid}",
+        "timestamp": "{ms}",
+        "sign": "{sha256}"
+      }
+    },
+    "orderRisk": {
+      "applies_to": [
+        "/goods/water/unlock",
+        "/goods/shower/unlock",
+        "/trade/create"
+      ],
+      "algorithm": "SHA-256，小写 hex",
+      "plaintext": "appSecret={locationSecret}&categoryCode={categoryCode}&channel=android_app&imei={imei}&lat={lat}&lng={lng}&timestamp={ms}&token={token}&version={version}&{encodedPath}",
+      "secret": "nFU9pbG8YQoAe1kFh+E7eyrdlSLglwEJeA0wwHB1j5o=",
+      "extra_headers": [
+        "orderRiskSign",
+        "orderRiskTimestamp"
+      ],
+      "request_headers_used": [
+        "imei",
+        "categoryCode",
+        "lat",
+        "lng"
+      ]
+    },
+    "timestamp_unit": "毫秒；两套签名共用同一 timestamp / orderRiskTimestamp。"
+  },
+  "response_envelope": {
+    "code": "int (0=成功)",
+    "msg": "string|null",
+    "data": "T|null",
+    "t": "long (毫秒时间戳)"
+  },
+  "endpoints": [
+    {
+      "name": "scan",
+      "group": "扫一扫",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/scan/v2",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "key",
+        "value"
+      ],
+      "optional_form": [],
+      "response_type": "ScanV2Bean",
+      "notes": "扫一扫结果：key 为 NQT / IMEI / SN，value 为对应码值；普通商品码用 key=goodsId。"
+    },
+    {
+      "name": "goods-details",
+      "group": "商品/设备信息",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/normal/details",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId"
+      ],
+      "optional_form": [],
+      "response_type": "GoodsDetail",
+      "notes": ""
+    },
+    {
+      "name": "skus",
+      "group": "商品/设备信息",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/normal/skus",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId"
+      ],
+      "optional_form": [
+        "appointPage"
+      ],
+      "response_type": "JsonObject",
+      "notes": ""
+    },
+    {
+      "name": "attach-list",
+      "group": "商品/设备信息",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/attachList/v3",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId"
+      ],
+      "optional_form": [],
+      "response_type": "ArrayList<AttachItem>",
+      "notes": ""
+    },
+    {
+      "name": "attach-list-v2",
+      "group": "商品/设备信息",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/attachList/v2",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId"
+      ],
+      "optional_form": [],
+      "response_type": "ArrayList<AttachItem>",
+      "notes": ""
+    },
+    {
+      "name": "sign-url",
+      "group": "支付宝签约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/alipay/signUrl",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [],
+      "optional_form": [],
+      "response_type": "SingUrl",
+      "notes": ""
+    },
+    {
+      "name": "is-sign",
+      "group": "支付宝签约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/alipay/isSign",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [],
+      "optional_form": [],
+      "response_type": "Boolean",
+      "notes": ""
+    },
+    {
+      "name": "water-unlock",
+      "group": "水控/淋浴",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/water/unlock",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "skuId",
+        "promotions"
+      ],
+      "optional_form": [
+        "payType",
+        "iotBOrderNo"
+      ],
+      "response_type": "Unlock",
+      "notes": "HeaderMap 另带 imei/categoryCode/lat/lng，并据此生成 orderRiskSign。payType、iotBOrderNo 非空才发送。",
+      "required_headers": [
+        "imei",
+        "categoryCode",
+        "lat",
+        "lng"
+      ],
+      "risk_signed": true
+    },
+    {
+      "name": "shower-unlock",
+      "group": "水控/淋浴",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/shower/unlock",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "skuId",
+        "promotions"
+      ],
+      "optional_form": [
+        "payType",
+        "iotBOrderNo"
+      ],
+      "response_type": "Unlock",
+      "notes": "HeaderMap 另带 imei/categoryCode/lat/lng，并据此生成 orderRiskSign。payType、iotBOrderNo 非空才发送。",
+      "required_headers": [
+        "imei",
+        "categoryCode",
+        "lat",
+        "lng"
+      ],
+      "risk_signed": true
+    },
+    {
+      "name": "ble-water-unlock",
+      "group": "水控/淋浴",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/ble/water/unlock",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "skuId",
+        "promotions"
+      ],
+      "optional_form": [
+        "payType",
+        "iotBOrderNo"
+      ],
+      "response_type": "ShowerCmd",
+      "notes": "蓝牙场景；payType、iotBOrderNo 非空才发送。"
+    },
+    {
+      "name": "ble-shower-unlock",
+      "group": "水控/淋浴",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/ble/shower/unlock",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "skuId",
+        "promotions"
+      ],
+      "optional_form": [
+        "payType",
+        "iotBOrderNo"
+      ],
+      "response_type": "ShowerCmd",
+      "notes": "蓝牙场景；payType、iotBOrderNo 非空才发送。"
+    },
+    {
+      "name": "water-sync",
+      "group": "水控/淋浴",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/water/sync",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "skuId"
+      ],
+      "optional_form": [],
+      "response_type": "ShowerSync",
+      "notes": ""
+    },
+    {
+      "name": "shower-sync",
+      "group": "水控/淋浴",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/shower/sync",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "skuId"
+      ],
+      "optional_form": [],
+      "response_type": "ShowerSync",
+      "notes": ""
+    },
+    {
+      "name": "water-end",
+      "group": "水控/淋浴",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/goods/endWater",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId"
+      ],
+      "optional_form": [],
+      "response_type": "Boolean",
+      "notes": ""
+    },
+    {
+      "name": "shower-end",
+      "group": "水控/淋浴",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/shower/goods/remoteEnd",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId"
+      ],
+      "optional_form": [
+        "orderNo"
+      ],
+      "response_type": "Boolean",
+      "notes": "orderNo 非空才发送。"
+    },
+    {
+      "name": "msg-sync",
+      "group": "设备状态/指令",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/machine/msg/sync",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "msgId"
+      ],
+      "optional_form": [],
+      "response_type": "MsgSyncBean",
+      "notes": ""
+    },
+    {
+      "name": "machine-sync",
+      "group": "设备状态/指令",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/machine/sync",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "msgId"
+      ],
+      "optional_form": [],
+      "response_type": "Boolean",
+      "notes": ""
+    },
+    {
+      "name": "device-is-start",
+      "group": "设备状态/指令",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/machine/device_is_start",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "orderNo"
+      ],
+      "optional_form": [],
+      "response_type": "Boolean",
+      "notes": ""
+    },
+    {
+      "name": "encryption-cmd",
+      "group": "设备状态/指令",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/machine/encryption/cmd",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "type",
+        "goodsId"
+      ],
+      "optional_form": [
+        "identify"
+      ],
+      "response_type": "Cmd",
+      "notes": "type=\"3\"、identify 为空串时为常见调用；identify 仅非空才发送。"
+    },
+    {
+      "name": "device-check",
+      "group": "设备状态/指令",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/trade/check_device_status",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId"
+      ],
+      "optional_form": [],
+      "response_type": "HealthCheckBean",
+      "notes": ""
+    },
+    {
+      "name": "device-fault",
+      "group": "设备状态/指令",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/trade/device/find_fault",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "orderNo"
+      ],
+      "optional_form": [],
+      "response_type": "DeviceFaultBean",
+      "notes": ""
+    },
+    {
+      "name": "check-can-use",
+      "group": "洗烘附加/门店",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/appoint/checkMachineCanUse",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "skuId"
+      ],
+      "optional_form": [],
+      "response_type": "Boolean",
+      "notes": ""
+    },
+    {
+      "name": "last-order",
+      "group": "洗烘附加/门店",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/shower/goods/lastOrder",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId"
+      ],
+      "optional_form": [],
+      "response_type": "LastOrderBean",
+      "notes": ""
+    },
+    {
+      "name": "popup-shop",
+      "group": "洗烘附加/门店",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/popup/shop",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "shopId",
+        "tradeMain"
+      ],
+      "optional_form": [
+        "goodsId",
+        "multipleSwitch"
+      ],
+      "response_type": "ArrayList<PopShop>",
+      "notes": "原 App tradeMain 为 String.valueOf(int)。goodsId 非空、multipleSwitch 非空白才发送。"
+    },
+    {
+      "name": "appoint-select-time",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/appointNew/selectPreTime",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "shopId",
+        "goodsId",
+        "skuId"
+      ],
+      "optional_form": [
+        "dryerTime"
+      ],
+      "response_type": "DayData",
+      "notes": "dryerTime 非空才发送。"
+    },
+    {
+      "name": "appoint-before-check",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/appointNew/appointBeforeCheck",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "shopId",
+        "goodsId"
+      ],
+      "optional_form": [],
+      "response_type": "JsonObject",
+      "notes": ""
+    },
+    {
+      "name": "appoint-create",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/appointNew/addPre",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "shopId",
+        "goodsId",
+        "skuId",
+        "appointStartTime"
+      ],
+      "optional_form": [
+        "dryerTime"
+      ],
+      "response_type": "AppointResultBean",
+      "notes": "dryerTime 非空才发送。"
+    },
+    {
+      "name": "appoint-can-use",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/appointNew/canUseList",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId"
+      ],
+      "optional_form": [],
+      "response_type": "ItemsList<WashReserveCanUse>",
+      "notes": ""
+    },
+    {
+      "name": "appoint-add",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/shower/appoint/add",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "goodsId",
+        "userId"
+      ],
+      "optional_form": [],
+      "response_type": "AppointAdd",
+      "notes": ""
+    },
+    {
+      "name": "appoint-list",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/shower/appoint/list",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "page",
+        "pageSize"
+      ],
+      "optional_form": [],
+      "response_type": "ItemsList<AppointOrder>",
+      "notes": ""
+    },
+    {
+      "name": "appoint-detail",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/shower/appoint/detail",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "appointOrderId"
+      ],
+      "optional_form": [],
+      "response_type": "AppointOrderDetail",
+      "notes": ""
+    },
+    {
+      "name": "appoint-cancel",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/shower/appoint/cancel",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "appointOrderId"
+      ],
+      "optional_form": [],
+      "response_type": "Boolean",
+      "notes": ""
+    },
+    {
+      "name": "appoint-delete",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/shower/appoint/delete",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "appointOrderId"
+      ],
+      "optional_form": [],
+      "response_type": "String",
+      "notes": ""
+    },
+    {
+      "name": "appoint-start",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/appointNew/startMachine",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "appointOrderId"
+      ],
+      "optional_form": [],
+      "response_type": "AppointMachineStartBean",
+      "notes": ""
+    },
+    {
+      "name": "appoint-reserve-cancel",
+      "group": "预约",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/appointNew/reserve/pre/cancel",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "orderId"
+      ],
+      "optional_form": [],
+      "response_type": "Boolean",
+      "notes": ""
+    },
+    {
+      "name": "preview",
+      "group": "下单/支付",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/trade/preview/v4",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "promotions",
+        "items",
+        "isAutoSelectPromotion"
+      ],
+      "optional_form": [
+        "forbiddenPromotions"
+      ],
+      "response_type": "OrderPayPreview",
+      "notes": "forbiddenPromotions 是 App 在 orgId 非空时构造的 OrderPromotion JSON 字符串，一般无需手填。"
+    },
+    {
+      "name": "order-create",
+      "group": "下单/支付",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/trade/create",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "promotions",
+        "items"
+      ],
+      "optional_form": [
+        "appointOrderId",
+        "suishoubuItems",
+        "shippingAddressId",
+        "valueCouponPackChecked"
+      ],
+      "response_type": "OrderCreate",
+      "notes": "HeaderMap 另带 imei/categoryCode/lat/lng，并据此生成 orderRiskSign。appointOrderId/suishoubuItems/shippingAddressId 非空才发送；valueCouponPackChecked 为 true 时发送字符串 true。",
+      "required_headers": [
+        "imei",
+        "categoryCode",
+        "lat",
+        "lng"
+      ],
+      "risk_signed": true
+    },
+    {
+      "name": "after-pay",
+      "group": "下单/支付",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/order/afterPay/creating",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "orderNo"
+      ],
+      "optional_form": [],
+      "response_type": "AfterPay",
+      "notes": ""
+    },
+    {
+      "name": "order-start",
+      "group": "下单/支付",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/trade/order/start",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "orderNo"
+      ],
+      "optional_form": [],
+      "response_type": "String",
+      "notes": ""
+    },
+    {
+      "name": "prepay",
+      "group": "下单/支付",
+      "method": "POST",
+      "url": "https://userapi.qiekj.com/pay/unify/prePay",
+      "content_type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "required_form": [
+        "orderNo",
+        "payType",
+        "againFlag"
+      ],
+      "optional_form": [
+        "outVoucherId",
+        "thirdChannel",
+        "channelDiscountToken"
+      ],
+      "response_type": "PrePay",
+      "notes": "outVoucherId/thirdChannel/channelDiscountToken 非空才发送。"
+    }
+  ],
+  "supplementary_endpoints": [
+    {
+      "group": "预约",
+      "method": "GET",
+      "url": "https://userapi.qiekj.com/appoint/sync/{orderId}?token=<token>",
+      "path": "/appoint/sync/{orderId}",
+      "caller": "ShopDetailsViewModel.appointSync",
+      "notes": "ApiService @Path orderId, @Query token；客户端可用 raw --method GET --path /appoint/sync/<orderId> --query token=...。"
+    },
+    {
+      "group": "门店/附近设备",
+      "method": "POST",
+      "path": "/shop/outline",
+      "form": {
+        "required": [
+          "shopId",
+          "needType",
+          "longitude",
+          "latitude"
+        ],
+        "notes": "needType=\"true\"",
+        "caller": "ShopDetailsViewModel.getShopDetails"
+      }
+    },
+    {
+      "group": "门店/附近设备",
+      "method": "POST",
+      "path": "/position/shower/detail",
+      "form": {
+        "required": [
+          "positionId",
+          "longitude",
+          "latitude",
+          "userId"
+        ]
+      },
+      "caller": "ShopDetailsViewModel.getShowerDetail"
+    },
+    {
+      "group": "门店/附近设备",
+      "method": "POST",
+      "path": "/shower/goods/nearByList",
+      "form": {
+        "required": [
+          "shopId",
+          "longitude",
+          "latitude",
+          "positionId"
+        ]
+      },
+      "caller": "ShopDetailsViewModel.getShowerDetail"
+    },
+    {
+      "group": "门店/附近设备",
+      "method": "POST",
+      "path": "/appointNew/newNearByList",
+      "form": {
+        "required": [
+          "shopId"
+        ]
+      },
+      "caller": "shopMachineModel"
+    },
+    {
+      "group": "门店/附近设备",
+      "method": "POST",
+      "path": "/appointNew/point/listByShopId",
+      "form": {
+        "required": [
+          "shopId",
+          "machineTypeId"
+        ]
+      },
+      "caller": "shopPoint"
+    },
+    {
+      "group": "门店/附近设备",
+      "method": "POST",
+      "path": "/machineModel/near/machines",
+      "form": {
+        "required": [
+          "page",
+          "pageSize",
+          "shopId",
+          "machineTypeId",
+          "goodsPage"
+        ]
+      },
+      "caller": "shopTypeMachines"
+    },
+    {
+      "group": "门店/附近设备",
+      "method": "POST",
+      "path": "/appointNew/near/newMachines",
+      "form": {
+        "required": [
+          "goodsPage",
+          "pageSize",
+          "shopId",
+          "machineTypeId",
+          "orgId"
+        ]
+      },
+      "caller": "shopPointMachines"
+    },
+    {
+      "group": "门店/附近设备",
+      "method": "POST",
+      "path": "/promotionCenter/ownedByUser",
+      "form": {
+        "required": [
+          "shopId"
+        ]
+      },
+      "caller": "promotionCenter"
+    },
+    {
+      "group": "门店/附近设备",
+      "method": "POST",
+      "path": "/shower/goods/list",
+      "form": {
+        "required": [
+          "shopId",
+          "positionId"
+        ]
+      },
+      "caller": "showerList"
+    }
+  ],
+  "schemas": {
+    "ApiResponse<T>": {
+      "code": "int (0=成功)",
+      "msg": "string|null",
+      "data": "T|null",
+      "t": "long (毫秒时间戳)"
+    },
+    "ScanV2Bean": {
+      "categoryCode": "string",
+      "categoryName": "string",
+      "id": "string",
+      "shopWhitelist": "string",
+      "type": "string",
+      "jumpToAlipayFlag": "boolean",
+      "jumpToAlipayFlag2": "boolean",
+      "jumpToDevicePageFlag": "boolean",
+      "shopCanReserve": "boolean",
+      "mpPositionType": "int",
+      "shopId": "int"
+    },
+    "GoodsDetail": {
+      "announcementContent": "string",
+      "brandExposure": "string",
+      "brandLogo": "string",
+      "brandName": "string",
+      "categoryCode": "string",
+      "communication": "string",
+      "createTime": "string",
+      "deviceErrorCode": "string",
+      "deviceErrorMsg": "string",
+      "extAttr": "string",
+      "goodsId": "string",
+      "imei": "string",
+      "machineId": "string",
+      "name": "string",
+      "orgId": "string",
+      "orgName": "string",
+      "payment": "string",
+      "serviceTelephone": "string",
+      "shopId": "string",
+      "chargingPile": "ChargingPile",
+      "consumerServiceVOs": "List<ConsumerServiceDTO>",
+      "payTypes": "List<Integer>",
+      "newOpenRules": "ArrayList<OpenRules>",
+      "isBluetooth": "int",
+      "isReserve": "int",
+      "payModel": "int",
+      "positionId": "int",
+      "remainTime": "int",
+      "stockType": "int",
+      "tradeMain": "int",
+      "supportAppUserFinish": "boolean",
+      "userShowUseWaterDetail": "boolean"
+    },
+    "Unlock": {
+      "msgId": "string",
+      "orderNo": "string"
+    },
+    "ShowerSync": {
+      "amount": "string",
+      "identify": "string",
+      "status": "int",
+      "workStatus": "int"
+    },
+    "ShowerCmd": {
+      "cmd": "Cmd",
+      "msgId": "string",
+      "orderNo": "string"
+    },
+    "Cmd": {
+      "bleCmd": "string",
+      "encryptionCmd": "string",
+      "msgId": "string",
+      "startCmd": "string"
+    },
+    "MsgSyncBean": {
+      "code": "string",
+      "state": "string"
+    },
+    "HealthCheckBean": {
+      "faultDesc": "string",
+      "msgId": "string",
+      "health": "boolean"
+    },
+    "LastOrderBean": {
+      "lastGoodsId": "string",
+      "lastGoodsName": "string",
+      "lastOrderNo": "string"
+    },
+    "DeviceFaultBean": {
+      "deviceId": "string",
+      "goodsId": "string",
+      "bindStatus": "string",
+      "deviceName": "string",
+      "faultDesc": "string",
+      "solution": "string",
+      "deviceWorkStatus": "int"
+    },
+    "AfterPay": {
+      "orderId": "string",
+      "orderNo": "string",
+      "payType": "string",
+      "orderStatus": "int"
+    },
+    "OrderCreate": {
+      "orderId": "string",
+      "tradeNo": "string",
+      "tradeType": "int"
+    },
+    "OrderPayPreview": {
+      "discountPrice": "string",
+      "originPrice": "string",
+      "realPrice": "string",
+      "tradeType": "int",
+      "items": "List<GoodsItem>",
+      "promotions": "List<Promotions>",
+      "purchasablePromotions": "List<PurchasablePromotions>"
+    },
+    "PrePay": {
+      "exist": "boolean",
+      "gateway": "string",
+      "messageId": "string",
+      "prepayParam": "string",
+      "payTypeList": "ArrayList<Integer>"
+    },
+    "PopShop": {
+      "active": "int",
+      "completeNum": "int",
+      "eventActiveId": "int",
+      "eventState": "int",
+      "isForceUse": "int",
+      "popupType": "int",
+      "tradeMain": "Integer|null",
+      "balance": "string",
+      "balanceAmount": "string",
+      "balanceLimit": "string",
+      "balanceLimitAmount": "string",
+      "endTime": "string",
+      "expireTime": "string"
+    },
+    "AttachItem": {
+      "categoryCode": "string",
+      "categoryName": "string",
+      "description": "string",
+      "feature": "string",
+      "goodsId": "string",
+      "name": "string",
+      "price": "string",
+      "skuId": "string",
+      "tags": "string",
+      "categoryId": "int",
+      "copies": "int",
+      "extValue": "int",
+      "goodsType": "int",
+      "orgId": "int",
+      "positionId": "int",
+      "checkbox": "boolean",
+      "isDefault": "boolean",
+      "isLast": "boolean",
+      "skuMisc": "SkuMisc"
+    },
+    "AppointResultBean": {
+      "appointOrderId": "string",
+      "goodsId": "string",
+      "num": "string",
+      "skuId": "string"
+    },
+    "ItemsList<T>": {
+      "items": "List<T>",
+      "total": "int"
+    },
+    "WashReserveCanUse": {
+      "appointOrderId": "string",
+      "appointStartTime": "string",
+      "categoryCode": "string",
+      "createTime": "string",
+      "deviceName": "string",
+      "functionDescribe": "string",
+      "functionName": "string",
+      "incompleteOrderId": "string",
+      "incompleteOrderNo": "string",
+      "machineFunctionId": "string",
+      "machineId": "string",
+      "needMinutes": "string",
+      "price": "string",
+      "shopName": "string",
+      "startTime": "string",
+      "tzjCanEndTime": "string",
+      "code": "int",
+      "deviceFlag": "boolean",
+      "tzjFlag": "boolean",
+      "machine": "Machine",
+      "skuItems": "ArrayList<OrderPreviewQuest>"
+    },
+    "DayData": {
+      "dayList": "ArrayList<AppointDateBean>"
+    },
+    "AppointOrder": {
+      "notes": "预约单大对象；含 id/status/startTime/goodsId/skuId/skuName/appointmentOrder/machine/shop/order/skuItems 等。"
+    },
+    "AppointOrderDetail": {
+      "notes": "预约单详情大对象；含预约、设备、商品、订单、skuItems 等嵌套对象。"
+    },
+    "ReserveAddBean": {
+      "notes": "预约添加结果；含 recommendTime1/recommendTime2 等推荐时间。"
+    },
+    "SingUrl": {
+      "url": "string (支付宝签约网关 URL)"
+    },
+    "JsonObject": {
+      "notes": "动态 JSON；goods/normal/skus 的规格结构未固化为 data class。"
+    },
+    "Boolean": {
+      "notes": "data 为 true/false。"
+    },
+    "String": {
+      "notes": "data 为字符串或 null。"
+    },
+    "ArrayList<AttachItem>": {
+      "notes": "data 为 AttachItem 数组。"
+    },
+    "ArrayList<PopShop>": {
+      "notes": "data 为 PopShop 数组。"
+    },
+    "ArrayList<WashReserveCanUse>": {
+      "notes": "data 为 WashReserveCanUse 数组。"
+    }
+  },
+  "live_validation": {
+    "date": "2026-12-19 (Asia/Shanghai)",
+    "target": "https://userapi.qiekj.com",
+    "method": "使用用户 HAR 会话做只读探测；假设备号 NQT=TEST000000 / goodsId=1 / skuId=1；另做匿名和错签名对照。未发送解锁、结束、下单、支付。 登录链路只做了匿名/占位手机号 13800138000 的只读与错误分支探测；未触发真实短信发送。",
+    "observed": [
+      {
+        "request": "匿名 scan NQT=TEST000000",
+        "response": {
+          "code": -1,
+          "msg": "版本过低，请升级APP后再使用"
+        }
+      },
+      {
+        "request": "HAR 会话 scan NQT=TEST000000",
+        "response": {
+          "code": 4000,
+          "msg": "设备未绑定，请联系商家绑定后再使用。故障码【4000】"
+        }
+      },
+      {
+        "request": "HAR 会话 water/sync skuId=1",
+        "response": {
+          "code": 4001,
+          "msg": "机器功能无效"
+        }
+      },
+      {
+        "request": "HAR 会话 shower/sync skuId=1",
+        "response": {
+          "code": 4001,
+          "msg": "机器功能无效"
+        }
+      },
+      {
+        "request": "HAR 会话 appoint/canUseList goodsId=1",
+        "response": {
+          "code": 0,
+          "msg": "成功",
+          "data": {
+            "items": []
+          }
+        }
+      },
+      {
+        "request": "HAR 会话 alipay/isSign",
+        "response": {
+          "code": 0,
+          "msg": "成功",
+          "data": false
+        }
+      },
+      {
+        "request": "HAR 会话 goods/lastOrder goodsId=1",
+        "response": {
+          "code": 100000,
+          "msg": "商品不存在, goodsId=1"
+        }
+      },
+      {
+        "request": "HAR 会话 water/sync + 错 sign/timestamp/Version 对照",
+        "response": "code 4001 与正确签名相同；goods-details 错签名仍 code 4000。仅说明这些只读路径未先拒绝错误签名头。"
+      },
+      {
+        "request": "匿名 POST /captcha/isNeedCaptcha {phone:13800138000,businessType:ACCOUNT_AUTHORIZATION,authorizationClientType:401}",
+        "response": {
+          "code": 0,
+          "msg": "成功",
+          "data": {
+            "needCaptcha": true
+          }
+        }
+      },
+      {
+        "request": "匿名 POST /captcha/checkCaptchaValid 同上 + captchaVerifyParam=DUMMY_INVALID_PARAM",
+        "response": {
+          "code": 0,
+          "msg": "成功",
+          "data": {
+            "result": false
+          }
+        }
+      },
+      {
+        "request": "匿名 POST /user/reg {channel:android_app,phone:13800138000,verify:000000}（未发送过短信）",
+        "response": {
+          "code": 1001,
+          "msg": "短信验证码不正确",
+          "data": null
+        }
+      },
+      {
+        "request": "匿名 POST /common/isNeedCaptcha {phone:13800138000}（旧版）",
+        "response": {
+          "code": 0,
+          "msg": "成功",
+          "data": false
+        }
+      }
+    ],
+    "limits": [
+      "没有真实设备码、绑定设备、有效门店规格或可用订单，无法完成一次真实取水/洗衣/烘干；业务错误码不代表解锁成功。",
+      "签名算法来自字节码；服务端是否在所有写接口强制验签未做破坏性测试。",
+      "状态码仅保留 APK 1.153.0 提取时的语义，服务端可能更新。",
+      "登录链路：未用真实手机号发起 send-code，未取得真实 captchaVerifyParam 与短信验证码，因此真实发送短信→换取 token 的端到端成功分支未在线跑通；该分支由本地 Mock 测试覆盖（4 个请求的路径、字段、顺序、错误短路、token 落盘）。"
+    ]
+  },
+  "login_flow": {
+    "summary": "手机号 + 短信验证码登录（LoginViewModel.kt / PhoneLoginActivity.kt，SmsScene.LOGIN）。4 个 Retrofit @FormUrlEncoded @POST @FieldMap 接口，全部走同一个 HeadInterceptor 签名。",
+    "sources": [
+      ".scratch/pangguai_re/jadx3/sources/com/qiekj/user/viewmodel/LoginViewModel.java",
+      ".scratch/pangguai_re/jadx3/sources/com/qiekj/user/ui/activity/login/PhoneLoginActivity.java",
+      ".scratch/pangguai_re/jadx3/sources/com/qiekj/user/manager/SmsScene.java",
+      ".scratch/pangguai_re/jadx3/sources/com/qiekj/user/manager/AliyunCaptchaManager.java",
+      ".scratch/pangguai_re/netapi/sources/com/qiekj/user/http/ApiService.java"
+    ],
+    "scene_business_type": {
+      "login": "ACCOUNT_AUTHORIZATION",
+      "bind": "ACCOUNT_AUTHORIZATION",
+      "CHANGE_PHONE": "DEFAULT_MEMBER_SMS（不用于登录，客户端未开放）"
+    },
+    "captcha_params": {
+      "phone": "<11位手机号>",
+      "businessType": "ACCOUNT_AUTHORIZATION",
+      "authorizationClientType": "401"
+    },
+    "steps": [
+      {
+        "step": 1,
+        "name": "need-captcha",
+        "cli": "login-need-captcha --phone <手机号> [--scene login]",
+        "method": "POST",
+        "url": "https://userapi.qiekj.com/captcha/isNeedCaptcha",
+        "form": [
+          "phone",
+          "businessType=ACCOUNT_AUTHORIZATION",
+          "authorizationClientType=401"
+        ],
+        "response": "ApiResponse<CaptchaNeedBean>，data={\"needCaptcha\": true|false}",
+        "caller": "LoginViewModel.isNeedCaptchaV2(phone, scene)；PhoneLoginActivity.checkNeedCaptcha() 在用户点击获取验证码并勾选协议后调用"
+      },
+      {
+        "step": 2,
+        "name": "check-captcha",
+        "cli": "login-check-captcha --phone <手机号> --captcha-verify-param <阿里云票据>",
+        "method": "POST",
+        "url": "https://userapi.qiekj.com/captcha/checkCaptchaValid",
+        "form": [
+          "phone",
+          "businessType=ACCOUNT_AUTHORIZATION",
+          "authorizationClientType=401",
+          "captchaVerifyParam=<阿里云验证码2.0 success 回调参数>"
+        ],
+        "when": "仅当 needCaptcha=true",
+        "response": "ApiResponse<CaptchaValidBean>，data={\"result\": true|false}；false 时 App 提示“验证未通过，请重试”，不发送短信",
+        "caller": "LoginViewModel.checkCaptchaValid(phone, scene, captchaVerifyParam)"
+      },
+      {
+        "step": 3,
+        "name": "send-code",
+        "cli": "login-send-code --phone <手机号>",
+        "method": "POST",
+        "url": "https://userapi.qiekj.com/common/sms/sendCode/captcha",
+        "form": [
+          "phone",
+          "businessType=ACCOUNT_AUTHORIZATION",
+          "authorizationClientType=401"
+        ],
+        "notes": "App 的 sendCodeWithCaptcha 在 checkCaptchaValid 通过后只提交 captchaParams 三项；captchaVerifyParam 不随此请求发送，由服务端按手机号关联已通过的校验。",
+        "response": "ApiResponse<String>",
+        "caller": "LoginViewModel.sendCodeWithCaptcha(phone, SmsScene.LOGIN) → sendCodeCaptcha"
+      },
+      {
+        "step": 4,
+        "name": "login",
+        "cli": "login-verify --phone <手机号> --code <短信验证码> [--save-config]",
+        "method": "POST",
+        "url": "https://userapi.qiekj.com/user/reg",
+        "form": [
+          "channel=android_app",
+          "phone=<手机号>",
+          "verify=<短信验证码>"
+        ],
+        "response": "ApiResponse<LoginBean>；data.token 即 Authorization 用的登录 token，data 还含 newRegister/userInfo/homeType/adId/forcedBind/forcedBindToken 等",
+        "caller": "LoginViewModel.login(phone, authCode) → ApiService.login(Map)"
+      }
+    ],
+    "wizard": "python pangguai_client.py login --phone <手机号> [--captcha-verify-param <票据>] [--code <短信验证码>] [--save-config]：按 1→2(如需)→3→4 执行；stdout 始终是纯 JSON（{ok,phone,steps[],...}），交互提示写 stderr；退出码 0 成功，1 业务失败，2 网络错误，3 需要/未通过人机校验（未发短信），4 短信已发但缺验证码。",
+    "captcha": {
+      "provider": "阿里云验证码 2.0 (AliyunCaptcha)",
+      "scene_id": "1vll7svy",
+      "prefix": "90dsv7",
+      "mode": "popup",
+      "obtaining_note": "captchaVerifyParam 由阿里云验证码前端在完成人机校验后签发，客户端不伪造；需从官方 App 弹窗或同 SceneId 的阿里云验证码2.0页面取得后传给 login-check-captcha / login --captcha-verify-param。",
+      "region": "cn",
+      "language": "cn",
+      "timeout_ms": 10000,
+      "init_timeout_ms": 12000
+    },
+    "legacy_not_used": {
+      "paths": [
+        "/common/isNeedCaptcha {phone} → data:false(实测)",
+        "/captcha/checkCaptcha {suitScene:3,userPhone,validate}",
+        "/common/sms/sendCode {phone,template}"
+      ],
+      "note": "这些是 LoginViewModel 里的旧版方法，当前 PhoneLoginActivity 走 isNeedCaptchaV2→checkCaptchaValid→sendCode/captcha，客户端未使用旧链路。"
+    },
+    "token_storage": "login-verify/login 带 --save-config 且响应含 data.token 时写入同目录 pangguai_config.json 的 token 键（保留其它键，UTF-8 缩进 JSON）；后续命令自动读取。"
+  }
+}

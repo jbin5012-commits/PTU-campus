@@ -42,6 +42,7 @@ shots/
 
 # ---- 本地密钥 / 备份 ----
 keystore.properties
+pangguai_config.json
 *.jks
 *.keystore
 *.p12

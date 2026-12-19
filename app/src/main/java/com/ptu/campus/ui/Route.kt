@@ -30,6 +30,8 @@ sealed class Route {
     object PickupCodes : Route()
     object Cpdaily : Route()
     object Express : Route()
+    /** 胖乖生活：短信登录与饮水 / 洗烘设备只读查询。 */
+    object Pangguai : Route()
     object Widgets : Route()
     object WidgetPreview : Route()
     object About : Route()
