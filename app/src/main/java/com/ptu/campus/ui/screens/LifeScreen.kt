@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.LocalLibrary
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.MeetingRoom
@@ -76,7 +77,7 @@ private data class LifeEntry(
     val accent: LifeAccent = LifeAccent.BLUE,
 )
 
-/** 核心高频服务（重点突出图书馆、快递、空教室、校园网、今日校园、完美校园、身份码）。 */
+/** 核心高频服务（重点突出图书馆、快递、空教室、校园网、今日校园、完美校园、胖乖生活、身份码）。 */
 private val CORE_LIFE_ENTRIES = listOf(
     LifeEntry("library", "图书馆", "馆藏检索与空间预约", Icons.Outlined.LocalLibrary, Route.Library, LifeAccent.BLUE),
     LifeEntry("express", "快递物流", "单号追踪与驿站状态", Icons.Outlined.LocalShipping, Route.Express, LifeAccent.PINK),
@@ -84,6 +85,7 @@ private val CORE_LIFE_ENTRIES = listOf(
     LifeEntry("campusnet", "校园网", "自动认证与后台守护", Icons.Outlined.Wifi, Route.CampusNet, LifeAccent.BLUE),
     LifeEntry("cpdaily", "今日校园", "自动查寝与日常考勤", Icons.Outlined.FactCheck, Route.Cpdaily, LifeAccent.PINK),
     LifeEntry("perfectcampus", "完美校园", "宿舍水电与热水账单", Icons.Outlined.WaterDrop, Route.PerfectCampus, LifeAccent.AMBER),
+    LifeEntry("pangguai", "胖乖生活", "扫码查看饮水与洗烘设备", Icons.Outlined.LocalLaundryService, Route.Pangguai, LifeAccent.TEAL),
     LifeEntry("identity", "校园身份码", "门禁通行与校园身份凭证", Icons.Outlined.Badge, Route.Identity, LifeAccent.TEAL),
 )
 

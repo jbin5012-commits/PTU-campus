@@ -113,6 +113,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 图书馆（馆藏检索 + 空间预约）面板；会话 token 独立加密保存，状态不落盘。 */
     val library = LibraryController(app)
 
+    /** 胖乖生活：短信登录与设备资料只读查询，会话 token 独立加密保存。 */
+    val pangguai = PangguaiController(app)
+
     val lib get() = library.library
     val opac get() = library.opac
 

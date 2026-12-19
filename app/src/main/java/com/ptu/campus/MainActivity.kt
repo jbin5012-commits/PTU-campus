@@ -91,6 +91,7 @@ import com.ptu.campus.ui.screens.LicensesScreen
 import com.ptu.campus.ui.screens.LifeScreen
 import com.ptu.campus.ui.screens.MeScreen
 import com.ptu.campus.ui.screens.NfcScreen
+import com.ptu.campus.ui.screens.PangguaiScreen
 import com.ptu.campus.ui.screens.PerfectCampusScreen
 import com.ptu.campus.ui.screens.PickupScreen
 import com.ptu.campus.ui.screens.StudyScreen
@@ -166,6 +167,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "ykt", "card" -> pages.add(Route.Ykt)
                 "nfc" -> pages.add(Route.Nfc)
                 "wanxiao", "perfectcampus" -> pages.add(Route.PerfectCampus)
+                "pangguai" -> pages.add(Route.Pangguai)
                 "express", "parcels" -> pages.add(Route.Express)
                 "identity" -> pages.add(Route.Identity)
                 "payment", "paycode" -> pages.add(Route.Payment)
@@ -375,6 +377,7 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.Jw -> JwScreen(vm, onBack, onOpenRooms = { onOpen(Route.Rooms) }, onOpenTimetable = { onOpen(Route.Timetable) }, onOpenGrades = { onOpen(Route.Grades) })
         is Route.Library -> LibraryScreen(vm, onBack, onOpenLogin = { onOpen(Route.LibraryLogin) })
         is Route.LibraryLogin -> LibraryLoginScreen(vm, onBack)
+        is Route.Pangguai -> PangguaiScreen(vm, onBack)
         is Route.Timetable -> TimetableScreen(vm, onOpen, onBack = onBack)
         is Route.Grades -> GradesScreen(vm, onBack)
         is Route.Ykt -> YktScreen(vm, onBack)
