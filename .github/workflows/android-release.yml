@@ -24,6 +24,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        uses: ./.github/actions/android-sdk
       - uses: gradle/actions/setup-gradle@v4
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -51,6 +54,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        uses: ./.github/actions/android-sdk
       - uses: gradle/actions/setup-gradle@v4
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -65,7 +71,7 @@ jobs:
             echo "----- last 120 lines of the Gradle log -----"
             tail -n 120 "$RUNNER_TEMP/android-tests.log"
             echo "----- end of log tail -----"
-            MSG=$(tail -n 40 "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+            MSG=$(tail -n 12 "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
             echo "::error title=Android JVM unit tests failed::$MSG"
           fi
           exit "$rc"
@@ -91,6 +97,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        uses: ./.github/actions/android-sdk
       - uses: gradle/actions/setup-gradle@v4
       - name: Make gradlew executable
         run: chmod +x gradlew

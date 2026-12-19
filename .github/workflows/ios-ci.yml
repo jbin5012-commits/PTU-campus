@@ -47,6 +47,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Gradle configures the Android target of :shared even for the iOS tasks,
+      # so a usable Android SDK is required here too.
+      - uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        uses: ./.github/actions/android-sdk
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Select Xcode 16.4
@@ -68,7 +74,7 @@ jobs:
             echo "----- last 120 lines of the Gradle log -----"
             tail -n 120 "$RUNNER_TEMP/kmp-ios-tests.log"
             echo "----- end of log tail -----"
-            MSG=$(tail -n 40 "$RUNNER_TEMP/kmp-ios-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+            MSG=$(tail -n 12 "$RUNNER_TEMP/kmp-ios-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
             echo "::error title=KMP iOS shared tests failed::$MSG"
           fi
           exit "$rc"
@@ -97,6 +103,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        uses: ./.github/actions/android-sdk
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -139,7 +149,7 @@ jobs:
             grep -E "error:|warning: .*deprecated|ld:|clang|failed|Command " "$RUNNER_TEMP/xcodebuild.log" | tail -n 60 || true
             echo "----- tail -----"
             tail -n 90 "$RUNNER_TEMP/xcodebuild.log"
-            MSG=$(grep -E "error:|Command |BUILD FAILED" "$RUNNER_TEMP/xcodebuild.log" | tail -n 25 | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+            MSG=$(grep -E "error:|Command |BUILD FAILED" "$RUNNER_TEMP/xcodebuild.log" | tail -n 10 | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
             echo "::error title=Xcode simulator build failed::${MSG:-no error lines found}"
           fi
           exit "$rc"

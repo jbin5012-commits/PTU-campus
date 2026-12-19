@@ -1,0 +1,32 @@
+name: Configure Android SDK
+description: Export a usable ANDROID_HOME/ANDROID_SDK_ROOT for Gradle and fail early when no SDK exists.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+        if [ -z "$sdk" ] || [ ! -d "$sdk" ]; then
+          sdk=""
+          for candidate in \
+            /usr/local/lib/android/sdk \
+            "$HOME/Library/Android/sdk" \
+            "$HOME/Android/Sdk" \
+            "$RUNNER_TEMP/android-sdk" ; do
+            if [ -d "$candidate/platforms" ] || [ -d "$candidate/cmdline-tools" ]; then
+              sdk="$candidate"
+              break
+            fi
+          done
+        fi
+        if [ -z "$sdk" ]; then
+          echo "::error title=Android SDK not found::Gradle needs an Android SDK; install one (android-actions/setup-android) before this step."
+          exit 1
+        fi
+        echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+        echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+        echo "Using Android SDK at $sdk"
+        ls "$sdk/platforms" 2>/dev/null | tail -n 5 || echo "(no platforms installed yet)"
+        ls "$sdk/build-tools" 2>/dev/null | tail -n 3 || echo "(no build-tools installed yet)"
