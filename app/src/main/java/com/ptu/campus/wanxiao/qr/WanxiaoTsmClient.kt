@@ -32,6 +32,7 @@ data class WanxiaoTsmProfile(
     val mobileModel: String = "PHK110",
     val osName: String = "android 13",
     val partner: Int = 1,
+    val iccid: String = "",
 ) {
     fun validate() {
         require(sessionId.isNotBlank() && sessionId.none { it.isWhitespace() })
@@ -92,6 +93,53 @@ object WanxiaoTsmProtocol {
     private val HEX8 = Regex("[0-9a-fA-F]{8}")
     private val TIME16 = Regex("\\d{16}")
 
+    /** FastJSON 保留字段插入顺序；手写串避免不同 org.json 实现的 HashMap 顺序差异。 */
+    private fun ordered(vararg fields: Pair<String, Any?>): String = fields.joinToString(",", "{", "}") { (key, value) ->
+        JSONObject.quote(key) + ":" + when (value) {
+            is String -> JSONObject.quote(value)
+            is Number, is Boolean -> value.toString()
+            else -> throw IllegalArgumentException("unsupported wire value")
+        }
+    }
+
+    fun fingerprintBody(p: WanxiaoTsmProfile): String {
+        p.validate()
+        return ordered(
+            "appVersion" to p.appVersion, "asn" to p.asn.toBigInteger().toString(),
+            "command" to "TSM01008", "customerCode" to p.customerCode,
+            "data" to p.fingerprintData(), "imei" to p.imei, "mobileModel" to p.mobileModel,
+            "msisdn" to p.msisdn, "os" to p.osName, "partner" to p.partner,
+            "service" to "GetFingerInfo", "sessionId" to p.sessionId,
+        )
+    }
+
+    /**
+     * 独立取料前的卡同步请求，字段与官方 updateVCardInfo 的 FastJSON 序列化一致。
+     * 独立会话解除 110001「卡信息异常」需要这一步，不能与通用 TSM 信封混用。
+     */
+    fun syncBody(p: WanxiaoTsmProfile): String {
+        p.validate()
+        return ordered(
+            "appVersion" to p.appVersion, "command" to "updateVCardInfo",
+            "customerCode" to p.customerCode,
+            "deviceid" to "02${p.customerCode}${p.customerId}${p.imei}",
+            "iccid" to p.iccid, "imei" to p.imei, "msisdn" to p.msisdn,
+            "partner" to 0, "sessionId" to p.sessionId,
+        )
+    }
+
+    fun keyBody(p: WanxiaoTsmProfile, snr: ByteArray): String {
+        p.validate()
+        require(snr.size == 4)
+        return ordered(
+            "appVersion" to p.appVersion, "customerCode" to p.customerCode,
+            "imei" to p.imei, "mobileModel" to p.mobileModel, "msisdn" to p.msisdn,
+            "os" to p.osName, "partner" to p.partner, "sessionId" to p.sessionId,
+            "command" to "getNewCapecKey",
+            "cardsnr" to snr.joinToString("") { "%02X".format(Locale.US, it) },
+        )
+    }
+
     fun fingerprintRequest(p: WanxiaoTsmProfile): JSONObject {
         p.validate()
         return p.commonFields().apply {
@@ -135,6 +183,29 @@ object WanxiaoTsmProtocol {
         val snrHex = inner.optJSONObject("BODY")?.optString("SCARDSNR", "") ?: ""
         require(HEX8.matches(snrHex)) { "GetFingerInfo 返回的卡片序列号无效" }
         return snrHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    }
+
+    /** 解析 updateVCardInfo；返回的串号必须用于后续 getNewCapecKey。 */
+    fun parseSync(text: String): WanxiaoTsmProvision {
+        val outer = responseObject(text)
+        val raw = outer.opt("data")
+        val inner = when (raw) {
+            is String -> JSONObject(raw)
+            is JSONObject -> raw
+            null -> outer
+            else -> throw IllegalStateException("updateVCardInfo data 无效")
+        }
+        if (inner.has("RESULT") && inner.opt("RESULT")?.toString() != "100") {
+            throw WanxiaoTsmRemoteException(inner.opt("RESULT")?.toString() ?: "missing", inner.optString("MSG", ""))
+        }
+        val card = inner.optJSONObject("BODY") ?: inner
+        val snrHex = card.optString("SCARDSNR", "").ifEmpty { card.optString("scardsnr", "") }
+        require(HEX8.matches(snrHex)) { "updateVCardInfo 返回的卡片序列号无效" }
+        // 同步成功后密钥仍必须向 getNewCapecKey 获取；零填充占位物不用于生成。
+        return WanxiaoTsmProvision(
+            WanxiaoTsmMaterial(ByteArray(16), ByteArray(16), 0.0, 0, "", ""),
+            snrHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
+        )
     }
 
     fun parseKey(text: String): WanxiaoTsmMaterial {
@@ -221,7 +292,7 @@ class WanxiaoTsmClient(
     )
 
     fun fetchFingerprint(): ByteArray = try {
-        val body = WanxiaoTsmProtocol.fingerprintRequest(profile).toString()
+        val body = WanxiaoTsmProtocol.fingerprintBody(profile)
         WanxiaoTsmProtocol.parseFingerprint(transport.post(WanxiaoTsmProtocol.URL, body, headers))
     } catch (e: WanxiaoTsmRemoteException) {
         throw e
@@ -230,12 +301,23 @@ class WanxiaoTsmClient(
     }
 
     fun fetchKey(snr: ByteArray): WanxiaoTsmMaterial = try {
-        val body = WanxiaoTsmProtocol.keyRequest(profile, snr).toString()
+        val body = WanxiaoTsmProtocol.keyBody(profile, snr)
         WanxiaoTsmProtocol.parseKey(transport.post(WanxiaoTsmProtocol.URL, body, headers))
     } catch (e: WanxiaoTsmRemoteException) {
         throw e
     } catch (e: Exception) {
         throw IllegalStateException("TSM 密钥请求失败: ${e.javaClass.simpleName}")
+    }
+
+    /** 独立取料的刷新步骤：同步卡记录后，用新串号请求材料。 */
+    fun syncCard(): WanxiaoTsmProvision = try {
+        WanxiaoTsmProtocol.parseSync(
+            transport.post(WanxiaoTsmProtocol.URL, WanxiaoTsmProtocol.syncBody(profile), headers),
+        )
+    } catch (e: WanxiaoTsmRemoteException) {
+        throw e
+    } catch (e: Exception) {
+        throw IllegalStateException("TSM 卡同步失败: ${e.javaClass.simpleName}")
     }
 
     fun provision(): WanxiaoTsmProvision = try {

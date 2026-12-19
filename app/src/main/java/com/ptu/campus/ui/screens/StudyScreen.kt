@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.School
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +47,8 @@ import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.SectionLabel
 import com.ptu.campus.util.TimeUtils
+import com.ptu.campus.util.TodoAggregator
+import com.ptu.campus.util.TodoKind
 import com.ptu.campus.util.groupAssignments
 
 @Composable
@@ -81,6 +85,39 @@ fun StudyScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 )
             },
         )
+
+        // v2.0 统一待办入口：作业 + 考试合并，只列出最近 3 条，完整列表点开按时间/课程查看。
+        val nowMs = remember(data.assignments, data.exams) { System.currentTimeMillis() }
+        val todoAll = remember(data.assignments, data.exams, nowMs) { TodoAggregator.entries(data, nowMs) }
+        val todoUrgent = TodoAggregator.urgentCount(todoAll, nowMs)
+        PtuCard(
+            Modifier.fillMaxWidth().padding(horizontal = t.spacing.page).padding(bottom = t.spacing.sm),
+            onClick = { onOpen(Route.Todo()) },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Notifications, contentDescription = null, tint = if (todoUrgent > 0) p.accent else p.textDim, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("统一待办", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                    Text("学习通作业 + 智慧树导入 + 教务/学习通考试，按截止时间排序", fontSize = 11.sp, color = p.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    if (todoUrgent > 0) "$todoUrgent 项紧急" else "全部",
+                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.accent,
+                )
+            }
+            if (todoAll.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                todoAll.take(3).forEach { e ->
+                    Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (e.kind == TodoKind.EXAM) "考" else "作", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = p.accent, modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(p.accentSoft).padding(horizontal = 5.dp, vertical = 2.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text(e.title, fontSize = 12.sp, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("${e.source} · ${TimeUtils.countdown(e.dueAt)}", fontSize = 10.sp, color = p.textDim)
+                    }
+                }
+            }
+        }
 
         Row(
             Modifier.fillMaxWidth().padding(horizontal = t.spacing.page),

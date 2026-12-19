@@ -120,6 +120,7 @@ object AutoSync {
             Exam(
                 id = e.id, name = e.name, date = sdfD.format(start), start = sdfT.format(start), end = sdfT.format(end),
                 room = e.room, method = "超星考试",
+                source = "学习通",
             )
         }
         repo.update { cur ->
@@ -241,9 +242,11 @@ object AutoSync {
     // ---------------- 完美校园 · 智能水电 ----------------
 
     private fun runWx(app: Context, repo: Repository, d: com.ptu.campus.data.AppData): Result {
-        val token = d.wanxiaoAuth.token
-        if (token.isBlank()) return Result("完美校园", true, "未登录，跳过")
-        val outId = d.wanxiaoAuth.accountId.ifBlank { d.wanxiaoAccount.ifBlank { d.wanxiaoAuth.phone } }
+        // 只使用本应用独立短信登录得到的会话；不再读取旧官方 H5 登录令牌。
+        val token = com.ptu.campus.wanxiao.qr.WanxiaoAutoManager.currentSession()
+        if (token.isNullOrBlank()) return Result("完美校园", true, "未独立登录，跳过")
+        val outId = com.ptu.campus.wanxiao.qr.WanxiaoAutoManager.currentOutId()
+            .ifBlank { d.wanxiaoAuth.accountId }.trim()
         if (outId.isBlank()) return Result("完美校园", true, "未绑定水电账号，跳过")
         val cal = Calendar.getInstance()
         val nowMonth = "%04d-%02d".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
@@ -260,7 +263,7 @@ object AutoSync {
                 cur.copy(wanxiaoEnergy = energy, wanxiaoAuth = cur.wanxiaoAuth.copy(accountId = outId), wanxiaoAccount = cur.wanxiaoAccount.ifBlank { outId })
             }
             val e = energy.meter(0); val w = energy.meter(1)
-            // 一卡通余额：用同一 token 顺带拉余额与流水，失败不影响水电结果
+            // 一卡通余额：用同一独立会话顺带拉余额与流水，失败不影响水电结果
             var yktNote = ""
             val yktRes = runCatching { YktClient.account(token) }.getOrNull()
             if (yktRes != null && yktRes.ok && yktRes.value != null) {
@@ -286,7 +289,7 @@ object AutoSync {
             val yktTail = if (yktNote.isNotBlank()) " · 一卡通余额已更新" else ""
             return Result("完美校园", true, "电余 ${e?.odd ?: 0.0} kWh / 水余 ${w?.odd ?: 0.0} t · 耗时 ${WanxiaoEnergyClient.lastElapsedMs}ms" + if (WanxiaoEnergyClient.lastSessionReused) "（复用会话）" else "" + yktTail)
         }
-        if (res.code == "AUTH") repo.update { it.copy(wanxiaoLoggedIn = false) }
+        // 独立会话过期由 WanxiaoAutoManager 的 TSM 续期状态提示，不能凭一次业务接口失败清除登录态。
         return Result("完美校园", false, res.message.ifBlank { "同步失败" })
     }
 

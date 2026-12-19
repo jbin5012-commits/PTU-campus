@@ -37,7 +37,8 @@ object ReminderScheduler {
                 val intent = Intent(context, ReminderReceiver::class.java)
                     .putExtra("title", "作业提醒 · ${a.subject}")
                     .putExtra("text", "《${a.title}》将于 ${TimeUtils.dueLabel(a.dueAt)} 截止")
-                    .putExtra("route", "assignments")
+                    // 带上条目 id：点通知直达统一待办并高亮该条，而不是只打开列表。
+                    .putExtra("route", "assignment:${a.id}")
                 runCatching { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending(context, BASE_ASSIGN + i, intent)) }
             }
         }
@@ -55,7 +56,7 @@ object ReminderScheduler {
                 val intent = Intent(context, ReminderReceiver::class.java)
                     .putExtra("title", "考试提醒 · ${e.name}")
                     .putExtra("text", "${e.date} ${e.start}-${e.end} 在 ${e.room} 开考（座位 ${e.seat.ifEmpty { "待定" }}）")
-                    .putExtra("route", "exams")
+                    .putExtra("route", "exam:${e.id}")
                 runCatching { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending(context, BASE_EXAM + i, intent)) }
             }
         }

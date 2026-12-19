@@ -212,6 +212,16 @@
                 android:value="Campus dorm attendance check-in scheduler polls during configured evening windows and submits the student's own signed attendance form" />
         </service>
 
+        <!-- 完美校园独立取料：仅使用用户本人短信登录会话，在前台服务中低频同步卡并续取本机动态码材料。 -->
+        <service
+            android:name=".wanxiao.qr.WanxiaoAutoService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled periodic renewal of the signed-in user's own campus dynamic code material, with a persistent low-priority indicator and in-app pause control" />
+        </service>
+
         <!-- 完美校园实时码桥：仅在官方 App 前台时截屏识别二维码；内存缓存，无网络、无存储。 -->
         <service
             android:name=".wanxiao.capture.WanxiaoCodeCaptureService"

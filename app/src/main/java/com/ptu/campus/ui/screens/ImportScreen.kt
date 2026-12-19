@@ -50,7 +50,7 @@ fun ImportScreen(vm: AppViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var sourceIdx by remember { mutableStateOf(0) }
-    val sources = listOf("正方教务", "学习通")
+    val sources = listOf("正方教务", "学习通", Course.SOURCE_LAB)
     val source = sources[sourceIdx]
     var url by remember { mutableStateOf("") }
     var cookie by remember { mutableStateOf("") }
@@ -80,7 +80,7 @@ fun ImportScreen(vm: AppViewModel, onBack: () -> Unit) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 36.dp)) {
             Segmented(sources, sourceIdx, { sourceIdx = it; parsed = emptyList(); errors = emptyList(); status = "" })
             Spacer(Modifier.height(10.dp))
-            Text("双来源：正方教务（课表/调休）与学习通（单双周）。从对应平台导出 JSON/CSV 后粘贴或选文件；登录后也可从「教务 / 学习通」官方页面导入。", fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp)
+            Text("三来源：正方教务（课表/调休）、学习通（单双周）与实验平台（按周实验安排）。从对应平台导出 JSON/CSV 后粘贴或选文件；登录后也可从「教务 / 学习通」官方页面导入。实验平台目前为导出内容导入，不连接未公开的实验预约接口。", fontSize = 12.sp, color = p.textDim, lineHeight = 18.sp)
             Spacer(Modifier.height(4.dp))
 
             SectionLabel("① 从导出地址抓取")
@@ -117,7 +117,7 @@ fun ImportScreen(vm: AppViewModel, onBack: () -> Unit) {
             PtuCard(Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     value = text, onValueChange = { text = it },
-                    label = { Text("JSON 数组 或 CSV（课程名,周几,开始节,结束节,周次,地点,教师）", fontSize = 12.sp) },
+                    label = { Text("JSON 数组 或 CSV（课程名,周几,开始节,结束节,周次,地点,教师[,实验室,实验项目,分组]）", fontSize = 12.sp) },
                     minLines = 5, maxLines = 10, modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
@@ -141,7 +141,8 @@ fun ImportScreen(vm: AppViewModel, onBack: () -> Unit) {
                 PtuCard(Modifier.fillMaxWidth()) {
                     parsed.take(6).forEach { c ->
                         Text(
-                            "${c.name} · 周${TimeUtils.WEEKDAY_CN[c.weekday - 1]} 第${c.startPeriod}-${c.endPeriod}节 · ${c.weekStart}-${c.weekEnd}周${c.parityLabel()} · ${c.room}",
+                            "${c.name} · 周${TimeUtils.WEEKDAY_CN[c.weekday - 1]} 第${c.startPeriod}-${c.endPeriod}节 · ${c.weeksLabel()} · ${c.room}" +
+                                (if (c.labProject.isNotBlank()) " · 实验：${c.labProject}" else ""),
                             fontSize = 12.sp, color = p.text, modifier = Modifier.padding(vertical = 3.dp),
                         )
                     }
@@ -186,7 +187,7 @@ fun ImportScreen(vm: AppViewModel, onBack: () -> Unit) {
 
             Spacer(Modifier.height(8.dp))
             Text(
-                "格式示例：\n[{\"name\":\"高等数学（上）\",\"weekday\":\"周一\",\"start\":1,\"end\":2,\"weeks\":\"1-16\",\"room\":\"紫霄东区3-A203\",\"teacher\":\"黄老师\"}]\n高等数学（上）,周一,1,2,1-16,紫霄东区3-A203,黄老师",
+                "格式示例：\n[{\"name\":\"高等数学（上）\",\"weekday\":\"周一\",\"start\":1,\"end\":2,\"weeks\":\"1-16\",\"room\":\"紫霄东区3-A203\",\"teacher\":\"黄老师\"}]\n高等数学（上）,周一,1,2,1-16,紫霄东区3-A203,黄老师\n\n实验平台示例（周次可写 3,5,7 或 [3,5,7]，只排这些周）：\n[{\"name\":\"大学物理实验\",\"weekday\":\"周二\",\"start\":5,\"end\":7,\"weeks\":[3,5,7,9],\"room\":\"实验楼A214\",\"teacher\":\"林老师\",\"labCenter\":\"物理实验中心\",\"labProject\":\"牛顿环测量\",\"labGroup\":\"第2批\"}]",
                 fontSize = 11.sp, color = p.textDim, lineHeight = 17.sp,
             )
         }

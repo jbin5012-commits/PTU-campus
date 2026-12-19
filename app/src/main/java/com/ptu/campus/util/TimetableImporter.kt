@@ -8,10 +8,12 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * 课表双来源导入解析器。
+ * 课表多来源导入解析器（正方教务 / 学习通 / 实验平台 / 手工整理）。
  * - JSON：数组或 {"courses":[...]}
  * - CSV/TSV：课程名, 周几, 开始节, 结束节, 周次, 地点, 教师
- * 支持的数据来自正方教务导出、学习通导出或手工整理，解析后统一成 Course。
+ * 实验课可额外提供 labCenter（实验室）、labProject（实验项目）、labGroup（分组/批次）；
+ * CSV 对应第 8/9/10 列。周次可为 "1-15单" 范围，或 "3,5,7" / [3,5,7] 精确到周。
+ * 支持的数据来自教务/学习通/实验平台导出或手工整理，解析后统一成 Course。
  */
 object TimetableImporter {
     data class Result(val courses: List<Course>, val errors: List<String>)
@@ -36,26 +38,40 @@ object TimetableImporter {
         return if (idx >= 0) (idx % 7) + 1 else null
     }
 
-    private fun parseWeeks(v: Any?): Triple<Int, Int, String> {
-        val s = when (v) {
-            null -> "1-20"
-            is JSONArray -> {
-                val list = (0 until v.length()).mapNotNull { v.optInt(it, -1).takeIf { x -> x > 0 } }
-                if (list.isEmpty()) "1-20" else "${list.minOrNull()}-${list.maxOrNull()}"
-            }
-            else -> v.toString()
+    private data class WeekSpec(val start: Int, val end: Int, val parity: String, val exact: List<Int>)
+
+    private fun parseWeeks(v: Any?): WeekSpec {
+        if (v is JSONArray) {
+            val list = (0 until v.length()).mapNotNull { v.optInt(it, -1).takeIf { x -> x > 0 && x <= 30 } }
+                .distinct().sorted()
+            return if (list.isEmpty()) WeekSpec(1, 20, "ALL", emptyList())
+            else WeekSpec(list.first(), list.last(), "ALL", list)
         }
+        val s = v?.toString() ?: "1-20"
         var parity = "ALL"
         var body = s
         if (s.contains("单")) parity = "ODD"
         if (s.contains("双")) parity = "EVEN"
-        body = body.replace(Regex("[^0-9\\-~—,，]"), "").replace("—", "-").replace("~", "-")
-        val nums = body.split(",", "，").flatMap { part ->
-            part.split("-").mapNotNull { it.trim().toIntOrNull() }
+        body = body.replace(Regex("[^0-9\\-~—,，;；]"), "").replace("—", "-").replace("~", "-").replace(";", ",").replace("；", ",")
+        val tokens = body.split(",", "，").map { it.trim() }.filter { it.isNotEmpty() }
+        val expanded = ArrayList<Int>()
+        var allRanges = tokens.isNotEmpty()
+        for (tok in tokens) {
+            val bounds = tok.split("-").mapNotNull { it.trim().toIntOrNull() }
+            when (bounds.size) {
+                1 -> { if (bounds[0] in 1..30) expanded += bounds[0] else allRanges = false }
+                2 -> {
+                    val a = bounds[0].coerceIn(1, 30); val b = bounds[1].coerceIn(1, 30)
+                    if (a <= b) expanded += a..b else allRanges = false
+                }
+                else -> allRanges = false
+            }
         }
-        return if (nums.size >= 2) Triple(nums.first(), nums.last(), parity)
-        else if (nums.size == 1) Triple(nums[0], nums[0], parity)
-        else Triple(1, 20, parity)
+        if (expanded.isEmpty()) return WeekSpec(1, 20, parity, emptyList())
+        val sorted = expanded.distinct().sorted()
+        // 只有 "连续范围 + 单双周" 才用范围表示；零散周次（如 3,5,7）必须保留精确集合。
+        return if (tokens.size == 1 && allRanges) WeekSpec(sorted.first(), sorted.last(), parity, emptyList())
+        else WeekSpec(sorted.first(), sorted.last(), parity, sorted)
     }
 
     private fun parseJson(text: String, source: String): Result {
@@ -74,20 +90,28 @@ object TimetableImporter {
                 if (weekday == null) { errors.add("「$name」缺少开课星期"); continue }
                 val sp = (o.opt("startPeriod") ?: o.opt("start") ?: o.opt("qs")).toString().toIntOrNull() ?: 1
                 val ep = (o.opt("endPeriod") ?: o.opt("end") ?: o.opt("js")).toString().toIntOrNull() ?: (sp + 1)
-                val (ws, we, parity) = parseWeeks(o.opt("weeks") ?: o.opt("weekRange") ?: o.opt("zcd"))
+                val weekSpec = parseWeeks(o.opt("weeks") ?: o.opt("weekRange") ?: o.opt("weekList") ?: o.opt("zcd"))
                 val parityRaw = o.optString("parity").ifEmpty { o.optString("weekType") }
                 val finalParity = when {
                     parityRaw.equals("ODD", true) || parityRaw.contains("单") -> "ODD"
                     parityRaw.equals("EVEN", true) || parityRaw.contains("双") -> "EVEN"
-                    else -> parity
+                    else -> weekSpec.parity
+                }
+                val exact = if (finalParity == "ALL") weekSpec.exact else weekSpec.exact.filter {
+                    if (finalParity == "ODD") it % 2 == 1 else it % 2 == 0
                 }
                 courses.add(
                     Course(
                         id = "", name = name, teacher = o.optString("teacher").ifEmpty { o.optString("xm") },
-                        room = o.optString("room").ifEmpty { o.optString("place").ifEmpty { o.optString("cdmc") } },
+                        room = o.optString("room").ifEmpty { o.optString("place").ifEmpty { o.optString("cdmc").ifEmpty { o.optString("labRoom") } } },
                         weekday = weekday, startPeriod = sp.coerceIn(1, 10), endPeriod = ep.coerceIn(1, 10),
-                        weekStart = ws.coerceIn(1, 30), weekEnd = we.coerceIn(1, 30), parity = finalParity, source = source,
+                        weekStart = weekSpec.start.coerceIn(1, 30), weekEnd = weekSpec.end.coerceIn(1, 30),
+                        parity = if (exact.isNotEmpty()) "ALL" else finalParity, source = source,
                         colorIndex = i % 10,
+                        weeks = exact,
+                        labCenter = o.optString("labCenter").ifEmpty { o.optString("platformName").ifEmpty { o.optString("center") } },
+                        labProject = o.optString("labProject").ifEmpty { o.optString("experimentName").ifEmpty { o.optString("project") } },
+                        labGroup = o.optString("labGroup").ifEmpty { o.optString("batch").ifEmpty { o.optString("group") } },
                     )
                 )
             }
@@ -109,13 +133,16 @@ object TimetableImporter {
             if (weekday == null) { errors.add("第 ${idx + 1} 行星期无法识别"); return@forEachIndexed }
             val sp = cols[2].trim().toIntOrNull() ?: 1
             val ep = cols[3].trim().toIntOrNull() ?: (sp + 1)
-            val (ws, we, parity) = parseWeeks(cols[4])
+            val weekSpec = parseWeeks(cols[4])
             courses.add(
                 Course(
                     id = "", name = cols[0].trim(), weekday = weekday, startPeriod = sp.coerceIn(1, 10),
-                    endPeriod = ep.coerceIn(1, 10), weekStart = ws.coerceIn(1, 30), weekEnd = we.coerceIn(1, 30),
-                    parity = parity, room = cols.getOrElse(5) { "" }.trim(), teacher = cols.getOrElse(6) { "" }.trim(),
-                    source = source, colorIndex = idx % 10,
+                    endPeriod = ep.coerceIn(1, 10), weekStart = weekSpec.start.coerceIn(1, 30), weekEnd = weekSpec.end.coerceIn(1, 30),
+                    parity = if (weekSpec.exact.isNotEmpty()) "ALL" else weekSpec.parity,
+                    room = cols.getOrElse(5) { "" }.trim(), teacher = cols.getOrElse(6) { "" }.trim(),
+                    source = source, colorIndex = idx % 10, weeks = weekSpec.exact,
+                    labCenter = cols.getOrElse(7) { "" }.trim(), labProject = cols.getOrElse(8) { "" }.trim(),
+                    labGroup = cols.getOrElse(9) { "" }.trim(),
                 )
             )
         }

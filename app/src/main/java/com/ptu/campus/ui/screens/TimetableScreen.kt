@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOn
@@ -419,7 +421,12 @@ private fun TimetableGrid(
                             dark = dark,
                             onClick = { onCourseClick(c) },
                             modifier = Modifier
-                                .fillMaxWidth()
+                                // 冲突课程按泳道并排，而不是互相覆盖；单课占满整列。
+                                .layout { measurable, constraints ->
+                                    val laneW = constraints.maxWidth / block.lanes
+                                    val placeable = measuarableCompat(measurable, constraints, laneW)
+                                    layout(constraints.maxWidth, placeable.height) { placeable.place(block.lane * laneW, 0) }
+                                }
                                 .offset(y = ROW_H * startIndex + 1.5.dp)
                                 .height(ROW_H * span - 3.dp),
                         )
@@ -429,6 +436,12 @@ private fun TimetableGrid(
         }
     }
 }
+
+private fun measuarableCompat(
+    measurable: androidx.compose.ui.layout.Measurable,
+    constraints: androidx.compose.ui.unit.Constraints,
+    laneW: Int,
+) = measurable.measure(constraints.copy(minWidth = laneW, maxWidth = laneW))
 
 @Composable
 private fun CourseBlock(
@@ -448,6 +461,7 @@ private fun CourseBlock(
     val shape = RoundedCornerShape(p.cardRadius * 0.42f)
     val maxNameLines = when {
         !block.active -> if (span >= 3) 4 else if (span == 2) 3 else 2
+        block.lanes > 1 -> if (span >= 3) 7 else if (span == 2) 4 else 2
         span == 1 -> 2
         span == 2 -> 4
         else -> 6
@@ -469,7 +483,7 @@ private fun CourseBlock(
     ) {
         Text(
             c.name,
-            fontSize = 12.sp,
+            fontSize = if (block.lanes > 1) 11.sp else 12.sp,
             lineHeight = 15.sp,
             fontWeight = FontWeight.Bold,
             color = fg,
@@ -488,7 +502,17 @@ private fun CourseBlock(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (block.active && span >= 2 && c.teacher.isNotBlank()) {
+        if (block.active && c.isLab) {
+            Text(
+                "实验",
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = metaColor,
+                maxLines = 1,
+            )
+        }
+        if (block.active && span >= 2 && c.teacher.isNotBlank() && !c.isLab) {
             Text(
                 c.teacher,
                 fontSize = 10.sp,
@@ -531,9 +555,18 @@ private fun CourseDetailDialog(
                 Spacer(Modifier.height(6.dp))
                 InfoRow(Icons.Outlined.Person, c.teacher.ifEmpty { "未填写教师" })
                 Spacer(Modifier.height(6.dp))
-                InfoRow(Icons.Outlined.DateRange, "第${c.weekStart}-${c.weekEnd}周 · ${c.parityLabel()}")
+                InfoRow(Icons.Outlined.DateRange, c.weeksLabel())
                 Spacer(Modifier.height(6.dp))
-                InfoRow(Icons.Outlined.Source, "来源：${c.source}")
+                InfoRow(Icons.Outlined.Source, "来源：${c.source.ifBlank { "手动添加" }}")
+                if (c.labCenter.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp)); InfoRow(Icons.Outlined.Science, "实验室：${c.labCenter}")
+                }
+                if (c.labProject.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp)); InfoRow(Icons.Outlined.Science, "实验项目：${c.labProject}")
+                }
+                if (c.labGroup.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp)); InfoRow(Icons.Outlined.Person, "分组/批次：${c.labGroup}")
+                }
             }
         },
         confirmButton = {

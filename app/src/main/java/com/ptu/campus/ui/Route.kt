@@ -10,6 +10,10 @@ sealed class Route {
     object Ykt : Route()
     object Chaoxing : Route()
     object Jw : Route()
+    /** 图书馆：馆藏检索 + 空间预约（静音舱 / 研讨室）。 */
+    object Library : Route()
+    /** 图书馆统一认证 WebView 登录页。 */
+    object LibraryLogin : Route()
     object Timetable : Route()
     object Grades : Route()
     object Nfc : Route()
@@ -19,6 +23,10 @@ sealed class Route {
     object Calendar : Route()
     object Assignments : Route()
     object Exams : Route()
+    /** 统一待办；focusId 非空时高亮提醒对应的作业/考试。 */
+    data class Todo(val focusId: String = "") : Route()
+    object FontPicker : Route()
+    object Licenses : Route()
     object PickupCodes : Route()
     object Cpdaily : Route()
     object Express : Route()

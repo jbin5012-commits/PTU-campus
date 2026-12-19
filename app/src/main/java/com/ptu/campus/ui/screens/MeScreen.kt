@@ -201,6 +201,16 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
         SectionLabel("外观")
         StylePicker(data.uiStyle, vm::setUiStyle, mode = theme, onModePick = { theme = it; vm.setTheme(it) })
         Spacer(Modifier.height(10.dp))
+        PtuCard(Modifier.fillMaxWidth(), onClick = { onOpen(Route.FontPicker) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("界面字体", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                    Spacer(Modifier.height(2.dp))
+                    Text("当前：${com.ptu.campus.ui.FontCatalog.displayName(data.fontStyle)} · 10 款字体可选，含 6 款内置开源中文字体", fontSize = 11.sp, color = p.textDim)
+                }
+                Text("›", fontSize = 18.sp, color = p.textDim)
+            }
+        }
 
         Spacer(Modifier.height(14.dp))
         SectionLabel("壁纸")

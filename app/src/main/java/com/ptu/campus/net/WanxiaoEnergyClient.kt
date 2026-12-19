@@ -21,19 +21,21 @@ import java.security.cert.X509Certificate
  * 完美校园「智能水电」客户端（xqh5.17wanxiao.com/userwaterelec 的真实接口，2026-12-18 v2）。
  *
  * 流程：
- *  1. GET open.17wanxiao.com/api/authorize?...&token=<完美校园登录后的 session uuid>，跟随 302 落到 H5，
- *     服务端下发 SESSION、smartWaterAndElectricityToken 等 cookie（内存 CookieJar，不落盘）。
+ *  1. GET xqh5.17wanxiao.com/smartWaterAndElectricityService/login?customerid&outid&cmd&command&token，
+ *     用独立短信登录得到的 session 换 H5 会话，跟随 302 落到 /userwaterelec/index.html；
+ *     服务端在同域下发 smartWaterAndElectricityToken 等 cookie（内存 CookieJar，不落盘）。
  *  2. POST smartWaterAndElectricityService/SWAEEncryptServlet，表单 jmData 由 WanxiaoSwae v2 生成；
  *     Authorization 请求头带同一个 H5 会话 token。
  *  3. 解信封 → body(JSON 字符串) → WanxiaoEnergyParser 解析成模型。
  *
- * token 失效时 authorize 不会跳转，而是停在 open.17wanxiao.com 的授权页（无 SESSION cookie），
- * 这里明确报「会话已失效，请重新登录完美校园」。
+ * 独立 session 失效时登录入口不会下发 H5 令牌，这里明确报「会话已失效，请重新登录完美校园」。
  */
 object WanxiaoEnergyClient {
-    private const val AUTHORIZE = "https://open.17wanxiao.com/api/authorize"
-    private const val CLIENT_ID = "82505185e09042bc9cdb98eb2ede9b02"
-    private const val REDIRECT_URI = "https://xqh5.17wanxiao.com/smartWaterAndElectricityService/OpenCampus?nbapply=1"
+    /**
+     * 当前线上 H5 的入口。旧版 open.17wanxiao.com/api/authorize 已不再接受独立短信会话，
+     * 现版本由 H5 自己的 /login 入口用 session 换 smartWaterAndElectricityToken。
+     */
+    private const val LOGIN = "https://xqh5.17wanxiao.com/smartWaterAndElectricityService/login"
     private const val SWAE = "https://xqh5.17wanxiao.com/smartWaterAndElectricityService/SWAEEncryptServlet"
     private const val H5_ORIGIN = "https://xqh5.17wanxiao.com"
     private const val REFERER = "https://xqh5.17wanxiao.com/userwaterelec/index.html"
@@ -136,10 +138,11 @@ object WanxiaoEnergyClient {
             return list.filter { it.expiresAt > now && url.encodedPath.startsWith(it.path) }
         }
         @Synchronized
-        fun has(host: String, name: String): Boolean = store[host]?.any { it.name == name && it.domain == host } == true
+        fun has(host: String, name: String): Boolean =
+            store[host]?.any { it.name == name && it.domain.trimStart('.') == host } == true
         @Synchronized
         fun value(host: String, name: String): String =
-            store[host]?.lastOrNull { it.name == name && it.domain == host }?.value.orEmpty()
+            store[host]?.lastOrNull { it.name == name && it.domain.trimStart('.') == host }?.value.orEmpty()
         @Synchronized
         fun names(host: String): List<String> = store[host]?.map { "${it.name}@${it.domain}${it.path}" } ?: emptyList()
         @Synchronized
@@ -188,7 +191,8 @@ object WanxiaoEnergyClient {
     }
 
     /**
-     * 用完美校园 token 换取智能水电 H5 会话。失败返回 Result(false, message)。
+     * 用独立短信会话换取智能水电 H5 会话（当前 /login 入口，旧 authorize 已失效）。
+     * 必须实际取得 smartWaterAndElectricityToken，不能只看最终跳转域名。失败返回 Result(false, message)。
      * @param outId 水电账号（学号/工号，来自登录后 userInfo 的 outid 或用户填写）
      */
     fun open(token: String, outId: String): WanxiaoClient.Result<Session> {
@@ -197,26 +201,32 @@ object WanxiaoEnergyClient {
         val jar = MemoryCookies()
         val http = client(jar)
         return try {
-            val url = okhttp3.HttpUrl.Builder().scheme("https").host("open.17wanxiao.com").addPathSegments("api/authorize")
-                .addQueryParameter("client_id", CLIENT_ID)
-                .addQueryParameter("response_type", "code")
-                .addQueryParameter("redirect_uri", REDIRECT_URI)
-                .addQueryParameter("versioncode", "10543102")
-                .addQueryParameter("versionnum", "1050836101")
-                .addQueryParameter("customerId", WanxiaoSwae.CUSTOMER_CODE)
-                .addQueryParameter("systemType", "Android")
-                .addQueryParameter("UAinfo", "wanxiao")
+            val url = okhttp3.HttpUrl.Builder().scheme("https").host("xqh5.17wanxiao.com")
+                .addPathSegments("smartWaterAndElectricityService/login")
+                .addQueryParameter("customerid", WanxiaoSwae.CUSTOMER_CODE)
+                .addQueryParameter("outid", outId.trim())
+                .addQueryParameter("cmd", "login")
+                .addQueryParameter("command", "JBSWaterElecService")
                 .addQueryParameter("token", token.trim())
                 .build()
             val req = Request.Builder().url(url).header("User-Agent", UA).get().build()
             val finalUrl: String
+            var bodyText = ""
             http.newCall(req).execute().use { resp ->
                 finalUrl = resp.request.url.toString()
-                resp.body?.string()
+                bodyText = resp.body?.string().orEmpty()
+            }
+            // 302 落到 /userwaterelec/index.html 时下发 H5 专用 cookie；没有它不能调用 SWAE。
+            if (jar.value("xqh5.17wanxiao.com", H5_TOKEN).isBlank()) {
+                val expired = bodyText.contains("500114") || bodyText.contains("会话失效")
+                return WanxiaoClient.Result(
+                    false,
+                    message = if (expired) "完美校园会话已失效，请重新登录" else "智能水电 H5 登录未下发会话令牌",
+                    code = if (expired) "AUTH" else "H5_TOKEN",
+                )
             }
             if (!finalUrl.contains("xqh5.17wanxiao.com")) {
-                // token 失效时 authorize 不会 302，而是停在 open.17wanxiao.com 的授权页。
-                return WanxiaoClient.Result(false, message = "完美校园会话已失效，请重新登录", code = "AUTH")
+                return WanxiaoClient.Result(false, message = "智能水电 H5 登录跳转异常", code = "H5_LOGIN")
             }
             WanxiaoClient.Result(true, Session(http, jar))
         } catch (e: Exception) {

@@ -257,7 +257,7 @@ fun courseColors(index: Int, dark: Boolean = PtuTheme.palette.dark): Pair<Color,
 }
 
 @Composable
-fun PtuTheme(mode: String, styleId: String = "sky", content: @Composable () -> Unit) {
+fun PtuTheme(mode: String, styleId: String = "sky", fontId: String = FontCatalog.DEFAULT, content: @Composable () -> Unit) {
     val dark = when (mode) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
     val p = paletteFor(styleId, dark)
     val tokens = remember(p.styleId) { tokensFor(p.styleId) }
@@ -273,22 +273,41 @@ fun PtuTheme(mode: String, styleId: String = "sky", content: @Composable () -> U
             onSurfaceVariant = p.textDim, outline = p.line, error = p.danger,
         )
     }
-    val typography = remember(p.styleId) {
+    val fontFamily = remember(fontId) { FontCatalog.familyFor(fontId) }
+    val typography = remember(p.styleId, fontFamily) {
         val titleTracking = when (p.styleId) {
             "crane" -> 1.sp
             "mochi" -> 0.2.sp
             else -> (-0.3).sp
         }
+        val custom = Typography(
+            displaySmall = TextStyle(fontFamily = fontFamily, fontSize = tokens.type.display, lineHeight = 46.sp, fontWeight = FontWeight.Bold, letterSpacing = titleTracking),
+            headlineMedium = TextStyle(fontFamily = fontFamily, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = titleTracking),
+            headlineSmall = TextStyle(fontFamily = fontFamily, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
+            titleMedium = TextStyle(fontFamily = fontFamily, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+            titleSmall = TextStyle(fontFamily = fontFamily, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+            bodyLarge = TextStyle(fontFamily = fontFamily, fontSize = 16.sp, lineHeight = 24.sp),
+            bodyMedium = TextStyle(fontFamily = fontFamily, fontSize = 14.sp, lineHeight = 20.sp),
+            bodySmall = TextStyle(fontFamily = fontFamily, fontSize = 12.sp, lineHeight = 16.sp),
+            labelSmall = TextStyle(fontFamily = fontFamily, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+        )
+        // 未显式列出的 M3 样式默认是 Roboto/系统族，按钮、弹窗等会漏掉自定义字体，这里统一覆盖。
         Typography(
-            displaySmall = TextStyle(fontSize = tokens.type.display, lineHeight = 46.sp, fontWeight = FontWeight.Bold, letterSpacing = titleTracking),
-            headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = titleTracking),
-            headlineSmall = TextStyle(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
-            titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-            titleSmall = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
-            bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
-            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
-            bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
-            labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+            displayLarge = custom.displayLarge.copy(fontFamily = fontFamily),
+            displayMedium = custom.displayMedium.copy(fontFamily = fontFamily),
+            displaySmall = custom.displaySmall,
+            headlineLarge = custom.headlineLarge.copy(fontFamily = fontFamily),
+            headlineMedium = custom.headlineMedium,
+            headlineSmall = custom.headlineSmall,
+            titleLarge = custom.titleLarge.copy(fontFamily = fontFamily),
+            titleMedium = custom.titleMedium,
+            titleSmall = custom.titleSmall,
+            bodyLarge = custom.bodyLarge,
+            bodyMedium = custom.bodyMedium,
+            bodySmall = custom.bodySmall,
+            labelLarge = custom.labelLarge.copy(fontFamily = fontFamily),
+            labelMedium = custom.labelMedium.copy(fontFamily = fontFamily),
+            labelSmall = custom.labelSmall,
         )
     }
     CompositionLocalProvider(LocalPtu provides p, LocalPtuTokens provides tokens) {
@@ -299,6 +318,8 @@ fun PtuTheme(mode: String, styleId: String = "sky", content: @Composable () -> U
             controller.isAppearanceLightStatusBars = !dark
             controller.isAppearanceLightNavigationBars = !dark
         }
+        // typography 的 15 个样式全部带 fontFamily：MaterialTheme 会把 bodyLarge 注入 LocalTextStyle，
+        // 页面里大量 Text(fontSize = …) 与按钮/弹窗文字都会随用户选择的字体变化。
         MaterialTheme(colorScheme = scheme, typography = typography, content = content)
     }
 }
