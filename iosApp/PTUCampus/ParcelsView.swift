@@ -1,3 +1,6 @@
+// Barcode128 is provided by the KMP shared framework linked into the target.
+import Shared
+
 import SwiftUI
 
 enum ParcelFilter: String, CaseIterable, Identifiable {

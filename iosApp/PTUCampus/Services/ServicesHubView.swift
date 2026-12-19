@@ -62,11 +62,33 @@ enum ServiceDestination: String, CaseIterable, Identifiable {
         }
     }
 
+<<<<<<< HEAD
+=======
+    /// Whether the ported screen for this service is part of this build. The
+    /// service modules are added incrementally, so the hub keeps listing them
+    /// but only pushes a destination once the module exists: referencing a
+    /// missing view in a switch would fail the whole target compile.
+    var isAvailable: Bool {
+        switch self {
+        // The type reference only compiles while Features/Cpdaily is part of the
+        // app target; keeping it here makes a missing module a build error.
+        case .cpdaily: return CpdailyService.self != nil
+        case .jw: return false
+        case .library: return false
+        case .wanxiao: return false
+        case .campusNet: return false
+        case .parcelTrack: return false
+        case .classroom: return false
+        }
+    }
+
+>>>>>>> b1583e8 (ios: compile the shared framework in the CI build and fix the import)
     /// Every service screen is pushed into an existing NavigationStack, so the
     /// hub only has to build the destination itself.
     @ViewBuilder
     var destinationView: some View {
         switch self {
+<<<<<<< HEAD
         case .jw: JwView()
         case .cpdaily: CpdailyView()
         case .library: LibraryView()
@@ -74,6 +96,10 @@ enum ServiceDestination: String, CaseIterable, Identifiable {
         case .campusNet: CampusNetView()
         case .parcelTrack: ParcelTrackView()
         case .classroom: ClassroomView()
+=======
+        case .cpdaily: CpdailyView()
+        default: ServiceUnavailableView(title: title)
+>>>>>>> b1583e8 (ios: compile the shared framework in the CI build and fix the import)
         }
     }
 }
@@ -96,6 +122,7 @@ struct ServicesHubView: View {
 
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(ServiceDestination.allCases) { item in
+<<<<<<< HEAD
                         NavigationLink {
                             item.destinationView
                                 .navigationTitle(item.title)
@@ -104,6 +131,20 @@ struct ServicesHubView: View {
                             ServiceCard(item: item)
                         }
                         .buttonStyle(.plain)
+=======
+                        if item.isAvailable {
+                            NavigationLink {
+                                item.destinationView
+                                    .navigationTitle(item.title)
+                                    .navigationBarTitleDisplayMode(.inline)
+                            } label: {
+                                ServiceCard(item: item, available: true)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            ServiceCard(item: item, available: false)
+                        }
+>>>>>>> b1583e8 (ios: compile the shared framework in the CI build and fix the import)
                     }
                 }
             }
@@ -117,11 +158,16 @@ struct ServicesHubView: View {
 
 private struct ServiceCard: View {
     let item: ServiceDestination
+<<<<<<< HEAD
+=======
+    var available: Bool = false
+>>>>>>> b1583e8 (ios: compile the shared framework in the CI build and fix the import)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
+<<<<<<< HEAD
                     .fill(item.color.opacity(0.14))
                     .frame(width: 36, height: 36)
                 Image(systemName: item.icon)
@@ -132,6 +178,18 @@ private struct ServiceCard: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(.primary)
             Text(item.subtitle)
+=======
+                    .fill(item.color.opacity(available ? 0.14 : 0.07))
+                    .frame(width: 36, height: 36)
+                Image(systemName: item.icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(available ? item.color : item.color.opacity(0.5))
+            }
+            Text(item.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundColor(available ? .primary : .secondary)
+            Text(available ? item.subtitle : "即将上线")
+>>>>>>> b1583e8 (ios: compile the shared framework in the CI build and fix the import)
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .lineLimit(2)
@@ -141,6 +199,23 @@ private struct ServiceCard: View {
         .padding(14)
         .background(AppTheme.card)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+<<<<<<< HEAD
+=======
+        .opacity(available ? 1 : 0.72)
+    }
+}
+
+/// Placeholder shown if an unavailable service is reached through a deep link.
+struct ServiceUnavailableView: View {
+    let title: String
+
+    var body: some View {
+        EmptyStateView(icon: "lock.fill", title: "\(title) 尚未上线",
+                       message: "这个服务还在移植中，下个版本会开放。")
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(AppTheme.pageBackground.ignoresSafeArea())
+>>>>>>> b1583e8 (ios: compile the shared framework in the CI build and fix the import)
     }
 }
 
