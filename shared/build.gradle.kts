@@ -7,9 +7,16 @@ kotlin {
     androidTarget {
         compilations.all { kotlinOptions.jvmTarget = "17" }
     }
-    iosX64()
-    iosArm64()
-    iosSimulatorArm64()
+    // Kotlin/Native 只对 iOS 产物有意义。在 Linux/Windows 上注册 iOS target 会让
+    // KGP 去解析 kotlin-native-prebuilt-linux-x86_64；那个坐标由 KGP 往项目里注入的
+    // ivy 仓库提供，与 settings.gradle.kts 的仓库模式冲突，CI 上表现为配置阶段即失败
+    // （或 PREFER_SETTINGS 下的 "Could not find :kotlin-native-prebuilt-..."）。
+    // 因此只在 macOS 上注册 iOS target：Android 构建与 JVM 单测完全不需要它。
+    if (System.getProperty("os.name").startsWith("Mac", ignoreCase = true)) {
+        iosX64()
+        iosArm64()
+        iosSimulatorArm64()
+    }
 
     targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>().configureEach {
         binaries.framework {
