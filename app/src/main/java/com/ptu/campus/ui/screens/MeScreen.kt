@@ -3,15 +3,18 @@ package com.ptu.campus.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,67 +25,127 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.Verified
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.Widgets
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.BuildConfig
+import com.ptu.campus.sync.RealtimeState
+import com.ptu.campus.sync.RealtimeSync
+import com.ptu.campus.sync.SyncScheduler
+import com.ptu.campus.sync.SyncState
 import com.ptu.campus.ui.AppViewModel
-import com.ptu.campus.ui.PtuCard
+import com.ptu.campus.ui.FontCatalog
+import com.ptu.campus.ui.GlassDivider
+import com.ptu.campus.ui.GlassIconButton
 import com.ptu.campus.ui.PageHeader
+import com.ptu.campus.ui.PtuCard
+import com.ptu.campus.ui.PtuDialog
+import com.ptu.campus.ui.PtuExpandableCard
 import com.ptu.campus.ui.PtuListRow
+import com.ptu.campus.ui.PtuStatusBadge
 import com.ptu.campus.ui.PtuSwitch
-import com.ptu.campus.ui.PtuTextField
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.SectionLabel
-import com.ptu.campus.ui.Segmented
 import com.ptu.campus.ui.UI_STYLES
+import com.ptu.campus.ui.UserAvatar
+import com.ptu.campus.ui.rememberImagePicker
 import com.ptu.campus.ui.uiStyleOf
-import com.ptu.campus.sync.SyncScheduler
-import com.ptu.campus.sync.SyncState
-import com.ptu.campus.sync.RealtimeState
-import com.ptu.campus.sync.RealtimeSync
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private enum class LogoutTarget(val label: String, val desc: String) {
+    JW("正方教务", "将清除本机保存的教务登录态与同步的课表/考试记录。"),
+    CHAOXING("学习通", "将清除本机保存的学习通登录态与自动同步的作业记录。"),
+    WANXIAO("完美校园", "将清除本机保存的完美校园水电授权与缓存数据。"),
+    KD100("快递100", "将退出快递100 账号（已保存的本地包裹列表保留）。"),
+}
+
+private enum class SyncUiPhase { LOADING, SUCCESS, FAILED, IDLE }
+
+private val SYNC_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+private val CLOCK_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+private val BACKUP_FILE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")
+
+private val SYNC_HOUR_OPTIONS = listOf(1, 2, 4, 6, 12)
+private val REALTIME_SEC_OPTIONS = listOf(30, 60, 120, 300)
+private val REMINDER_LEAD_OPTIONS = listOf(
+    "关闭" to 0,
+    "15分钟" to 15,
+    "30分钟" to 30,
+    "1小时" to 60,
+    "2小时" to 120,
+    "1天" to 1440,
+    "2天" to 2880,
+)
+private val THEME_THUMB_COLORS = mapOf(
+    "sky" to listOf(Color(0xFFD7E4FF), Color(0xFF6FA5FF)),
+    "campus" to listOf(Color(0xFFFFE1DE), Color(0xFFE0505C)),
+    "mochi" to listOf(Color(0xFFFDF4E4), Color(0xFF9CC49A)),
+    "crane" to listOf(Color(0xFFFBF2E6), Color(0xFFE4675A)),
+)
+
+private fun formatEpoch(ms: Long, fmt: DateTimeFormatter): String =
+    if (ms <= 0L) "" else Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(fmt)
 
 @Composable
 fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
@@ -90,13 +153,28 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
     val t = PtuTheme.tokens
     val data = vm.data
     val id = data.identity
+    val ctx = LocalContext.current
+
     var theme by remember(data.themeMode) { mutableStateOf(data.themeMode) }
     var campus by remember(data.campus) { mutableStateOf(data.campus) }
     var showReset by remember { mutableStateOf(false) }
+    var showClearGrades by remember { mutableStateOf(false) }
+    var logoutTarget by remember { mutableStateOf<LogoutTarget?>(null) }
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember(data.nickname) { mutableStateOf(data.nickname) }
-    val ctx = LocalContext.current
     var pendingExportJson by remember { mutableStateOf("") }
+    var accountTick by remember { mutableIntStateOf(0) }
+    var crashTick by remember { mutableIntStateOf(0) }
+    var showCrashLog by remember { mutableStateOf(false) }
+
+    var realtimeExpanded by rememberSaveable { mutableStateOf(false) }
+    var wallpaperExpanded by rememberSaveable { mutableStateOf(false) }
+    var campusReminderExpanded by rememberSaveable { mutableStateOf(false) }
+    var dataStorageExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val kdLoggedIn = remember(vm.syncStamp, accountTick) { vm.kdLoggedIn() }
+    val crashCount = remember(crashTick) { vm.crashLogCount() }
+
     val createBackupDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
             val ok = runCatching {
@@ -117,357 +195,351 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             }
         }
     }
-    val pickAvatar = com.ptu.campus.ui.rememberImagePicker { uri ->
+    val pickAvatar = rememberImagePicker { uri ->
         vm.setAvatarUri(uri)
         vm.note("头像已更新")
     }
-    val pickWallpaper = com.ptu.campus.ui.rememberImagePicker { uri ->
+    val pickWallpaper = rememberImagePicker { uri ->
         vm.setWallpaperUri(uri)
         vm.note("壁纸已更新为自定义图片")
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding()
-            .padding(horizontal = 16.dp).padding(bottom = 16.dp),
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(bottom = t.spacing.xl),
+        verticalArrangement = Arrangement.spacedBy(t.spacing.md),
     ) {
-        PageHeader(
-            title = "我的", eyebrow = "PROFILE & SETTINGS",
-            subtitle = "账号、外观、同步与数据管理",
-            actions = {
-            com.ptu.campus.ui.GlassIconButton(
-                icon = Icons.Outlined.Notifications,
-                contentDescription = "消息通知",
-                onClick = { vm.loadAnnouncement(manual = true) },
-                tint = p.text,
-                size = 40.dp,
+        item(key = "me_header") {
+            PageHeader(
+                title = "我的",
+                eyebrow = "PROFILE & SETTINGS",
+                subtitle = "账号状态、数据同步、成绩与个性化设置",
+                actions = {
+                    GlassIconButton(
+                        icon = Icons.Outlined.Notifications,
+                        contentDescription = "校园公告",
+                        onClick = { vm.loadAnnouncement(manual = true) },
+                        tint = p.text,
+                    )
+                    GlassIconButton(
+                        icon = Icons.Outlined.QrCodeScanner,
+                        contentDescription = "NFC 读卡",
+                        onClick = { onOpen(Route.Nfc) },
+                        tint = p.text,
+                    )
+                },
             )
-            Spacer(Modifier.width(10.dp))
-            com.ptu.campus.ui.GlassIconButton(
-                icon = Icons.Outlined.QrCodeScanner,
-                contentDescription = "扫一扫",
-                onClick = { onOpen(Route.Nfc) },
-                tint = p.text,
-                size = 40.dp,
-            )
-            },
-        )
+        }
 
-        // ---- 头像卡：大圆头像 + 昵称 + 实名徽章 + 小胶囊操作 + 状态副标题 ----
-        PtuCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                com.ptu.campus.ui.UserAvatar(
-                    name = data.nickname, avatarUri = data.avatarUri, size = 66.dp,
-                    onClick = { pickAvatar() },
+        // ---- 分组 1：账号状态 ----
+        item(key = "me_account") {
+            Column(
+                modifier = Modifier.padding(horizontal = t.spacing.page),
+                verticalArrangement = Arrangement.spacedBy(t.spacing.sm),
+            ) {
+                SectionLabel("账号状态")
+                ProfileCard(
+                    nickname = data.nickname,
+                    avatarUri = data.avatarUri,
+                    loggedIn = id.loggedIn,
+                    identityLine = if (id.loggedIn) "${id.name} · ${id.studentNo} · ${id.college}" else "未绑定校园身份 · 轻触前往绑定",
+                    onPickAvatar = pickAvatar,
+                    onResetAvatar = {
+                        vm.setAvatarUri("")
+                        vm.note("已恢复默认头像")
+                    },
+                    onEditName = {
+                        nameDraft = data.nickname
+                        editingName = true
+                    },
+                    onOpenIdentity = { onOpen(Route.Identity) },
                 )
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(data.nickname, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (id.loggedIn) {
-                            Spacer(Modifier.width(6.dp))
-                            Row(
-                                Modifier.clip(RoundedCornerShape(50)).background(p.accentSoft.copy(alpha = 0.85f)).padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Outlined.Verified, contentDescription = null, tint = p.accent, modifier = Modifier.size(11.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text("已实名", fontSize = 10.sp, color = p.accent, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        IconButton(onClick = { nameDraft = data.nickname; editingName = true }, modifier = Modifier.size(t.spacing.touch)) {
-                            Icon(Icons.Outlined.Edit, contentDescription = "修改昵称", tint = p.accent)
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MiniPill("更换头像") { pickAvatar() }
-                        MiniPill("编辑头像") { pickAvatar() }
-                        if (data.avatarUri.isNotBlank()) {
-                            MiniPill("恢复默认", enabled = true) { vm.setAvatarUri(""); vm.note("已恢复默认头像") }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                if (id.loggedIn) "${id.name} · ${id.studentNo} · ${id.college}" else "未登录校园身份 · 点击右侧完成绑定",
-                fontSize = 11.sp, color = if (id.loggedIn) p.textDim else p.amber, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpen(Route.Identity) }.padding(vertical = 2.dp),
-            )
-        }
-
-        Spacer(Modifier.height(14.dp))
-        SectionLabel("外观")
-        StylePicker(data.uiStyle, vm::setUiStyle, mode = theme, onModePick = { theme = it; vm.setTheme(it) })
-        Spacer(Modifier.height(10.dp))
-        PtuCard(Modifier.fillMaxWidth(), onClick = { onOpen(Route.FontPicker) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("界面字体", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-                    Spacer(Modifier.height(2.dp))
-                    Text("当前：${com.ptu.campus.ui.FontCatalog.displayName(data.fontStyle)} · 10 款字体可选，含 6 款内置开源中文字体", fontSize = 11.sp, color = p.textDim)
-                }
-                Text("›", fontSize = 18.sp, color = p.textDim)
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-        SectionLabel("壁纸")
-        // 内置壁纸按主题分组，每行 4 个：跟随皮肤 / 各主题壁纸 / 纯色 / 自定义。
-        val autoColors = when (p.styleId) {
-            "campus" -> listOf(Color(0xFFFFE1DE), Color(0xFFD33A45))
-            "mochi" -> listOf(Color(0xFFFDF4E4), Color(0xFF5F8D63))
-            "crane" -> listOf(Color(0xFFFBF2E6), Color(0xFFB3261E))
-            else -> listOf(Color(0xFFD7E4FF), Color(0xFF3E7BFA))
-        }
-        val themeThumbColors = mapOf(
-            "sky" to listOf(Color(0xFFD7E4FF), Color(0xFF6FA5FF)),
-            "campus" to listOf(Color(0xFFFFE1DE), Color(0xFFE0505C)),
-            "mochi" to listOf(Color(0xFFFDF4E4), Color(0xFF9CC49A)),
-            "crane" to listOf(Color(0xFFFBF2E6), Color(0xFFE4675A)),
-        )
-        val cells: List<Pair<String, (@Composable () -> Unit)>> = buildList {
-            add("auto" to {
-                WallpaperThumb(
-                    id = "auto", label = "跟随皮肤", selected = data.wallpaperUri.isBlank() && (data.wallpaperPreset == "auto" || data.wallpaperPreset == ""),
-                    colors = autoColors, modifier = Modifier.fillMaxWidth(),
-                ) { vm.setWallpaperUri(""); vm.setWallpaperPreset("auto"); vm.note("壁纸已跟随当前皮肤") }
-            })
-            UI_STYLES.forEach { style ->
-                add(style.id to {
-                    WallpaperThumb(
-                        id = style.id, label = style.name, selected = data.wallpaperUri.isBlank() && data.wallpaperPreset == style.id,
-                        colors = themeThumbColors[style.id] ?: autoColors, modifier = Modifier.fillMaxWidth(),
-                    ) { vm.setWallpaperUri(""); vm.setWallpaperPreset(style.id); vm.note("壁纸已切换为${style.name}") }
-                })
-            }
-            add("plain" to {
-                WallpaperThumb(
-                    id = "plain", label = "纯色", selected = data.wallpaperUri.isBlank() && data.wallpaperPreset == "plain",
-                    colors = listOf(p.bg, p.accent.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth(),
-                ) { vm.setWallpaperUri(""); vm.setWallpaperPreset("plain"); vm.note("壁纸已切换为纯色") }
-            })
-            add("custom" to {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        Modifier.size(54.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(p.surfaceAlt)
-                            .border(1.dp, p.line, androidx.compose.foundation.shape.CircleShape)
-                            .clickable { pickWallpaper() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = "从相册选壁纸", tint = if (data.wallpaperUri.isNotBlank()) p.accent else p.textDim, modifier = Modifier.size(22.dp))
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text("自定义", fontSize = 10.sp, color = if (data.wallpaperUri.isNotBlank()) p.accent else p.textDim, fontWeight = if (data.wallpaperUri.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
-                }
-            })
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            cells.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    row.forEach { (_, content) -> Box(Modifier.weight(1f)) { content() } }
-                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            when {
-                data.wallpaperUri.isNotBlank() -> "当前使用自定义图片 · 点右侧 + 更换，点「跟随皮肤」恢复内置"
-                else -> "当前壁纸：跟随皮肤（${uiStyleOf(p.styleId).name}）· 点 + 从相册选自定义图片"
-            },
-            fontSize = 11.sp, color = p.textDim,
-        )
-
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("校区")
-        PtuCard(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("紫霄校区", "学园校区").forEach { c ->
-                    Box(
-                        Modifier.weight(1f).heightIn(min = t.spacing.touch).clip(RoundedCornerShape(t.radii.medium))
-                            .background(if (campus == c) p.accent else p.surfaceAlt)
-                            .clickable { campus = c; vm.setCampus(c) }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(c, fontSize = 13.sp, fontWeight = if (campus == c) FontWeight.SemiBold else FontWeight.Normal, color = if (campus == c) p.onAccent else p.text)
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("数据概览")
-        PtuCard(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Stat("课程", data.courses.size)
-                Stat("考试", data.exams.size)
-                Stat("作业", data.assignments.size)
-                Stat("包裹", data.parcels.size)
-                Stat("水单", data.hotWater.bills.size)
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("自动同步")
-        AutoSyncCard(vm)
-
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("更多")
-        PtuCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), onClick = { onOpen(Route.Jw) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.School, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    if (data.jwLoggedIn) "正方教务 · 已登录" + (if (data.jwStudentName.isNotBlank()) "（${data.jwStudentName}）" else "") else "正方教务（智慧莆院登录 · 课表 / 考试 / 空教室）",
-                    fontSize = 14.sp, color = p.text, modifier = Modifier.weight(1f),
+                LinkedAccountsCard(
+                    jwLoggedIn = data.jwLoggedIn,
+                    jwName = data.jwStudentName,
+                    cxLoggedIn = data.chaoxingLoggedIn,
+                    wanxiaoLoggedIn = data.wanxiaoLoggedIn,
+                    wanxiaoAccount = data.wanxiaoAccount,
+                    kdLoggedIn = kdLoggedIn,
+                    onOpen = onOpen,
+                    onRequestLogout = { logoutTarget = it },
                 )
-                Text("›", fontSize = 18.sp, color = p.textDim)
             }
         }
-        PtuCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), onClick = { onOpen(Route.Chaoxing) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.School, contentDescription = null, tint = p.accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    if (data.chaoxingLoggedIn) "学习通账号 · 已登录" else "学习通账号（作业 / 考试同步）",
-                    fontSize = 14.sp, color = p.text, modifier = Modifier.weight(1f),
-                )
-                Text("›", fontSize = 18.sp, color = p.textDim)
-            }
-        }
-        PtuCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), onClick = { onOpen(Route.Widgets) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Widgets, contentDescription = null, tint = p.accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("桌面小组件（6 款）", fontSize = 14.sp, color = p.text, modifier = Modifier.weight(1f))
-                Text("›", fontSize = 18.sp, color = p.textDim)
-            }
-        }
-        PtuCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), onClick = { onOpen(Route.About) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Info, contentDescription = null, tint = p.textDim, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("关于 PTU", fontSize = 14.sp, color = p.text, modifier = Modifier.weight(1f))
-                Text("›", fontSize = 18.sp, color = p.textDim)
-            }
-        }
-        PtuCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), onClick = { vm.checkUpdate(manual = true) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.SystemUpdateAlt, contentDescription = null, tint = p.accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("检查更新", fontSize = 14.sp, color = p.text)
-                    if (vm.remoteCheckStatus.isNotBlank()) {
-                        Text(vm.remoteCheckStatus, fontSize = 11.sp, color = p.textDim)
-                    }
+
+        // ---- 分组 2：学习与成绩 ----
+        item(key = "me_study_grades") {
+            Column(
+                modifier = Modifier.padding(horizontal = t.spacing.page),
+                verticalArrangement = Arrangement.spacedBy(t.spacing.sm),
+            ) {
+                SectionLabel("成绩与数据")
+                PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
+                    PtuListRow(
+                        title = "成绩查询",
+                        subtitle = if (data.grades.isNotEmpty()) {
+                            "本机已缓存 ${data.grades.size} 门课程成绩" +
+                                if (data.gradesTerm.isNotBlank()) " · ${data.gradesTerm}" else ""
+                        } else {
+                            "查看各学期成绩与绩点统计"
+                        },
+                        leadingIcon = Icons.Outlined.Assessment,
+                        onClick = { onOpen(Route.Grades) },
+                    )
+                    GlassDivider(Modifier.padding(horizontal = t.spacing.lg))
+                    DataStatsBar(
+                        courses = data.courses.size,
+                        exams = data.exams.size,
+                        assignments = data.assignments.size,
+                        parcels = data.parcels.size,
+                        bills = data.hotWater.bills.size,
+                    )
                 }
-                if (vm.remoteChecking) Text("检查中…", fontSize = 11.sp, color = p.textDim)
-                else Text("›", fontSize = 18.sp, color = p.textDim)
-            }
-        }
-        PtuCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), onClick = { onOpen(Route.Agreement) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Description, contentDescription = null, tint = p.accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("用户协议", fontSize = 14.sp, color = p.text, modifier = Modifier.weight(1f))
-                Text("›", fontSize = 18.sp, color = p.textDim)
-            }
-        }
-        PtuCard(Modifier.fillMaxWidth().padding(vertical = 4.dp), onClick = { onOpen(Route.Privacy) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Lock, contentDescription = null, tint = p.accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("隐私政策", fontSize = 14.sp, color = p.text, modifier = Modifier.weight(1f))
-                Text("›", fontSize = 18.sp, color = p.textDim)
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("提醒提前量")
-        ReminderLeadCard(vm)
+        // ---- 分组 3：同步状态 ----
+        item(key = "me_sync") {
+            Column(
+                modifier = Modifier.padding(horizontal = t.spacing.page),
+                verticalArrangement = Arrangement.spacedBy(t.spacing.sm),
+            ) {
+                SectionLabel("同步状态")
+                AutoSyncCard(vm)
+                RealtimeSyncExpandableCard(
+                    vm = vm,
+                    expanded = realtimeExpanded,
+                    onToggle = { realtimeExpanded = !realtimeExpanded },
+                )
+            }
+        }
 
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("数据管理")
-        PtuCard(Modifier.fillMaxWidth()) {
-            Text(
-                "所有数据只保存在本机。换机或重装前可导出 JSON 备份文件（也可复制到剪贴板），在新设备上选择该文件恢复即可还原。",
-                fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
+        // ---- 分组 4：外观与设置 ----
+        item(key = "me_appearance") {
+            Column(
+                modifier = Modifier.padding(horizontal = t.spacing.page),
+                verticalArrangement = Arrangement.spacedBy(t.spacing.sm),
+            ) {
+                SectionLabel("外观与字体")
+                PtuCard(Modifier.fillMaxWidth()) {
+                    StylePicker(
+                        selected = data.uiStyle,
+                        onPick = vm::setUiStyle,
+                        mode = theme,
+                        onModePick = { theme = it; vm.setTheme(it) },
+                    )
+                }
+                PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
+                    PtuListRow(
+                        title = "界面字体",
+                        subtitle = "当前：${FontCatalog.displayName(data.fontStyle)} · 内置开源中文字体与系统字体",
+                        leadingIcon = Icons.Outlined.FontDownload,
+                        onClick = { onOpen(Route.FontPicker) },
+                    )
+                }
+            }
+        }
+
+        // ---- 低频设置折叠组（全部保留不删除） ----
+        item(key = "me_low_freq") {
+            Column(
+                modifier = Modifier.padding(horizontal = t.spacing.page),
+                verticalArrangement = Arrangement.spacedBy(t.spacing.sm),
+            ) {
+                SectionLabel("更多设置")
+                WallpaperExpandableCard(
+                    wallpaperUri = data.wallpaperUri,
+                    wallpaperPreset = data.wallpaperPreset,
+                    expanded = wallpaperExpanded,
+                    onToggle = { wallpaperExpanded = !wallpaperExpanded },
+                    onSelectPreset = { idPreset, label ->
+                        vm.setWallpaperUri("")
+                        vm.setWallpaperPreset(idPreset)
+                        vm.note("壁纸已切换为$label")
+                    },
+                    onPickCustom = pickWallpaper,
+                )
+                CampusAndReminderExpandableCard(
+                    campus = campus,
+                    assignmentLead = data.assignmentLeadMinutes,
+                    examLead = data.examLeadMinutes,
+                    expanded = campusReminderExpanded,
+                    onToggle = { campusReminderExpanded = !campusReminderExpanded },
+                    onPickCampus = {
+                        campus = it
+                        vm.setCampus(it)
+                    },
+                    onPickAssignmentLead = vm::setAssignmentLead,
+                    onPickExamLead = vm::setExamLead,
+                )
+                DataAndCacheExpandableCard(
+                    gradesCount = data.grades.size,
+                    crashCount = crashCount,
+                    expanded = dataStorageExpanded,
+                    onToggle = { dataStorageExpanded = !dataStorageExpanded },
+                    onExportFile = {
                         pendingExportJson = vm.exportBackup()
-                        val name = "ptu-campus-backup-" + java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(Date()) + ".json"
-                        runCatching { createBackupDoc.launch(name) }.onFailure { vm.note("无法打开文件保存器：${it.message ?: "未知错误"}") }
+                        val name = "ptu-campus-backup-${LocalDateTime.now().format(BACKUP_FILE_FMT)}.json"
+                        runCatching { createBackupDoc.launch(name) }
+                            .onFailure { vm.note("无法打开文件保存器：${it.message ?: "未知错误"}") }
                     },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("导出到文件", fontSize = 13.sp) }
-                OutlinedButton(
-                    onClick = {
-                        runCatching { openBackupDoc.launch(arrayOf("*/*")) }.onFailure { vm.note("无法打开文件选择器：${it.message ?: "未知错误"}") }
+                    onImportFile = {
+                        runCatching { openBackupDoc.launch(arrayOf("*/*")) }
+                            .onFailure { vm.note("无法打开文件选择器：${it.message ?: "未知错误"}") }
                     },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("从文件恢复", fontSize = 13.sp) }
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
+                    onCopyBackup = {
                         val json = vm.exportBackup()
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText("ptu-campus-backup", json))
                         vm.note("备份 JSON 已复制到剪贴板（${json.length} 字符）")
                     },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("复制到剪贴板", fontSize = 13.sp) }
-                OutlinedButton(
-                    onClick = {
+                    onRestoreClipboard = {
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
                         when {
-                            text.isEmpty() -> vm.note("剪贴板为空，先把备份 JSON 复制到剪贴板")
+                            text.isEmpty() -> vm.note("剪贴板为空，请先复制备份 JSON")
                             vm.importBackup(text) -> vm.note("备份已恢复")
                             else -> vm.note("剪贴板内容不是有效的备份 JSON，原数据未改动")
                         }
                     },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("从剪贴板恢复", fontSize = 13.sp) }
+                    onClearGrades = { showClearGrades = true },
+                    onViewCrashLog = { showCrashLog = true },
+                    onClearCrashLog = {
+                        val n = vm.clearCrashLogs()
+                        crashTick++
+                        vm.note(if (n > 0) "已清空 $n 份崩溃日志" else "没有可清空的崩溃日志")
+                    },
+                    onResetAll = { showReset = true },
+                )
             }
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = { showReset = true }) { Text("清空全部本地数据…", color = p.danger, fontSize = 13.sp) }
         }
 
-        Spacer(Modifier.height(12.dp))
-        SectionLabel("崩溃日志")
-        CrashLogCard(vm)
+        // ---- 分组 5：关于与协议 ----
+        item(key = "me_about") {
+            Column(
+                modifier = Modifier.padding(horizontal = t.spacing.page),
+                verticalArrangement = Arrangement.spacedBy(t.spacing.xs),
+            ) {
+                SectionLabel("关于与协议")
+                PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
+                    PtuListRow(
+                        title = "桌面小组件（6 款）",
+                        subtitle = "课表与快递取件桌面挂件",
+                        leadingIcon = Icons.Outlined.Widgets,
+                        onClick = { onOpen(Route.Widgets) },
+                    )
+                    GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+                    PtuListRow(
+                        title = "检查更新",
+                        subtitle = vm.remoteCheckStatus.ifBlank { "当前版本 v${BuildConfig.VERSION_NAME}" },
+                        leadingIcon = Icons.Outlined.SystemUpdateAlt,
+                        onClick = { vm.checkUpdate(manual = true) },
+                        trailing = if (vm.remoteChecking) {
+                            {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(t.spacing.xs)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = p.accent)
+                                    Text("检查中", fontSize = t.type.caption, color = p.textDim)
+                                }
+                            }
+                        } else null,
+                    )
+                    GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+                    PtuListRow(
+                        title = "关于 PTU",
+                        leadingIcon = Icons.Outlined.Info,
+                        onClick = { onOpen(Route.About) },
+                    )
+                    GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+                    PtuListRow(
+                        title = "用户协议",
+                        leadingIcon = Icons.Outlined.Description,
+                        onClick = { onOpen(Route.Agreement) },
+                    )
+                    GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+                    PtuListRow(
+                        title = "隐私政策",
+                        leadingIcon = Icons.Outlined.Lock,
+                        onClick = { onOpen(Route.Privacy) },
+                    )
+                }
+            }
+        }
 
-        Spacer(Modifier.height(14.dp))
-        Text("PTU · 原生 Android · v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", fontSize = 11.sp, color = p.textDim)
+        item(key = "me_footer") {
+            Text(
+                text = "PTU · 原生 Android · v${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
+                fontSize = t.type.eyebrow,
+                color = p.textDim,
+                modifier = Modifier.padding(horizontal = t.spacing.page),
+            )
+        }
+    }
+
+    // ---- 退出账号确认弹窗 ----
+    logoutTarget?.let { target ->
+        PtuDialog(
+            onDismissRequest = { logoutTarget = null },
+            title = "退出${target.label}账号？",
+            text = target.desc,
+            confirmLabel = "退出登录",
+            onConfirm = {
+                when (target) {
+                    LogoutTarget.JW -> { vm.jwLogout(); vm.note("已退出正方教务账号") }
+                    LogoutTarget.CHAOXING -> { vm.cxLogout(); vm.note("已退出学习通账号") }
+                    LogoutTarget.WANXIAO -> { vm.clearWanxiaoAuth(); vm.note("已退出完美校园账号") }
+                    LogoutTarget.KD100 -> { vm.kdLogout(); accountTick++ }
+                }
+                logoutTarget = null
+            },
+        )
+    }
+
+    if (showClearGrades) {
+        PtuDialog(
+            onDismissRequest = { showClearGrades = false },
+            title = "清理本地成绩缓存？",
+            text = "仅清除本机缓存的成绩记录，不影响教务系统数据，后续可重新同步。",
+            confirmLabel = "清理",
+            onConfirm = {
+                vm.clearGrades()
+                showClearGrades = false
+                vm.note("已清理本地成绩缓存")
+            },
+        )
     }
 
     if (showReset) {
         AlertDialog(
             onDismissRequest = { showReset = false },
             containerColor = p.surface,
-            title = { Text("清空全部本地数据？", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text) },
-            text = { Text("将删除本机保存的课程、考试、作业、包裹、身份码、校园网配置与登录状态，且不可恢复。建议先「导出备份」。", fontSize = 13.sp, color = p.textDim, lineHeight = 19.sp) },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.resetAll()
-                    showReset = false
-                    vm.note("已清空全部本地数据")
-                }) { Text("清空", color = p.danger) }
+            shape = RoundedCornerShape(t.radii.sheet),
+            title = { Text("清空全部本地数据？", fontSize = t.type.section, fontWeight = FontWeight.Bold, color = p.text) },
+            text = {
+                Text(
+                    "将删除本机保存的课程、考试、作业、包裹、身份码、校园网配置与登录状态，且不可恢复。建议先导出备份。",
+                    fontSize = 13.sp,
+                    color = p.textDim,
+                    lineHeight = 20.sp,
+                )
             },
-            dismissButton = { TextButton(onClick = { showReset = false }) { Text("取消", color = p.textDim) } },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.heightIn(min = t.spacing.touch),
+                    onClick = {
+                        vm.resetAll()
+                        accountTick++
+                        showReset = false
+                        vm.note("已清空全部本地数据")
+                    },
+                ) { Text("清空", color = p.danger, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReset = false }, modifier = Modifier.heightIn(min = t.spacing.touch)) {
+                    Text("取消", color = p.textDim)
+                }
+            },
         )
     }
 
@@ -475,95 +547,324 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
         AlertDialog(
             onDismissRequest = { editingName = false },
             containerColor = p.surface,
-            title = { Text("修改昵称", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text) },
+            shape = RoundedCornerShape(t.radii.sheet),
+            title = { Text("修改昵称", fontSize = t.type.section, fontWeight = FontWeight.Bold, color = p.text) },
             text = {
-                Column {
-                    Text("首页问候与「我的」页会立即显示新昵称（最多 20 字）。", fontSize = 12.sp, color = p.textDim)
-                    Spacer(Modifier.height(10.dp))
-                    androidx.compose.material3.OutlinedTextField(
+                Column(verticalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+                    Text("首页问候与「我的」页会立即显示新昵称（最多 20 字）。", fontSize = t.type.caption, color = p.textDim)
+                    OutlinedTextField(
                         value = nameDraft,
                         onValueChange = { if (it.length <= 20) nameDraft = it },
                         singleLine = true,
                         placeholder = { Text("例如：PTUer", fontSize = 14.sp) },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    vm.setNickname(nameDraft)
-                    editingName = false
-                    vm.note("昵称已改为「${vm.data.nickname}」")
-                }) { Text("保存", color = p.accent) }
+                TextButton(
+                    modifier = Modifier.heightIn(min = t.spacing.touch),
+                    onClick = {
+                        vm.setNickname(nameDraft)
+                        editingName = false
+                        vm.note("昵称已改为「${vm.data.nickname}」")
+                    },
+                ) { Text("保存", color = p.accent, fontWeight = FontWeight.SemiBold) }
             },
-            dismissButton = { TextButton(onClick = { editingName = false }) { Text("取消", color = p.textDim) } },
+            dismissButton = {
+                TextButton(onClick = { editingName = false }, modifier = Modifier.heightIn(min = t.spacing.touch)) {
+                    Text("取消", color = p.textDim)
+                }
+            },
+        )
+    }
+
+    if (showCrashLog) {
+        val text = remember(crashTick) { vm.crashLogText().ifBlank { "（无日志内容）" } }
+        val dlgCtx = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { showCrashLog = false },
+            containerColor = p.surface,
+            shape = RoundedCornerShape(t.radii.sheet),
+            title = { Text("崩溃日志", fontSize = t.type.section, fontWeight = FontWeight.Bold, color = p.text) },
+            text = {
+                Text(
+                    text,
+                    fontSize = 11.sp,
+                    color = p.textDim,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.heightIn(min = t.spacing.touch),
+                    onClick = {
+                        val cm = dlgCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("ptu-crash-log", text))
+                        vm.note("崩溃日志已复制到剪贴板")
+                    },
+                ) { Text("复制", color = p.accent, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCrashLog = false }, modifier = Modifier.heightIn(min = t.spacing.touch)) {
+                    Text("关闭", color = p.textDim)
+                }
+            },
         )
     }
 }
 
-/** 壁纸缩略图：圆形渐变圆片 + 下方名称，选中态主题色描边 + 对勾。 */
 @Composable
-private fun WallpaperThumb(id: String, label: String, selected: Boolean, colors: List<Color>, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun ProfileCard(
+    nickname: String,
+    avatarUri: String,
+    loggedIn: Boolean,
+    identityLine: String,
+    onPickAvatar: () -> Unit,
+    onResetAvatar: () -> Unit,
+    onEditName: () -> Unit,
+    onOpenIdentity: () -> Unit,
+) {
     val p = PtuTheme.palette
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.heightIn(min = PtuTheme.tokens.spacing.touch)) {
-        Box(
-            Modifier.size(54.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                .background(colors.firstOrNull() ?: p.surfaceAlt)
-                .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.line, androidx.compose.foundation.shape.CircleShape)
-                .clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) {
-                Box(Modifier.size(18.dp).clip(androidx.compose.foundation.shape.CircleShape).background(p.accent), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Check, contentDescription = "已选中", tint = Color.White, modifier = Modifier.size(12.dp))
+    val t = PtuTheme.tokens
+    PtuCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            UserAvatar(name = nickname, avatarUri = avatarUri, size = 64.dp, onClick = onPickAvatar)
+            Spacer(Modifier.width(t.spacing.md))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(t.spacing.xs)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        nickname.ifBlank { "PTUer" },
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = p.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (loggedIn) {
+                        Spacer(Modifier.width(t.spacing.xs))
+                        PtuStatusBadge(
+                            text = "已实名",
+                            tint = p.accent,
+                            containerColor = p.accentSoft,
+                            icon = Icons.Outlined.Verified,
+                        )
+                    }
+                    IconButton(onClick = onEditName, modifier = Modifier.size(t.spacing.touch)) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "修改昵称", tint = p.accent, modifier = Modifier.size(18.dp))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+                    AvatarActionPill("更换头像", onClick = onPickAvatar)
+                    if (avatarUri.isNotBlank()) {
+                        AvatarActionPill("恢复默认", onClick = onResetAvatar)
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(label, fontSize = 10.sp, color = if (selected) p.accent else p.textDim, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(t.spacing.md))
+        GlassDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = t.spacing.touch)
+                .clip(RoundedCornerShape(t.radii.small))
+                .clickable(onClick = onOpenIdentity)
+                .padding(top = t.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = identityLine,
+                fontSize = t.type.caption,
+                color = if (loggedIn) p.textDim else p.amber,
+                fontWeight = if (loggedIn) FontWeight.Normal else FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = p.textDim, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
 @Composable
-private fun MiniPill(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun AvatarActionPill(text: String, onClick: () -> Unit) {
     val p = PtuTheme.palette
+    val t = PtuTheme.tokens
     Box(
-        Modifier.heightIn(min = PtuTheme.tokens.spacing.touch).clip(RoundedCornerShape(50)).background(p.accentSoft)
-            .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = Modifier
+            .heightIn(min = t.spacing.touch)
+            .clip(RoundedCornerShape(50))
+            .background(p.accentSoft)
+            .clickable(onClick = onClick)
+            .padding(horizontal = t.spacing.md, vertical = t.spacing.sm),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 11.sp, color = if (enabled) p.accent else p.textDim.copy(alpha = 0.5f), fontWeight = FontWeight.Medium)
+        Text(
+            text,
+            fontSize = t.type.caption,
+            color = p.accent,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
 @Composable
-private fun Stat(label: String, count: Int) {
-    val p = PtuTheme.palette
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("$count", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = p.text)
-        Text(label, fontSize = 11.sp, color = p.textDim)
+private fun LinkedAccountsCard(
+    jwLoggedIn: Boolean,
+    jwName: String,
+    cxLoggedIn: Boolean,
+    wanxiaoLoggedIn: Boolean,
+    wanxiaoAccount: String,
+    kdLoggedIn: Boolean,
+    onOpen: (Route) -> Unit,
+    onRequestLogout: (LogoutTarget) -> Unit,
+) {
+    val t = PtuTheme.tokens
+    PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
+        AccountRow(
+            title = "正方教务",
+            subtitle = if (jwLoggedIn) "已登录" + if (jwName.isNotBlank()) " · $jwName" else "" else "未登录 · 同步课表、考试与空教室",
+            icon = Icons.Outlined.School,
+            loggedIn = jwLoggedIn,
+            onOpen = { onOpen(Route.Jw) },
+            onLogout = { onRequestLogout(LogoutTarget.JW) },
+        )
+        GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+        AccountRow(
+            title = "学习通",
+            subtitle = if (cxLoggedIn) "已登录 · 同步作业与考试" else "未登录 · 同步课程作业与截止提醒",
+            icon = Icons.Outlined.MenuBook,
+            loggedIn = cxLoggedIn,
+            onOpen = { onOpen(Route.Chaoxing) },
+            onLogout = { onRequestLogout(LogoutTarget.CHAOXING) },
+        )
+        GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+        AccountRow(
+            title = "完美校园",
+            subtitle = if (wanxiaoLoggedIn) "已登录" + if (wanxiaoAccount.isNotBlank()) " · $wanxiaoAccount" else "" else "未登录 · 查询宿舍水电与一卡通",
+            icon = Icons.Outlined.WaterDrop,
+            loggedIn = wanxiaoLoggedIn,
+            onOpen = { onOpen(Route.PerfectCampus) },
+            onLogout = { onRequestLogout(LogoutTarget.WANXIAO) },
+        )
+        GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+        AccountRow(
+            title = "快递100",
+            subtitle = if (kdLoggedIn) "已登录 · 同步全平台包裹轨迹" else "未登录 · 仍可手动输入单号追踪",
+            icon = Icons.Outlined.LocalShipping,
+            loggedIn = kdLoggedIn,
+            onOpen = { onOpen(Route.Express) },
+            onLogout = { onRequestLogout(LogoutTarget.KD100) },
+        )
     }
 }
 
-/** 自动同步开关、间隔、上次结果、立即同步。状态用 tick 触发重组，从 prefs 重新读。 */
+@Composable
+private fun AccountRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    loggedIn: Boolean,
+    onOpen: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    PtuListRow(
+        title = title,
+        subtitle = subtitle,
+        leadingIcon = icon,
+        onClick = onOpen,
+        trailing = {
+            if (loggedIn) {
+                TextButton(
+                    onClick = onLogout,
+                    modifier = Modifier.heightIn(min = t.spacing.touch),
+                ) {
+                    Text("退出", color = p.danger, fontSize = t.type.caption, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                PtuStatusBadge(text = "去登录", tint = p.accent, containerColor = p.accentSoft)
+            }
+        },
+    )
+}
+
+@Composable
+private fun DataStatsBar(courses: Int, exams: Int, assignments: Int, parcels: Int, bills: Int) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    val items = listOf(
+        "课程" to courses,
+        "考试" to exams,
+        "作业" to assignments,
+        "包裹" to parcels,
+        "水单" to bills,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = t.spacing.md, vertical = t.spacing.md),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        items.forEach { (label, count) ->
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("$count", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = p.text, maxLines = 1)
+                Text(label, fontSize = t.type.eyebrow, color = p.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AutoSyncCard(vm: AppViewModel) {
     val p = PtuTheme.palette
+    val t = PtuTheme.tokens
     val ctx = LocalContext.current
-    var tick by remember { mutableStateOf(0) }
-    val stamp = vm.syncStamp
-    val key = tick to stamp
+    var tick by remember { mutableIntStateOf(0) }
+    val key = tick to vm.syncStamp
     var enabled by remember(key) { mutableStateOf(SyncScheduler.isEnabled(ctx)) }
-    var interval by remember(key) { mutableStateOf(SyncScheduler.intervalHours(ctx)) }
+    var interval by remember(key) { mutableIntStateOf(SyncScheduler.intervalHours(ctx)) }
     val lastRun = remember(key) { SyncState.lastRun(ctx) }
     val lastSummary = remember(key) { SyncState.lastSummary(ctx) }
 
+    val phase = when {
+        vm.syncingAll -> SyncUiPhase.LOADING
+        lastSummary.contains("✗") -> SyncUiPhase.FAILED
+        lastRun > 0L && lastSummary.contains("✓") -> SyncUiPhase.SUCCESS
+        else -> SyncUiPhase.IDLE
+    }
+    val (badgeText, badgeTint, badgeBg, badgeIcon) = when (phase) {
+        SyncUiPhase.LOADING -> listOf("同步中", p.accent, p.accentSoft, Icons.Outlined.Sync)
+        SyncUiPhase.SUCCESS -> listOf("同步成功", p.green, p.greenSoft, Icons.Outlined.Check)
+        SyncUiPhase.FAILED -> listOf("部分失败", p.danger, p.dangerSoft, Icons.Outlined.ErrorOutline)
+        SyncUiPhase.IDLE -> listOf("待同步", p.amber, p.amberSoft, Icons.Outlined.Sync)
+    }
+
     PtuCard(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("后台自动同步", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-                Text("学习通作业/考试、正方课表/考试、完美校园水电；仅在有网且电量不低时运行，重启后保持。", fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+                    Text("自动同步", fontSize = t.type.body, fontWeight = FontWeight.SemiBold, color = p.text)
+                    PtuStatusBadge(
+                        text = badgeText as String,
+                        tint = badgeTint as Color,
+                        containerColor = badgeBg as Color,
+                        icon = badgeIcon as ImageVector,
+                    )
+                }
+                Text(
+                    "后台按间隔同步学习通、正方教务与完美校园水电",
+                    fontSize = t.type.caption,
+                    color = p.textDim,
+                    lineHeight = 17.sp,
+                )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(t.spacing.sm))
             PtuSwitch(
                 checked = enabled,
                 onCheckedChange = { on ->
@@ -573,178 +874,149 @@ private fun AutoSyncCard(vm: AppViewModel) {
                 },
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Text("同步间隔", fontSize = 12.sp, color = p.textDim)
-        Spacer(Modifier.height(4.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(1, 2, 4, 6, 12).forEach { h ->
+
+        Spacer(Modifier.height(t.spacing.md))
+        Text("同步间隔", fontSize = t.type.caption, color = p.textDim, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(t.spacing.xs))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(t.spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(t.spacing.xs),
+        ) {
+            SYNC_HOUR_OPTIONS.forEach { h ->
                 val on = interval == h
                 Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                    modifier = Modifier
+                        .heightIn(min = t.spacing.touch)
+                        .clip(RoundedCornerShape(t.radii.small))
                         .background(if (on) p.accent else p.surfaceAlt)
-                        .clickable { interval = h; vm.setAutoSyncInterval(h); tick++ }
-                        .padding(vertical = 7.dp),
+                        .clickable {
+                            interval = h
+                            vm.setAutoSyncInterval(h)
+                            tick++
+                        }
+                        .padding(horizontal = t.spacing.lg, vertical = t.spacing.sm),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("${h}h", fontSize = 12.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) p.onAccent else p.text)
+                    Text(
+                        "${h}h",
+                        fontSize = t.type.caption,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (on) p.onAccent else p.text,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+
+        Spacer(Modifier.height(t.spacing.md))
+        val statusText = when {
+            vm.syncingAll -> "正在连接已登录数据源并同步最新数据…"
+            lastRun > 0L -> "上次同步：${formatEpoch(lastRun, SYNC_TIME_FMT)}" +
+                if (lastSummary.isNotBlank()) "\n$lastSummary" else ""
+            else -> "尚未同步过；登录后可点击下方立即同步。"
+        }
         Text(
-            if (lastRun > 0L) "上次同步：" + SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(lastRun)) + " · " + lastSummary.ifBlank { "—" }
-            else "尚未自动同步过；登录账号后会按间隔在后台刷新。",
-            fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
+            text = statusText,
+            fontSize = t.type.caption,
+            color = if (phase == SyncUiPhase.FAILED) p.danger else p.textDim,
+            lineHeight = 18.sp,
         )
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+        Spacer(Modifier.height(t.spacing.md))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
+        ) {
+            val btnContainer = if (phase == SyncUiPhase.FAILED) p.danger else p.accent
+            val btnContent = if (phase == SyncUiPhase.FAILED) Color.White else p.onAccent
             Button(
-                onClick = { vm.backgroundSyncNow(); tick++ },
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                modifier = Modifier.weight(1f),
-            ) { Text("立即同步全部", fontSize = 13.sp) }
+                onClick = {
+                    vm.backgroundSyncNow()
+                    tick++
+                },
+                enabled = !vm.syncingAll,
+                shape = RoundedCornerShape(t.radii.medium),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = btnContainer,
+                    contentColor = btnContent,
+                    disabledContainerColor = p.accentSoft,
+                    disabledContentColor = p.accent,
+                ),
+                modifier = Modifier.weight(1.4f).heightIn(min = t.spacing.touch),
+            ) {
+                if (vm.syncingAll) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = p.accent,
+                    )
+                    Spacer(Modifier.width(t.spacing.sm))
+                    Text("正在同步…", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                } else {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(t.spacing.xs))
+                    Text(
+                        text = when (phase) {
+                            SyncUiPhase.FAILED -> "重试同步"
+                            SyncUiPhase.SUCCESS -> "立即同步"
+                            else -> "立即同步全部"
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             OutlinedButton(
                 onClick = { tick++ },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f),
-            ) { Text("刷新状态", fontSize = 13.sp) }
-        }
-    }
-
-    Spacer(Modifier.height(10.dp))
-    RealtimeSyncCard(vm)
-}
-
-/**
- * 作业 / 考试提醒提前量：分钟数档位选择，0 表示关闭，保存后立即重排本地闹钟。
- */
-@Composable
-private fun ReminderLeadCard(vm: AppViewModel) {
-    val p = PtuTheme.palette
-    val data = vm.data
-    val options = listOf(
-        Pair("关闭", 0), Pair("15分钟", 15), Pair("30分钟", 30), Pair("1小时", 60), Pair("2小时", 120),
-        Pair("1天", 1440), Pair("2天", 2880),
-    )
-
-    PtuCard(Modifier.fillMaxWidth()) {
-        Text("作业与考试提醒提前量", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-        Spacer(Modifier.height(4.dp))
-        Text("默认提前 1 小时提醒；可改为任意档位或关闭，改后立即生效。", fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
-        Spacer(Modifier.height(10.dp))
-
-        Text("作业提醒", fontSize = 12.sp, color = p.textDim)
-        Spacer(Modifier.height(4.dp))
-        LeadChips(data.assignmentLeadMinutes, options) { vm.setAssignmentLead(it) }
-        Spacer(Modifier.height(12.dp))
-        Text("考试提醒", fontSize = 12.sp, color = p.textDim)
-        Spacer(Modifier.height(4.dp))
-        LeadChips(data.examLeadMinutes, options) { vm.setExamLead(it) }
-    }
-}
-
-@Composable
-private fun LeadChips(current: Int, options: List<Pair<String, Int>>, onPick: (Int) -> Unit) {
-    val p = PtuTheme.palette
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (label, minutes) ->
-            val on = current == minutes
-            Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                    .background(if (on) p.accent else p.surfaceAlt)
-                    .clickable { onPick(minutes) }
-                    .padding(vertical = 7.dp),
-                contentAlignment = Alignment.Center,
+                shape = RoundedCornerShape(t.radii.medium),
+                border = BorderStroke(1.dp, p.line),
+                modifier = Modifier.weight(1f).heightIn(min = t.spacing.touch),
             ) {
-                Text(
-                    label, fontSize = 11.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (on) p.onAccent else p.text,
-                )
+                Text("刷新状态", fontSize = 13.sp, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-/** 崩溃日志：查看本地未捕获异常与非致命错误记录，可复制或清空。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CrashLogCard(vm: AppViewModel) {
+private fun RealtimeSyncExpandableCard(
+    vm: AppViewModel,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
     val p = PtuTheme.palette
-    var showLog by remember { mutableStateOf(false) }
-    val count = vm.crashLogCount()
-
-    PtuCard(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("崩溃日志", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-                Text(
-                    if (count > 0) "本机已记录 $count 份崩溃日志，出问题时可复制反馈" else "暂无崩溃记录；应用异常退出会自动记录在案",
-                    fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { showLog = true }, shape = RoundedCornerShape(10.dp)) { Text("查看", fontSize = 12.sp) }
-                OutlinedButton(
-                    onClick = {
-                        val n = vm.clearCrashLogs()
-                        vm.note(if (n > 0) "已清空 $n 份崩溃日志" else "没有可清空的崩溃日志")
-                    },
-                    shape = RoundedCornerShape(10.dp), enabled = count > 0,
-                ) { Text("清空", fontSize = 12.sp) }
-            }
-        }
-    }
-
-    if (showLog) {
-        val text = vm.crashLogText().ifBlank { "（无日志内容）" }
-        val dlgCtx = LocalContext.current
-        AlertDialog(
-            onDismissRequest = { showLog = false },
-            containerColor = p.surface,
-            title = { Text("崩溃日志", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text) },
-            text = {
-                Text(text, fontSize = 11.sp, color = p.textDim, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, modifier = Modifier.verticalScroll(rememberScrollState()))
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val cm = dlgCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("ptu-crash-log", text))
-                    vm.note("崩溃日志已复制到剪贴板")
-                }) { Text("复制", color = p.accent) }
-            },
-            dismissButton = { TextButton(onClick = { showLog = false }) { Text("关闭", color = p.textDim) } },
-        )
-    }
-}
-@Composable
-private fun RealtimeSyncCard(vm: AppViewModel) {
-    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
     val ctx = LocalContext.current
-    var tick by remember { mutableStateOf(0) }
+    var tick by remember { mutableIntStateOf(0) }
     val key = tick to vm.syncStamp
     var on by remember(key) { mutableStateOf(RealtimeSync.isEnabled(ctx)) }
-    var baseSec by remember(key) { mutableStateOf(RealtimeSync.intervalSec(ctx)) }
+    var baseSec by remember(key) { mutableIntStateOf(RealtimeSync.intervalSec(ctx)) }
     val running = RealtimeState.running
     val lastTick = RealtimeState.lastTickAt
     val lastText = RealtimeState.lastText
     val rounds = RealtimeState.roundCount
     val durations = RealtimeState.lastDurations
-    val cad = RealtimeSync.cadence(ctx)
+    val cad = remember(key) { RealtimeSync.cadence(ctx) }
 
-    // RealtimeState 的字段是 SnapshotState，服务写入即触发重组，无需 2 秒轮询定时器。
-    // 保留 tick 仅用于手动刷新按钮强制重读 prefs。
-
-    PtuCard(Modifier.fillMaxWidth()) {
+    PtuExpandableCard(
+        title = "实时同步（前台常驻）",
+        subtitle = "按源错峰轮询，关闭后回退至后台定时同步",
+        leadingIcon = Icons.Outlined.Sync,
+        badge = when {
+            on && running -> "运行中"
+            on -> "已开启"
+            else -> "未开启"
+        },
+        expanded = expanded,
+        onToggle = onToggle,
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("实时同步（前台常驻）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
-                Text(
-                    "开启后前台服务按源错峰轮询：学习通作业/考试、正方课表/考试、完美校园水电、快递轨迹；数据一落盘界面自动刷新。关掉则回退为上面的后台定时同步。",
-                    fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
+            Text("开启前台实时同步", fontSize = t.type.body, fontWeight = FontWeight.Medium, color = p.text, modifier = Modifier.weight(1f))
             PtuSwitch(
                 checked = on,
                 onCheckedChange = { v ->
@@ -754,46 +1026,431 @@ private fun RealtimeSyncCard(vm: AppViewModel) {
                 },
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Text("学习通 / 快递轮询间隔（秒）", fontSize = 12.sp, color = p.textDim)
-        Spacer(Modifier.height(4.dp))
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(30, 60, 120, 300).forEach { s ->
+        Spacer(Modifier.height(t.spacing.sm))
+        Text("学习通 / 快递轮询间隔（秒）", fontSize = t.type.caption, color = p.textDim)
+        Spacer(Modifier.height(t.spacing.xs))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(t.spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(t.spacing.xs),
+        ) {
+            REALTIME_SEC_OPTIONS.forEach { s ->
                 val sel = baseSec == s
                 Box(
-                Modifier.heightIn(min = PtuTheme.tokens.spacing.touch).clip(RoundedCornerShape(10.dp))
+                    modifier = Modifier
+                        .heightIn(min = t.spacing.touch)
+                        .clip(RoundedCornerShape(t.radii.small))
                         .background(if (sel) p.accent else p.surfaceAlt)
-                        .clickable { baseSec = s; vm.setRealtimeIntervalSec(s); tick++ }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .clickable {
+                            baseSec = s
+                            vm.setRealtimeIntervalSec(s)
+                            tick++
+                        }
+                        .padding(horizontal = t.spacing.lg, vertical = t.spacing.sm),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("${s}s", fontSize = 12.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = if (sel) p.onAccent else p.text)
+                    Text("${s}s", fontSize = t.type.caption, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = if (sel) p.onAccent else p.text)
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(t.spacing.sm))
         Text(
             "当前节奏：学习通 ${cad.cxSec}s · 教务 ${cad.jwSec}s · 快递 ${cad.parcelSec}s · 完美校园 ${cad.wxSec}s",
-            fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
+            fontSize = t.type.caption,
+            color = p.textDim,
+            lineHeight = 17.sp,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(t.spacing.xs))
         Text(
-            if (on) "服务状态：" + (if (running) "运行中 · 已轮询 $rounds 轮" else "启动中…") +
-                (if (lastTick > 0L) " · 最近 " + SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date(lastTick)) else "") +
-                (if (lastText.isNotBlank()) "\n$lastText" else "")
-            else "服务未开启（仅后台定时同步）",
-            fontSize = 11.sp, color = if (on && running) p.green else p.textDim, lineHeight = 16.sp,
+            if (on) {
+                "服务状态：" + (if (running) "运行中 · 已轮询 $rounds 轮" else "启动中…") +
+                    (if (lastTick > 0L) " · 最近 ${formatEpoch(lastTick, CLOCK_TIME_FMT)}" else "") +
+                    (if (lastText.isNotBlank()) "\n$lastText" else "")
+            } else {
+                "服务未开启（当前使用后台定时同步）"
+            },
+            fontSize = t.type.caption,
+            color = if (on && running) p.green else p.textDim,
+            lineHeight = 17.sp,
         )
         if (durations.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(t.spacing.xs))
             Text(
                 durations.entries.joinToString(" · ") { (src, ms) -> "$src ${ms}ms" },
-                fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
+                fontSize = t.type.eyebrow,
+                color = p.textDim,
+                lineHeight = 16.sp,
             )
         }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { tick++ }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-            Text("刷新实时同步状态", fontSize = 13.sp)
+        Spacer(Modifier.height(t.spacing.sm))
+        OutlinedButton(
+            onClick = { tick++ },
+            shape = RoundedCornerShape(t.radii.medium),
+            border = BorderStroke(1.dp, p.line),
+            modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
+        ) {
+            Text("刷新实时同步状态", fontSize = 13.sp, color = p.text)
+        }
+    }
+}
+
+@Composable
+private fun WallpaperExpandableCard(
+    wallpaperUri: String,
+    wallpaperPreset: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onSelectPreset: (String, String) -> Unit,
+    onPickCustom: () -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    val columns = if (LocalDensity.current.fontScale > 1.2f) 3 else 4
+    val autoColors = when (p.styleId) {
+        "campus" -> listOf(Color(0xFFFFE1DE), Color(0xFFD33A45))
+        "mochi" -> listOf(Color(0xFFFDF4E4), Color(0xFF5F8D63))
+        "crane" -> listOf(Color(0xFFFBF2E6), Color(0xFFB3261E))
+        else -> listOf(Color(0xFFD7E4FF), Color(0xFF3E7BFA))
+    }
+    val currentLabel = when {
+        wallpaperUri.isNotBlank() -> "自定义"
+        wallpaperPreset == "plain" -> "纯色"
+        wallpaperPreset.isBlank() || wallpaperPreset == "auto" -> "跟随皮肤"
+        else -> uiStyleOf(wallpaperPreset).name
+    }
+
+    PtuExpandableCard(
+        title = "页面壁纸",
+        subtitle = "内置主题壁纸、纯色背景或相册自定义图片",
+        leadingIcon = Icons.Outlined.Wallpaper,
+        badge = currentLabel,
+        expanded = expanded,
+        onToggle = onToggle,
+    ) {
+        val cells: List<@Composable () -> Unit> = buildList {
+            add {
+                WallpaperThumb(
+                    label = "跟随皮肤",
+                    selected = wallpaperUri.isBlank() && (wallpaperPreset == "auto" || wallpaperPreset.isBlank()),
+                    color = autoColors.first(),
+                    onClick = { onSelectPreset("auto", "跟随皮肤") },
+                )
+            }
+            UI_STYLES.forEach { style ->
+                add {
+                    WallpaperThumb(
+                        label = style.name,
+                        selected = wallpaperUri.isBlank() && wallpaperPreset == style.id,
+                        color = (THEME_THUMB_COLORS[style.id] ?: autoColors).first(),
+                        onClick = { onSelectPreset(style.id, style.name) },
+                    )
+                }
+            }
+            add {
+                WallpaperThumb(
+                    label = "纯色",
+                    selected = wallpaperUri.isBlank() && wallpaperPreset == "plain",
+                    color = p.bg,
+                    onClick = { onSelectPreset("plain", "纯色") },
+                )
+            }
+            add {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch).clickable(onClick = onPickCustom),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(p.surfaceAlt)
+                            .border(if (wallpaperUri.isNotBlank()) 2.dp else 1.dp, if (wallpaperUri.isNotBlank()) p.accent else p.line, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Outlined.AddPhotoAlternate,
+                            contentDescription = "从相册选壁纸",
+                            tint = if (wallpaperUri.isNotBlank()) p.accent else p.textDim,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(t.spacing.xs))
+                    Text(
+                        "自定义",
+                        fontSize = t.type.eyebrow,
+                        color = if (wallpaperUri.isNotBlank()) p.accent else p.textDim,
+                        fontWeight = if (wallpaperUri.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(t.spacing.md)) {
+            cells.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(t.spacing.xs)) {
+                    row.forEach { item -> Box(Modifier.weight(1f)) { item() } }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WallpaperThumb(label: String, selected: Boolean, color: Color, onClick: () -> Unit) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch).clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.line, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Box(
+                    modifier = Modifier.size(18.dp).clip(CircleShape).background(p.accent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Check, contentDescription = "已选中", tint = Color.White, modifier = Modifier.size(12.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(t.spacing.xs))
+        Text(
+            label,
+            fontSize = t.type.eyebrow,
+            color = if (selected) p.accent else p.textDim,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CampusAndReminderExpandableCard(
+    campus: String,
+    assignmentLead: Int,
+    examLead: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onPickCampus: (String) -> Unit,
+    onPickAssignmentLead: (Int) -> Unit,
+    onPickExamLead: (Int) -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    PtuExpandableCard(
+        title = "校区与提醒提前量",
+        subtitle = "切换所在校区，自定义作业和考试闹钟提前量",
+        leadingIcon = Icons.Outlined.NotificationsActive,
+        badge = campus,
+        expanded = expanded,
+        onToggle = onToggle,
+    ) {
+        Text("所在校区", fontSize = t.type.caption, color = p.textDim, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(t.spacing.xs))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+            listOf("紫霄校区", "学园校区").forEach { c ->
+                val sel = campus == c
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = t.spacing.touch)
+                        .clip(RoundedCornerShape(t.radii.medium))
+                        .background(if (sel) p.accent else p.surfaceAlt)
+                        .clickable { onPickCampus(c) }
+                        .padding(horizontal = t.spacing.sm, vertical = t.spacing.sm),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        c,
+                        fontSize = 13.sp,
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (sel) p.onAccent else p.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(t.spacing.md))
+        Text("作业提醒提前量", fontSize = t.type.caption, color = p.textDim, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(t.spacing.xs))
+        LeadFlowChips(current = assignmentLead, onPick = onPickAssignmentLead)
+        Spacer(Modifier.height(t.spacing.md))
+        Text("考试提醒提前量", fontSize = t.type.caption, color = p.textDim, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(t.spacing.xs))
+        LeadFlowChips(current = examLead, onPick = onPickExamLead)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LeadFlowChips(current: Int, onPick: (Int) -> Unit) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(t.spacing.xs),
+        verticalArrangement = Arrangement.spacedBy(t.spacing.xs),
+    ) {
+        REMINDER_LEAD_OPTIONS.forEach { (label, minutes) ->
+            val on = current == minutes
+            Box(
+                modifier = Modifier
+                    .heightIn(min = t.spacing.touch)
+                    .clip(RoundedCornerShape(t.radii.small))
+                    .background(if (on) p.accent else p.surfaceAlt)
+                    .clickable { onPick(minutes) }
+                    .padding(horizontal = t.spacing.md, vertical = t.spacing.sm),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    fontSize = t.type.caption,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (on) p.onAccent else p.text,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DataAndCacheExpandableCard(
+    gradesCount: Int,
+    crashCount: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onExportFile: () -> Unit,
+    onImportFile: () -> Unit,
+    onCopyBackup: () -> Unit,
+    onRestoreClipboard: () -> Unit,
+    onClearGrades: () -> Unit,
+    onViewCrashLog: () -> Unit,
+    onClearCrashLog: () -> Unit,
+    onResetAll: () -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    PtuExpandableCard(
+        title = "备份、清理缓存与日志",
+        subtitle = "本地 JSON 备份恢复、清理成绩缓存、崩溃日志与重置",
+        leadingIcon = Icons.Outlined.CleaningServices,
+        badge = if (crashCount > 0) "$crashCount 份日志" else null,
+        expanded = expanded,
+        onToggle = onToggle,
+    ) {
+        Text(
+            "所有数据仅保存在本机。换机或重装前可导出 JSON 备份文件或复制到剪贴板，在新设备恢复即可。",
+            fontSize = t.type.caption,
+            color = p.textDim,
+            lineHeight = 18.sp,
+        )
+        Spacer(Modifier.height(t.spacing.md))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+            Button(
+                onClick = onExportFile,
+                modifier = Modifier.weight(1f).heightIn(min = t.spacing.touch),
+                shape = RoundedCornerShape(t.radii.medium),
+                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+            ) { Text("导出文件", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            OutlinedButton(
+                onClick = onImportFile,
+                modifier = Modifier.weight(1f).heightIn(min = t.spacing.touch),
+                shape = RoundedCornerShape(t.radii.medium),
+                border = BorderStroke(1.dp, p.line),
+            ) { Text("文件恢复", fontSize = 13.sp, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        Spacer(Modifier.height(t.spacing.sm))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+            OutlinedButton(
+                onClick = onCopyBackup,
+                modifier = Modifier.weight(1f).heightIn(min = t.spacing.touch),
+                shape = RoundedCornerShape(t.radii.medium),
+                border = BorderStroke(1.dp, p.line),
+            ) { Text("复制备份", fontSize = 13.sp, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            OutlinedButton(
+                onClick = onRestoreClipboard,
+                modifier = Modifier.weight(1f).heightIn(min = t.spacing.touch),
+                shape = RoundedCornerShape(t.radii.medium),
+                border = BorderStroke(1.dp, p.line),
+            ) { Text("剪贴板恢复", fontSize = 13.sp, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+
+        Spacer(Modifier.height(t.spacing.md))
+        GlassDivider()
+        Spacer(Modifier.height(t.spacing.md))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("成绩缓存", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.text)
+                Text(
+                    if (gradesCount > 0) "当前缓存 $gradesCount 门课程成绩" else "暂无本地成绩缓存",
+                    fontSize = t.type.caption,
+                    color = p.textDim,
+                )
+            }
+            OutlinedButton(
+                onClick = onClearGrades,
+                enabled = gradesCount > 0,
+                shape = RoundedCornerShape(t.radii.small),
+                border = BorderStroke(1.dp, p.line),
+                modifier = Modifier.heightIn(min = t.spacing.touch),
+            ) { Text("清理缓存", fontSize = t.type.caption) }
+        }
+
+        Spacer(Modifier.height(t.spacing.md))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("崩溃日志", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = p.text)
+                Text(
+                    if (crashCount > 0) "已记录 $crashCount 份崩溃日志" else "暂无崩溃记录",
+                    fontSize = t.type.caption,
+                    color = p.textDim,
+                )
+            }
+            OutlinedButton(
+                onClick = onViewCrashLog,
+                shape = RoundedCornerShape(t.radii.small),
+                border = BorderStroke(1.dp, p.line),
+                modifier = Modifier.heightIn(min = t.spacing.touch),
+            ) { Text("查看", fontSize = t.type.caption) }
+            OutlinedButton(
+                onClick = onClearCrashLog,
+                enabled = crashCount > 0,
+                shape = RoundedCornerShape(t.radii.small),
+                border = BorderStroke(1.dp, p.line),
+                modifier = Modifier.heightIn(min = t.spacing.touch),
+            ) { Text("清空", fontSize = t.type.caption) }
+        }
+
+        Spacer(Modifier.height(t.spacing.sm))
+        TextButton(
+            onClick = onResetAll,
+            modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
+        ) {
+            Text("清空全部本地数据…", color = p.danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

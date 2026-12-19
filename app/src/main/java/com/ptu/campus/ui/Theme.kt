@@ -197,6 +197,27 @@ val PtuPalette.isMochi: Boolean get() = styleId == "mochi"
 val PtuPalette.isCrane: Boolean get() = styleId == "crane"
 val PtuPalette.isPaperTheme: Boolean get() = isMochi || isCrane
 
+/** 克制的粉色强调色：用于课表冲突、高频亮点标签等轻量强调，兼容浅深色与全部皮肤。 */
+val PtuPalette.pink: Color
+    get() = when {
+        dark && isCrane -> Color(0xFFF39AA8)
+        dark && isMochi -> Color(0xFFF49AB0)
+        dark -> Color(0xFFFF8FB6)
+        isCrane -> Color(0xFFB94362)
+        isMochi -> Color(0xFFC24B6E)
+        else -> Color(0xFFC4346B)
+    }
+
+val PtuPalette.pinkSoft: Color
+    get() = when {
+        dark && isCrane -> Color(0xFF42222B)
+        dark && isMochi -> Color(0xFF42242F)
+        dark -> Color(0xFF3A1D2E)
+        isCrane -> Color(0xFFF8E5EA)
+        isMochi -> Color(0xFFFCE8EE)
+        else -> Color(0xFFFDE8F1)
+    }
+
 val LightPalette = SkyLight
 val DarkPalette = SkyDark
 val LocalPtu = staticCompositionLocalOf { SkyLight }

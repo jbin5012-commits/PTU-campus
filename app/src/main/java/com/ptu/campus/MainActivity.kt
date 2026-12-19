@@ -26,9 +26,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.Icon
@@ -47,16 +52,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ptu.campus.ui.AppViewModel
+import com.ptu.campus.pickup.PickupDestination
+import com.ptu.campus.pickup.PickupLauncher
 import com.ptu.campus.ui.AgreementFullScreen
+import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.MainTab
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.RemoteDialogs
@@ -69,28 +79,26 @@ import com.ptu.campus.ui.screens.ChaoxingScreen
 import com.ptu.campus.ui.screens.ClassroomScreen
 import com.ptu.campus.ui.screens.CpdailyScreen
 import com.ptu.campus.ui.screens.ExamScreen
-import com.ptu.campus.ui.screens.FontPickerScreen
-import com.ptu.campus.ui.screens.LicensesScreen
-import com.ptu.campus.ui.screens.TodoScreen
 import com.ptu.campus.ui.screens.ExpressScreen
+import com.ptu.campus.ui.screens.FontPickerScreen
 import com.ptu.campus.ui.screens.GradesScreen
 import com.ptu.campus.ui.screens.IdentityScreen
 import com.ptu.campus.ui.screens.ImportScreen
 import com.ptu.campus.ui.screens.JwScreen
-import com.ptu.campus.ui.screens.NfcScreen
 import com.ptu.campus.ui.screens.LibraryLoginScreen
 import com.ptu.campus.ui.screens.LibraryScreen
+import com.ptu.campus.ui.screens.LicensesScreen
 import com.ptu.campus.ui.screens.LifeScreen
 import com.ptu.campus.ui.screens.MeScreen
+import com.ptu.campus.ui.screens.NfcScreen
 import com.ptu.campus.ui.screens.PerfectCampusScreen
 import com.ptu.campus.ui.screens.PickupScreen
 import com.ptu.campus.ui.screens.StudyScreen
-import com.ptu.campus.ui.screens.YktScreen
-import com.ptu.campus.pickup.PickupDestination
-import com.ptu.campus.pickup.PickupLauncher
 import com.ptu.campus.ui.screens.TimetableScreen
+import com.ptu.campus.ui.screens.TodoScreen
 import com.ptu.campus.ui.screens.WidgetPreviewScreen
 import com.ptu.campus.ui.screens.WidgetsScreen
+import com.ptu.campus.ui.screens.YktScreen
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -136,6 +144,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
     // 新保存键隔离旧四 / 六 Tab 索引；恢复旧索引会把「我的」等误映射到新加的「课表」。
     var tab by rememberSaveable(key = "five_tab_navigation_v1") { mutableIntStateOf(MainTab.HOME) }
     val p = PtuTheme.palette
+    val t = PtuTheme.tokens
 
     // 打开 App 静默补一次自动同步（距上次超过 15 分钟才跑）
     LaunchedEffect(Unit) { vm.foregroundAutoSync() }
@@ -198,7 +207,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
         Crossfade(
             targetState = pages.lastOrNull(),
             modifier = Modifier.fillMaxSize(),
-            animationSpec = tween(durationMillis = PtuTheme.tokens.motion.normalMs),
+            animationSpec = tween(durationMillis = t.motion.normalMs),
             label = "page_switch",
         ) { route ->
             if (route == null) {
@@ -216,34 +225,53 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
         val snack = vm.snack
         if (snack != null) {
             LaunchedEffect(snack) {
-                delay(2200)
+                delay(2400)
                 vm.clearNote()
             }
+            val bottomOffset = if (pages.isEmpty()) 88.dp else t.spacing.lg
             Snackbar(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 96.dp, start = 16.dp, end = 16.dp),
+                    .padding(bottom = bottomOffset, start = t.spacing.lg, end = t.spacing.lg),
+                shape = RoundedCornerShape(t.radii.medium),
                 containerColor = p.text,
                 contentColor = p.bg,
-            ) { Text(snack, fontSize = 13.sp) }
+            ) {
+                Text(
+                    snack,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
-private data class TabSpec(val label: String, val icon: ImageVector)
+private data class TabSpec(
+    val label: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+)
 
 private val TABS = listOf(
-    TabSpec("首页", Icons.Outlined.Home),          // MainTab.HOME
-    TabSpec("课表", Icons.Outlined.CalendarMonth), // MainTab.TIMETABLE
-    TabSpec("学习", Icons.Outlined.School),        // MainTab.STUDY
-    TabSpec("生活", Icons.Outlined.GridView),      // MainTab.LIFE
-    TabSpec("我的", Icons.Outlined.Person),        // MainTab.ME
+    TabSpec("首页", Icons.Outlined.Home, Icons.Filled.Home),                   // MainTab.HOME
+    TabSpec("课表", Icons.Outlined.CalendarMonth, Icons.Filled.CalendarMonth), // MainTab.TIMETABLE
+    TabSpec("学习", Icons.Outlined.School, Icons.Filled.School),               // MainTab.STUDY
+    TabSpec("生活", Icons.Outlined.GridView, Icons.Filled.GridView),           // MainTab.LIFE
+    TabSpec("我的", Icons.Outlined.Person, Icons.Filled.Person),               // MainTab.ME
 )
 
 @Composable
-private fun HomeScaffold(tab: Int, onSelect: (Int) -> Unit, vm: AppViewModel, onOpen: (Route) -> Unit,
-    savedTabs: androidx.compose.runtime.saveable.SaveableStateHolder) {
+private fun HomeScaffold(
+    tab: Int,
+    onSelect: (Int) -> Unit,
+    vm: AppViewModel,
+    onOpen: (Route) -> Unit,
+    savedTabs: androidx.compose.runtime.saveable.SaveableStateHolder,
+) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             Crossfade(
@@ -282,23 +310,25 @@ private fun BottomBar(tab: Int, onSelect: (Int) -> Unit, modifier: Modifier = Mo
             .padding(horizontal = tokens.spacing.md, vertical = tokens.spacing.xs),
         shape = shape,
         color = p.surface,
-        border = BorderStroke(tokens.spacing.xxs / 2, p.line),
+        border = BorderStroke(1.dp, p.line),
         shadowElevation = if (p.dark) tokens.spacing.xxs else tokens.spacing.xs,
         tonalElevation = 0.dp,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.xs, vertical = tokens.spacing.xs),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = tokens.spacing.xs, vertical = tokens.spacing.xs),
+            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.xxs),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             TABS.forEachIndexed { i, spec ->
                 val sel = i == tab
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = tokens.spacing.xxs)
                         .heightIn(min = tokens.spacing.touch)
                         .clip(RoundedCornerShape(tokens.radii.medium))
-                        .background(if (sel) p.accentSoft else p.surface)
+                        .background(if (sel) p.accentSoft else Color.Transparent)
                         .selectable(
                             selected = sel,
                             onClick = { onSelect(i) },
@@ -308,14 +338,15 @@ private fun BottomBar(tab: Int, onSelect: (Int) -> Unit, modifier: Modifier = Mo
                             contentDescription = "${spec.label}，底部导航"
                             stateDescription = if (sel) "已选中" else "未选中"
                         }
-                        .padding(vertical = tokens.spacing.xs),
+                        .padding(horizontal = tokens.spacing.xxs, vertical = tokens.spacing.xs),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(
-                        spec.icon,
+                        imageVector = if (sel) spec.selectedIcon else spec.icon,
                         contentDescription = null,
                         tint = if (sel) p.accent else p.textDim,
-                        modifier = Modifier.size(tokens.spacing.xl),
+                        modifier = Modifier.size(22.dp),
                     )
                     Spacer(Modifier.height(tokens.spacing.xxs))
                     Text(
@@ -323,6 +354,10 @@ private fun BottomBar(tab: Int, onSelect: (Int) -> Unit, modifier: Modifier = Mo
                         fontSize = tokens.type.eyebrow,
                         fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (sel) p.accent else p.textDim,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
