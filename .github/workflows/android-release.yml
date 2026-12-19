@@ -36,7 +36,7 @@ jobs:
         run: |
           set -uo pipefail
           rc=0
-          python3 ci/dependency_snapshot.py manifest --checksums-only build/reports/dependency-snapshot/generated.json > "$RUNNER_TEMP/dependency-manifest.log" 2>&1 || rc=$?
+          python3 ci/dependency_snapshot.py manifest build/reports/dependency-snapshot/generated.json > "$RUNNER_TEMP/dependency-manifest.log" 2>&1 || rc=$?
           if [ "$rc" -eq 0 ]; then
             python3 ci/dependency_snapshot.py verify ci/dependency-snapshot.json build/reports/dependency-snapshot/generated.json >> "$RUNNER_TEMP/dependency-manifest.log" 2>&1 || rc=$?
           fi

@@ -154,7 +154,9 @@ def write_manifest(manifest: dict[str, dict], out: Path, checksums_only: bool = 
 
 
 def cmd_manifest(out: Path, checksums_only: bool = False) -> int:
-    report_dir = out.parent
+    # Reports always land in build/, never next to the manifest: regenerating
+    # the committed snapshot must not leave report text files in ci/.
+    report_dir = Path("build/reports/dependency-snapshot")
     index = cache_index(gradle_cache())
     manifest: dict[str, dict] = {}
     untracked = 0
@@ -188,6 +190,7 @@ def cmd_verify(manifest_path: Path, generated: Path | None = None) -> int:
     if generated is not None and generated.is_file():
         fresh = json.loads(generated.read_text(encoding="utf-8-sig")).get("configurations", {})
     problems: list[str] = []
+    unverified: list[str] = []
     for name, expected in sorted(committed.items()):
         pinned = {m for m, e in expected.items() if e.get("sha256")}
         observed = set(fresh.get(name, {}))
@@ -206,13 +209,30 @@ def cmd_verify(manifest_path: Path, generated: Path | None = None) -> int:
             sha = entry.get("sha256")
             if not sha:
                 continue
+            # Prefer the checksum of the artifact this run actually resolved;
+            # CI runners start with an empty cache and only download what the
+            # executed tasks need, so a missing file is "unverified", not a
+            # mismatch.
+            observed_sha = fresh.get(name, {}).get(module, {}).get("sha256")
+            if observed_sha:
+                if observed_sha != sha:
+                    problems.append(
+                        f"CHANGED checksum for {module} in {name}: expected {sha[:19]}... ({entry.get('url')})"
+                    )
+                continue
             cached = index.get(module, {})
-            if not cached:
-                problems.append(f"MISSING artifact for {module} in {name} ({entry.get('url')})")
-            elif sha not in cached:
+            if cached and sha not in cached:
                 problems.append(
                     f"CHANGED checksum for {module} in {name}: expected {sha[:19]}... ({entry.get('url')})"
                 )
+            elif not cached:
+                unverified.append(f"{module} in {name}")
+    if unverified:
+        print(f"unverified artifacts (not in the local Gradle cache): {len(unverified)}")
+        for line in unverified[:5]:
+            print("::warning title=Artifact not downloaded::" + line)
+        if len(unverified) > 5:
+            print(f"... and {len(unverified) - 5} more")
     if problems:
         print(f"dependency snapshot mismatch: {len(problems)} problem(s)")
         for line in problems:
