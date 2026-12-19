@@ -78,7 +78,7 @@ jobs:
         run: |
           rc=$(cat "$RUNNER_TEMP/kmp-ios-tests.rc" 2>/dev/null || echo 0)
           [ "$rc" = "0" ] && exit 0
-          MSG=$(tail -n 12 "$RUNNER_TEMP/kmp-ios-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+          MSG=$(grep -E "Could not|Couldn't|What went wrong|^> |error:" "$RUNNER_TEMP/kmp-ios-tests.log" | tail -n 15 | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
           echo "::error title=KMP iOS shared tests failed::$MSG"
 
       - name: Fail when the KMP iOS tests failed

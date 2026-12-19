@@ -48,7 +48,7 @@ jobs:
         run: |
           rc=$(cat "$RUNNER_TEMP/dependency-manifest.rc" 2>/dev/null || echo 0)
           [ "$rc" = "0" ] && exit 0
-          MSG=$(tail -n 12 "$RUNNER_TEMP/dependency-manifest.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+          MSG=$(grep -E "Could not|Couldn't|What went wrong|^> |error:" "$RUNNER_TEMP/dependency-manifest.log" | tail -n 15 | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
           echo "::error title=Dependency snapshot check failed::$MSG"
       - name: Fail when the dependency snapshot check failed
         shell: bash
@@ -94,7 +94,7 @@ jobs:
         run: |
           rc=$(cat "$RUNNER_TEMP/android-tests.rc" 2>/dev/null || echo 0)
           [ "$rc" = "0" ] && exit 0
-          MSG=$(tail -n 12 "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+          MSG=$(grep -E "Could not|Couldn't|What went wrong|^> |error:" "$RUNNER_TEMP/android-tests.log" | tail -n 15 | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
           echo "::error title=Android JVM unit tests failed::$MSG"
       - name: Fail when the JVM unit tests failed
         shell: bash
