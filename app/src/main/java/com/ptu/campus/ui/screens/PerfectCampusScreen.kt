@@ -1,6 +1,5 @@
 package com.ptu.campus.ui.screens
 
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,9 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,42 +40,45 @@ import com.ptu.campus.ui.PtuListRow
 import com.ptu.campus.ui.PtuTextField
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.SectionLabel
-import com.ptu.campus.wanxiao.WanxiaoDestination
-import com.ptu.campus.wanxiao.WanxiaoLauncher
 
 /**
- * 完美校园：纯跳转页（与「平台取件码」同一模式）。
- * 只做一键直达官方 App 对应页面，不登录、不代收、不触碰资金；
- * 保留「热水 / 水单」本机记账（数据只存本机）。
+ * 完美校园服务：独立短信登录、本机动态码、智能水电与一卡通只读同步。
+ * 全部走本应用自己的会话与接口，不依赖官方 App；充值仍不是本应用功能。
  */
 @Composable
-fun PerfectCampusScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun PerfectCampusScreen(vm: AppViewModel, onBack: () -> Unit, onOpenYkt: () -> Unit) {
     val t = PtuTheme.tokens
-    val ctx = LocalContext.current
     var showBill by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader(
             title = "完美校园",
             eyebrow = "CAMPUS SERVICES",
-            subtitle = "本机动态码、官方服务直达与热水记账",
+            subtitle = "独立账号 · 水电 · 一卡通 · 本机动态码",
             onBack = onBack,
             modifier = Modifier.statusBarsPadding(),
         )
         Column(Modifier.padding(horizontal = t.spacing.page).padding(bottom = t.spacing.xxl)) {
-            DemoNote("本机动态码已接入原生还原算法，密钥只驻留内存；充值、缴费等入口仍直达官方 App。")
+            DemoNote("用本人手机号短信登录一次，本应用自行建立会话：动态码由该会话经 TSM 同步取料、本机实时生成，水电与一卡通余额用同一会话只读同步。不再需要安装或打开完美校园，密钥只驻留内存，会话加密保存在本机。本应用不代收、不触碰资金。")
+            Spacer(Modifier.height(t.spacing.lg))
+            SectionLabel("独立账号与续期")
+            Spacer(Modifier.height(t.spacing.sm))
+            WanxiaoIndependentAccountCard(Modifier.fillMaxWidth())
+            Spacer(Modifier.height(t.spacing.xl))
+
+            SectionLabel("智能水电")
+            Spacer(Modifier.height(t.spacing.sm))
+            WanxiaoEnergyCard(vm, Modifier.fillMaxWidth())
+            Spacer(Modifier.height(t.spacing.xl))
+
+            SectionLabel("一卡通")
+            Spacer(Modifier.height(t.spacing.sm))
+            YktSummaryCard(vm, onOpenYkt)
             Spacer(Modifier.height(t.spacing.xl))
 
             SectionLabel("本机动态码")
             Spacer(Modifier.height(t.spacing.sm))
             WanxiaoLocalCodeCard(Modifier.fillMaxWidth())
-
-            Spacer(Modifier.height(t.spacing.xl))
-            SectionLabel("一键直达")
-            Spacer(Modifier.height(t.spacing.sm))
-            PtuCard(Modifier.fillMaxWidth(), padding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                WanxiaoDestination.jumpDestinations.forEach { dest -> WanxiaoRow(dest, ctx) }
-            }
 
             Spacer(Modifier.height(t.spacing.xl))
             SectionLabel("热水与水单")
@@ -110,19 +109,22 @@ fun PerfectCampusScreen(vm: AppViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun WanxiaoRow(dest: WanxiaoDestination, ctx: Context) {
+private fun YktSummaryCard(vm: AppViewModel, onOpenYkt: () -> Unit) {
     val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    val card = vm.data.ykt.card
+    val hasCache = card.total > 0.0 || vm.data.ykt.trades.isNotEmpty()
+    val summary = if (hasCache) "余额 ¥${"%.2f".format(card.total)} · ${vm.data.ykt.trades.size} 笔流水" else "尚未同步余额与流水"
     PtuListRow(
-        title = dest.title,
-        subtitle = dest.subtitle,
-        onClick = { WanxiaoLauncher.open(ctx, dest) },
+        title = "一卡通余额与消费流水",
+        subtitle = summary,
+        onClick = onOpenYkt,
         trailing = {
             TextButton(
-                onClick = { WanxiaoLauncher.open(ctx, dest) },
-                modifier = Modifier.heightIn(min = PtuTheme.tokens.spacing.touch),
+                onClick = onOpenYkt,
+                modifier = Modifier.heightIn(min = t.spacing.touch),
             ) {
-                Text("打开", color = p.accent, maxLines = 1)
-                Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = p.accent)
+                Text("查看", color = p.accent, maxLines = 1)
             }
         },
     )
@@ -136,7 +138,7 @@ private fun HotWaterCard(info: HotWaterInfo, onAdd: () -> Unit, onClear: () -> U
         PtuCard(Modifier.fillMaxWidth()) {
             EmptyState(
                 title = "还没有热水记录",
-                message = "官方实时水电请从上方进入完美校园查看；这里可手动记下热水洗浴消费。",
+                message = "实时水电已在上方「智能水电」同步；这里可手动记下热水洗浴消费。",
                 actionLabel = "记一笔",
                 onAction = onAdd,
                 icon = Icons.Outlined.AccountBalanceWallet,

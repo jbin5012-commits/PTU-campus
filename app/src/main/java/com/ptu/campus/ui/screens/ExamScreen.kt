@@ -375,6 +375,7 @@ private fun AddExamDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                             id = "x" + System.currentTimeMillis(), name = name.trim(), date = date.trim(),
                             start = start.trim(), end = end.trim(), room = room.trim(), seat = seat.trim(),
                             method = method.trim().ifEmpty { "闭卷" }, teacher = teacher.trim(), campus = campus.trim().ifEmpty { "紫霄校区" },
+                            source = "手动",
                         ))
                         vm.note("已添加考试「${name.trim()}」")
                         onDismiss()

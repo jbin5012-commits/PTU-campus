@@ -69,12 +69,17 @@ import com.ptu.campus.ui.screens.ChaoxingScreen
 import com.ptu.campus.ui.screens.ClassroomScreen
 import com.ptu.campus.ui.screens.CpdailyScreen
 import com.ptu.campus.ui.screens.ExamScreen
+import com.ptu.campus.ui.screens.FontPickerScreen
+import com.ptu.campus.ui.screens.LicensesScreen
+import com.ptu.campus.ui.screens.TodoScreen
 import com.ptu.campus.ui.screens.ExpressScreen
 import com.ptu.campus.ui.screens.GradesScreen
 import com.ptu.campus.ui.screens.IdentityScreen
 import com.ptu.campus.ui.screens.ImportScreen
 import com.ptu.campus.ui.screens.JwScreen
 import com.ptu.campus.ui.screens.NfcScreen
+import com.ptu.campus.ui.screens.LibraryLoginScreen
+import com.ptu.campus.ui.screens.LibraryScreen
 import com.ptu.campus.ui.screens.LifeScreen
 import com.ptu.campus.ui.screens.MeScreen
 import com.ptu.campus.ui.screens.PerfectCampusScreen
@@ -101,7 +106,7 @@ class MainActivity : ComponentActivity() {
         handlePickupIntent(intent)
         setContent {
             val data = vm.data
-            PtuTheme(data.themeMode, data.uiStyle) {
+            PtuTheme(data.themeMode, data.uiStyle, data.fontStyle) {
                 RemoteDialogs(vm) {
                     AppRoot(vm, routeState, portalUrlState) { routeState = null; portalUrlState = "" }
                 }
@@ -143,9 +148,11 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "campusnet" -> pages.add(Route.CampusNet)
                 "assignments" -> pages.add(Route.Assignments)
                 "exams" -> pages.add(Route.Exams)
+                "todo", "todos" -> pages.add(Route.Todo())
                 "classrooms" -> pages.add(Route.Rooms)
                 "chaoxing" -> pages.add(Route.Chaoxing)
                 "jw" -> pages.add(Route.Jw)
+                "library", "lib" -> pages.add(Route.Library)
                 "grades", "grade" -> pages.add(Route.Grades)
                 "ykt", "card" -> pages.add(Route.Ykt)
                 "nfc" -> pages.add(Route.Nfc)
@@ -157,6 +164,10 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "cpdaily" -> pages.add(Route.Cpdaily)
                 "portal" -> pages.add(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, externalPortalUrl))
                 "timetable", "schedule" -> tab = MainTab.TIMETABLE
+                else -> when {
+                    externalRoute.startsWith("assignment:") -> pages.add(Route.Todo(externalRoute.removePrefix("assignment:")))
+                    externalRoute.startsWith("exam:") -> pages.add(Route.Todo(externalRoute.removePrefix("exam:")))
+                }
             }
             onConsumeRoute()
         }
@@ -324,9 +335,11 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
     when (route) {
         is Route.Rooms -> ClassroomScreen(vm, onBack) { onOpen(Route.Jw) }
         is Route.CampusNet -> CampusNetScreen(vm, onBack) { url -> onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, url)) }
-        is Route.PerfectCampus -> PerfectCampusScreen(vm, onBack)
+        is Route.PerfectCampus -> PerfectCampusScreen(vm, onBack, onOpenYkt = { onOpen(Route.Ykt) })
         is Route.Chaoxing -> ChaoxingScreen(vm, onBack) { onOpen(Route.WebLogin(com.ptu.campus.data.WebLoginKind.CHAOXING)) }
         is Route.Jw -> JwScreen(vm, onBack, onOpenRooms = { onOpen(Route.Rooms) }, onOpenTimetable = { onOpen(Route.Timetable) }, onOpenGrades = { onOpen(Route.Grades) })
+        is Route.Library -> LibraryScreen(vm, onBack, onOpenLogin = { onOpen(Route.LibraryLogin) })
+        is Route.LibraryLogin -> LibraryLoginScreen(vm, onBack)
         is Route.Timetable -> TimetableScreen(vm, onOpen, onBack = onBack)
         is Route.Grades -> GradesScreen(vm, onBack)
         is Route.Ykt -> YktScreen(vm, onBack)
@@ -337,12 +350,21 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.Calendar -> CalendarScreen(vm, onBack)
         is Route.Assignments -> AssignmentsScreen(vm, onBack) { onOpen(Route.Chaoxing) }
         is Route.Exams -> ExamScreen(vm, onBack, onOpenChaoxing = { onOpen(Route.Chaoxing) }, onOpenJw = { onOpen(Route.Jw) })
+        is Route.Todo -> TodoScreen(
+            vm, onBack, focusId = route.focusId,
+            onOpenAssignments = { onOpen(Route.Assignments) },
+            onOpenExams = { onOpen(Route.Exams) },
+            onOpenChaoxing = { onOpen(Route.Chaoxing) },
+            onOpenImport = { onOpen(Route.Import) },
+        )
+        is Route.FontPicker -> FontPickerScreen(vm, onBack)
+        is Route.Licenses -> LicensesScreen(onBack)
         is Route.Widgets -> WidgetsScreen(vm, onBack) { onOpen(Route.WidgetPreview) }
         is Route.PickupCodes -> PickupScreen(onBack)
         is Route.Cpdaily -> CpdailyScreen(onBack)
         is Route.Express -> Column(Modifier.fillMaxSize()) { com.ptu.campus.ui.TopBar("快递物流", onBack = onBack); ExpressScreen(vm, onOpen = { onOpen(it) }) }
         is Route.WidgetPreview -> WidgetPreviewScreen(onBack)
-        is Route.About -> AboutScreen(vm, onBack)
+        is Route.About -> AboutScreen(vm, onBack, onOpenLicenses = { onOpen(Route.Licenses) })
         is Route.Agreement -> AgreementFullScreen(com.ptu.campus.ui.Agreement.ASSET_AGREEMENT, "用户协议", onBack)
         is Route.Privacy -> AgreementFullScreen(com.ptu.campus.ui.Agreement.ASSET_PRIVACY, "隐私政策", onBack)
         is Route.WebLogin -> com.ptu.campus.ui.screens.WebLoginScreen(vm, route.kind, onBack, route.url)

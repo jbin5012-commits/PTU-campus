@@ -43,6 +43,7 @@ import com.ptu.campus.util.TimeUtils
 import org.json.JSONObject
 import com.ptu.campus.reminder.ReminderScheduler
 import com.ptu.campus.widget.Widgets
+import com.ptu.campus.wanxiao.qr.WanxiaoAutoManager
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -108,6 +109,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var wanxiao by mutableStateOf(WanxiaoPanelState())
         private set
+
+    /** 图书馆（馆藏检索 + 空间预约）面板；会话 token 独立加密保存，状态不落盘。 */
+    val library = LibraryController(app)
+
+    val lib get() = library.library
+    val opac get() = library.opac
 
     /** 手动滑块验证码：自动识别失败时抛给界面展示。 */
     var captcha by mutableStateOf<JwClient.CaptchaChallenge?>(null)
@@ -305,6 +312,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 end = SimpleDateFormat("HH:mm", Locale.CHINA).format(end),
                 room = e.room,
                 method = "超星考试",
+                source = "学习通",
             )
         }
         set { d ->
@@ -339,6 +347,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         set { it.copy(uiStyle = id) }
         refreshNotificationTheme()
     }
+
+    /** 切换内置字体；只影响界面排版，不改系统字体设置。 */
+    fun setFontStyle(id: String) = set { it.copy(fontStyle = id) }
 
     /** 主题 / 深浅切换后，让正在展示的常驻通知（实时同步、校园网守护）立即按新主题重绘。 */
     private fun refreshNotificationTheme() {
@@ -429,7 +440,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val merged = (keep + imported).distinctBy { it.name + "|" + it.weekday + "|" + it.startPeriod + "|" + it.weekStart + "|" + it.weekEnd + "|" + it.parity }
             val keptExams = d.exams.filterNot { it.id.startsWith("jw") }
             val jwExams = attempt.exams.mapIndexed { i, e ->
-                Exam(id = "jw${now}_$i", name = e.name, date = e.date, start = e.start, end = e.end, room = e.room, seat = e.seat, method = e.method, teacher = e.teacher, campus = e.campus.ifBlank { d.campus })
+                Exam(id = "jw${now}_$i", name = e.name, date = e.date, start = e.start, end = e.end, room = e.room, seat = e.seat, method = e.method, teacher = e.teacher, campus = e.campus.ifBlank { d.campus }, source = "教务")
             }
             d.copy(
                 courses = merged,
@@ -699,8 +710,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addCourses(list: List<Course>, replaceSource: String? = null) = set { d ->
         val base = if (replaceSource != null) d.courses.filterNot { it.source == replaceSource } else d.courses
-        val existing = base.map { it.name + "|" + it.weekday + "|" + it.startPeriod + "|" + it.weekStart }.toHashSet()
-        val added = list.filterNot { existing.contains(it.name + "|" + it.weekday + "|" + it.startPeriod + "|" + it.weekStart) }
+        fun key(c: Course) = listOf(c.name, c.weekday, c.startPeriod, c.endPeriod, c.weeksLabel(), c.parity, c.source, c.labProject).joinToString("|")
+        val existing = base.map { key(it) }.toHashSet()
+        val added = list.filterNot { existing.contains(key(it)) }
             .mapIndexed { i, c -> c.copy(id = "i" + System.currentTimeMillis() + "_" + i) }
         d.copy(courses = base + added)
     }
@@ -727,6 +739,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             d.copy(assignments = d.assignments.map { if (it.id == id) it.copy(submitted = !it.submitted) else it })
         }
         rescheduleReminders()
+    }
+
+    /**
+     * 合并用户导入的外部平台待办（智慧树等）。只替换同来源、id 以 ext 开头的旧导入条目，
+     * 保留手动/学习通数据与已勾选的完成状态；随后重排截止提醒。
+     */
+    fun importExternalTodos(result: com.ptu.campus.util.ExternalTodoImporter.Result) {
+        val stamp = System.currentTimeMillis()
+        set { d ->
+            val oldPending = d.assignments.filter { it.source == result.source && it.id.startsWith("ext") }
+            val doneKeys = oldPending.filter { it.submitted }.map { it.subject + "|" + it.title }.toHashSet()
+            val keptAssignments = d.assignments.filterNot { it.source == result.source && it.id.startsWith("ext") }
+            val newAssignments = result.assignments.mapIndexed { i, a ->
+                a.copy(id = "ext" + stamp + "_" + i, submitted = a.submitted || (a.subject + "|" + a.title) in doneKeys)
+            }
+            val newAssignmentKeys = newAssignments.map { it.subject + "|" + it.title }.toHashSet()
+            val deduped = keptAssignments.filterNot { it.source == result.source && (it.subject + "|" + it.title) in newAssignmentKeys }
+            val keptExams = d.exams.filterNot { it.source == result.source && it.id.startsWith("ext") }
+            val newExams = result.exams.mapIndexed { i, e -> e.copy(id = "ext" + stamp + "_e" + i) }
+            d.copy(assignments = deduped + newAssignments, exams = keptExams + newExams)
+        }
+        rescheduleReminders()
+        note("已导入「${result.source}」${result.assignments.size} 项作业、${result.exams.size} 场考试")
     }
 
     fun addAssignment(a: Assignment) {
@@ -845,20 +880,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 完美校园 · 智能水电（真实读数/账单） ----------------
 
+    /** 独立账号的会话只在内存/Keystore 中；ViewModel 不复制、不落盘。 */
+    private fun wanxiaoSession(): String? = WanxiaoAutoManager.currentSession()
+
+    /** 水电/一卡通账户号：优先用独立账号档案，其次用上次成功同步缓存的卡号。 */
+    private fun wanxiaoOutId(raw: String = ""): String =
+        raw.trim().ifBlank { WanxiaoAutoManager.currentOutId() }
+            .ifBlank { data.wanxiaoAuth.accountId.trim() }
+
     /**
-     * 用已登录的完美校园 token 拉取智能水电真实数据：绑定房间 → 电/水读数 → 充值记录 → 近两月日用量。
-     * outId 为空时取账号手机号/登录账号兜底；会话失效会把 wanxiaoLoggedIn 置 false 并给出提示。
+     * 用独立短信登录会话拉取智能水电真实数据：绑定房间 → 电/水读数 → 充值记录 → 近两月日用量。
+     * outId 优先取登录档案；首次可手动传入并会被安全档案记住。
      */
     fun wanxiaoSyncEnergy(outIdRaw: String = "") {
-        val d0 = data
-        val token = d0.wanxiaoAuth.token
+        val token = wanxiaoSession().orEmpty()
         if (token.isBlank()) {
-            wanxiao = WanxiaoPanelState(busy = false, error = "先登录完美校园，拿到会话 token 后再同步水电")
+            wanxiao = WanxiaoPanelState(busy = false, error = "先在上方用本人手机号独立登录，再同步水电")
             return
         }
-        val outId = outIdRaw.trim().ifBlank { d0.wanxiaoAuth.accountId.ifBlank { d0.wanxiaoAccount.ifBlank { d0.wanxiaoAuth.phone } } }
+        val outId = wanxiaoOutId(outIdRaw)
         if (outId.isBlank()) {
-            wanxiao = WanxiaoPanelState(busy = false, error = "请填写水电账号（学号/工号）")
+            wanxiao = WanxiaoPanelState(busy = false, error = "独立账号缺少校园卡账户号，请填写水电账户")
             return
         }
         if (wanxiao.busy) return
@@ -877,18 +919,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (res.ok && res.value != null) {
                 val energy = res.value!!
+                WanxiaoAutoManager.rememberOutId(outId)
                 set { d ->
                     d.copy(
                         wanxiaoEnergy = energy,
                         wanxiaoAuth = d.wanxiaoAuth.copy(accountId = outId),
-                        wanxiaoAccount = d.wanxiaoAccount.ifBlank { outId },
+                        wanxiaoAccount = outId,
+                        wanxiaoLoggedIn = true,
                     )
                 }
                 wanxiao = WanxiaoPanelState(busy = false, error = "", stage = "")
                 val e = energy.meter(0); val w = energy.meter(1)
                 note("智能水电已更新：电余 ${e?.odd ?: 0.0} kWh / 水余 ${w?.odd ?: 0.0} t · 耗时 ${WanxiaoEnergyClient.lastElapsedMs}ms" + if (WanxiaoEnergyClient.lastSessionReused) "（复用会话）" else "")
             } else {
-                if (res.code == "AUTH") set { d -> d.copy(wanxiaoLoggedIn = false) }
                 wanxiao = WanxiaoPanelState(busy = false, error = res.message.ifBlank { "同步失败" }, stage = "")
             }
         }
@@ -899,8 +942,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 查某月某类（0 电 / 1 水）的逐日用量，写入缓存供界面展开。 */
     fun wanxiaoLoadUseMonth(kind: Int, month: String) {
         val d0 = data
-        val token = d0.wanxiaoAuth.token
-        val outId = d0.wanxiaoAuth.accountId.ifBlank { d0.wanxiaoAccount.ifBlank { d0.wanxiaoAuth.phone } }
+        val token = wanxiaoSession().orEmpty()
+        val outId = wanxiaoOutId()
         val room = d0.wanxiaoEnergy.roomVerify
         if (token.isBlank() || outId.isBlank() || room.isBlank()) return
         if (wanxiao.busy) return
@@ -920,7 +963,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 wanxiao = WanxiaoPanelState(busy = false, error = "", stage = "")
             } else {
-                if (res.code == "AUTH") set { d -> d.copy(wanxiaoLoggedIn = false) }
                 wanxiao = WanxiaoPanelState(busy = false, error = res.message.ifBlank { "查询失败" }, stage = "")
             }
         }
@@ -928,10 +970,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 云缴费：拉取当前完美校园账号的可用缴费项目（购水/购电/充值等）。 */
     fun wanxiaoPayProjects() {
-        val d0 = data
-        val token = d0.wanxiaoAuth.token
+        val token = wanxiaoSession().orEmpty()
         if (token.isBlank()) {
-            wanxiao = WanxiaoPanelState(busy = false, error = "先登录完美校园，拿到会话 token 后再拉缴费项目")
+            wanxiao = WanxiaoPanelState(busy = false, error = "先在上方用本人手机号独立登录，再拉缴费项目")
             return
         }
         if (wanxiao.busy) return
@@ -961,10 +1002,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         thirdAccountType: String,
         thirdAccountName: String,
     ): com.ptu.campus.net.CloudPayClient.Order? {
-        val d0 = data
-        val token = d0.wanxiaoAuth.token
+        val token = wanxiaoSession().orEmpty()
         if (token.isBlank()) {
-            wanxiao = WanxiaoPanelState(busy = false, error = "先登录完美校园")
+            wanxiao = WanxiaoPanelState(busy = false, error = "先在上方用本人手机号独立登录")
             return null
         }
         if (wanxiao.busy) return null
@@ -1064,8 +1104,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 同步一卡通余额与近期消费流水；未登录完美校园时提示。 */
     fun yktSync() {
-        val token = data.wanxiaoAuth.token
-        if (token.isBlank()) { yktError = "先登录完美校园，才能查看一卡通余额与消费"; return }
+        val token = wanxiaoSession().orEmpty()
+        if (token.isBlank()) { yktError = "先在完美校园页用本人手机号独立登录，再同步一卡通"; return }
         if (yktBusy) return
         yktBusy = true
         yktError = ""

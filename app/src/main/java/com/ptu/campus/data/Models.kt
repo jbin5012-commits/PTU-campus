@@ -20,8 +20,15 @@ data class Course(
     val parity: String = "ALL", // ALL / ODD / EVEN
     val source: String = "",
     val colorIndex: Int = 0,
+    /** 精确周次（如实验课的第 3、5、7 周）；非空时优先于 weekStart..weekEnd + 单双周。 */
+    val weeks: List<Int> = emptyList(),
+    /** 实验平台自动导入时附带的实验信息：实验室 / 实验项目 / 分组批次。 */
+    val labCenter: String = "",
+    val labProject: String = "",
+    val labGroup: String = "",
 ) {
     fun activeInWeek(w: Int): Boolean {
+        if (weeks.isNotEmpty()) return w in weeks
         if (w < weekStart || w > weekEnd) return false
         return when (parity) {
             "ODD" -> w % 2 == 1
@@ -34,6 +41,33 @@ data class Course(
         "ODD" -> "单周"
         "EVEN" -> "双周"
         else -> "每周"
+    }
+
+    val isLab: Boolean
+        get() = labCenter.isNotBlank() || labProject.isNotBlank() || labGroup.isNotBlank() || name.contains("实验")
+
+    /** 展示用的周次文字；连续周次折叠为范围，零散周次逐周列出。 */
+    fun weeksLabel(): String {
+        if (weeks.isEmpty()) {
+            val tail = if (parity == "ODD" || parity == "EVEN") parityLabel() else ""
+            return "第${weekStart}-${weekEnd}周$tail"
+        }
+        val sorted = weeks.filter { it > 0 }.distinct().sorted()
+        if (sorted.isEmpty()) return "周次待定"
+        val parts = mutableListOf<String>()
+        var a = sorted.first()
+        var b = a
+        for (w in sorted.drop(1)) {
+            if (w == b + 1) { b = w; continue }
+            parts += if (a == b) "$a" else if (b == a + 1) "$a、$b" else "$a-$b"
+            a = w; b = w
+        }
+        parts += if (a == b) "$a" else if (b == a + 1) "$a、$b" else "$a-$b"
+        return "第${parts.joinToString("、")}周"
+    }
+
+    companion object {
+        const val SOURCE_LAB = "实验平台"
     }
 }
 
@@ -48,6 +82,8 @@ data class Exam(
     val method: String = "闭卷",
     val teacher: String = "",
     val campus: String = "紫霄校区",
+    /** 考试来源：教务 / 学习通 / 手动 …；旧数据为空时按 id 前缀推断。 */
+    val source: String = "",
 )
 
 data class Assignment(
@@ -312,6 +348,8 @@ data class AppData(
     val themeMode: String = "system",           // system / light / dark
     /** UI 风格：sky 原生极简 / campus 青春校园；旧值加载时会自动映射。 */
     val uiStyle: String = "sky",
+    /** 字体：default 系统默认，其余见 ui/FontCatalog.kt（随应用内置的开源中文字体）。 */
+    val fontStyle: String = "default",
     /** 用户自定义昵称（首页问候与「我的」展示，可随时改） */
     val nickname: String = "PTUer",
     /** 自定义头像：content:// 或 file:// URI，空则用昵称首字生成 */
@@ -395,6 +433,10 @@ object Codec {
         put("weekday", c.weekday); put("startPeriod", c.startPeriod); put("endPeriod", c.endPeriod)
         put("weekStart", c.weekStart); put("weekEnd", c.weekEnd); put("parity", c.parity)
         put("source", c.source); put("colorIndex", c.colorIndex)
+        if (c.weeks.isNotEmpty()) put("weeks", JSONArray().apply { c.weeks.forEach { put(it) } })
+        if (c.labCenter.isNotBlank()) put("labCenter", c.labCenter)
+        if (c.labProject.isNotBlank()) put("labProject", c.labProject)
+        if (c.labGroup.isNotBlank()) put("labGroup", c.labGroup)
     }
 
     fun courseFromJson(o: JSONObject) = Course(
@@ -403,18 +445,21 @@ object Codec {
         endPeriod = o.optInt("endPeriod", 2), weekStart = o.optInt("weekStart", 1),
         weekEnd = o.optInt("weekEnd", 16), parity = o.str("parity", "ALL"),
         source = o.str("source", ""), colorIndex = o.optInt("colorIndex", 0),
+        weeks = o.optJSONArray("weeks")?.let { a -> (0 until a.length()).map { a.optInt(it) }.filter { it > 0 }.distinct().sorted() } ?: emptyList(),
+        labCenter = o.str("labCenter"), labProject = o.str("labProject"), labGroup = o.str("labGroup"),
     )
 
     fun examToJson(e: Exam) = JSONObject().apply {
         put("id", e.id); put("name", e.name); put("date", e.date); put("start", e.start)
         put("end", e.end); put("room", e.room); put("seat", e.seat); put("method", e.method)
-        put("teacher", e.teacher); put("campus", e.campus)
+        put("teacher", e.teacher); put("campus", e.campus); put("source", e.source)
     }
 
     fun examFromJson(o: JSONObject) = Exam(
         id = o.str("id"), name = o.str("name"), date = o.str("date"), start = o.str("start"),
         end = o.str("end"), room = o.str("room"), seat = o.str("seat"), method = o.str("method", "闭卷"),
         teacher = o.str("teacher"), campus = o.str("campus", "紫霄校区"),
+        source = o.str("source", ""),
     )
 
     fun assignmentToJson(a: Assignment) = JSONObject().apply {
@@ -616,6 +661,7 @@ object Codec {
         root.put("semesterName", d.semesterName)
         root.put("themeMode", d.themeMode)
         root.put("uiStyle", d.uiStyle)
+        root.put("fontStyle", d.fontStyle)
         root.put("nickname", d.nickname)
         root.put("avatarUri", d.avatarUri)
         root.put("wallpaperUri", d.wallpaperUri)
@@ -728,6 +774,7 @@ object Codec {
             semesterName = root.str("semesterName", "2026-2027学年 第1学期"),
             themeMode = root.str("themeMode", "system"),
             uiStyle = root.str("uiStyle", "sky").ifBlank { "sky" },
+            fontStyle = root.str("fontStyle", "default").ifBlank { "default" },
             nickname = root.str("nickname", "PTUer").ifBlank { "PTUer" },
             avatarUri = root.str("avatarUri", ""),
             wallpaperUri = root.str("wallpaperUri", ""),

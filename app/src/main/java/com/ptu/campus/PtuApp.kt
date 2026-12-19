@@ -21,6 +21,7 @@ import com.ptu.campus.sync.SyncScheduler
 import com.ptu.campus.sync.RealtimeSyncService
 import com.ptu.campus.util.CrashLog
 import com.ptu.campus.widget.Widgets
+import com.ptu.campus.wanxiao.qr.WanxiaoAutoManager
 
 class PtuApp : Application() {
     override fun onCreate() {
@@ -48,6 +49,8 @@ class PtuApp : Application() {
         // 今日校园自动查寝：初始化状态存储，并按持久化开关恢复前台调度服务
         runCatching { CpdailyManager.init(this) }
         runCatching { CpdailyAutoService.sync(this) }
+        // 完美校园：恢复用户本人独立账号的加密会话与可选前台续期
+        runCatching { WanxiaoAutoManager.init(this) }
     }
 
     companion object {

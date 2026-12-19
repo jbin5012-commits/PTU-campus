@@ -43,7 +43,8 @@ import kotlinx.coroutines.delay
 
 /**
  * 自有前端的本机动态码卡片。只消费内存快照并驱动纯算法每秒重算；
- * 不包含密钥输入框、不直接调用官方 App、不把材料或派生密钥写到磁盘或日志。
+ * 不包含密钥输入框、不调用或读取官方 App、不把材料或派生密钥写到磁盘或日志。
+ * 独立短信会话与 TSM 续期由本机 WanxiaoAutoManager 完成，新材料只在内存中交付给本页。
  */
 @Composable
 fun WanxiaoLocalCodeCard(modifier: Modifier = Modifier) {
@@ -67,7 +68,7 @@ fun WanxiaoLocalCodeCard(modifier: Modifier = Modifier) {
             Column(Modifier.weight(1f)) {
                 Text("本机动态码 · 实验", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = p.text)
                 Spacer(Modifier.height(2.dp))
-                Text("纯本机计算 · 密钥仅驻留内存 · 不联网", fontSize = 11.sp, color = p.textDim)
+                Text("纯本机计算 · 密钥仅驻留内存 · 每秒刷新", fontSize = 11.sp, color = p.textDim)
             }
             Spacer(Modifier.width(8.dp))
             Box(
@@ -75,7 +76,7 @@ fun WanxiaoLocalCodeCard(modifier: Modifier = Modifier) {
                     .padding(horizontal = 9.dp, vertical = 5.dp),
             ) {
                 Text(
-                    if (state.code != null) "LIVE ${state.code!!.remainingSeconds}s" else if (state.hasMaterial) "重算中" else "待注入",
+                    if (state.code != null) "LIVE ${state.code!!.remainingSeconds}s" else if (state.hasMaterial) "重算中" else "待供料",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (state.error != null) p.danger else p.accent,
@@ -130,21 +131,21 @@ fun WanxiaoLocalCodeCard(modifier: Modifier = Modifier) {
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "由已注入的官方动态码密钥在本机生成，不是官方界面截屏，也不修改官方 App。已复现官方原生算法的输出，但收款端/闸机是否接受本机生成的码仍以实际验证为准；请仅用于本人账号与已获授权的测试。",
+                "由本机独立 TSM 账号同步、续期取得的新鲜材料在本机生成，不是官方界面截屏，也不读取或修改官方 App。已复现官方原生算法的输出，但收款端/闸机是否接受本机生成的码仍以实际验证为准；请仅用于本人账号与已获授权的测试。",
                 fontSize = 11.sp,
                 color = p.textDim,
                 lineHeight = 17.sp,
             )
         } else {
             Text(
-                state.error ?: "尚无本机材料。先在已登录官方 App 的真机上运行仓内 root + Frida 桥接，材料会经签名权限通道注入本页；不保存密钥，App 重启后需重新注入。",
+                state.error ?: "尚无本机材料。请在上方用本人手机号独立登录；登录后会立即同步校园卡并取料，也可在独立账号卡片中手动同步或开启自动续期。不保存密钥，App 重启后需重新同步。",
                 fontSize = 12.sp,
                 color = if (state.error != null) p.danger else p.textDim,
                 lineHeight = 19.sp,
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                "说明：目前仍需官方 App 的已登录会话和真机桥接来取得账号密钥；本应用自身登录水电 H5 不会把账号密钥写入这里。",
+                "说明：取料使用本机独立短信登录会话和 TSM 同步，不依赖官方 App 的进程或登录态，也无需电脑。取得材料后由本应用负责内存计算、每秒刷新与离线展示。",
                 fontSize = 11.sp,
                 color = p.textDim,
                 lineHeight = 17.sp,

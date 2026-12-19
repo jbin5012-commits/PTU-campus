@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LocalLibrary
 import androidx.compose.material.icons.outlined.MeetingRoom
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Nfc
@@ -49,6 +50,7 @@ fun LifeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     val entries = listOf(
+        LifeEntry("图书馆·馆藏检索与空间预约", Icons.Outlined.LocalLibrary, Route.Library),
         LifeEntry("正方教务系统", Icons.Outlined.School, Route.Jw),
         LifeEntry("空闲教室查询", Icons.Outlined.MeetingRoom, Route.Rooms),
         LifeEntry("校园网自动认证", Icons.Outlined.Wifi, Route.CampusNet),

@@ -25,7 +25,7 @@ import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.SectionLabel
 
 @Composable
-fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun AboutScreen(vm: AppViewModel, onBack: () -> Unit, onOpenLicenses: () -> Unit = {}) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
 
@@ -59,7 +59,7 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
             SectionLabel("数据来源与接入状态")
             PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(t.spacing.lg)) {
                 Text(
-                    "· 课表 / 作业 / 考试：课表支持正方教务、学习通双来源 JSON/CSV 导入；作业登录学习通后自动读取；考试与空教室需登录教务系统\n" +
+                    "· 课表 / 作业 / 考试：课表支持正方教务、学习通与实验平台三来源导入（实验平台为导出内容，不含自动预约）；作业、考试登录学习通或教务读取，也可粘贴智慧树导出内容进入统一待办；空教室需登录教务系统\n" +
                         "· 校园网：使用学校网络下发的认证地址，自动解析并提交认证表单，也可在应用内打开认证页\n" +
                         "· 完美校园热水、水单、充值：登录完美校园后在官方 App / 官网查看，官方数据接口需新开普授权\n" +
                         "· 快递 / 取件码：手动录入单号或走各平台官方 App / 网页一键跳转\n" +
@@ -92,6 +92,17 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit) {
                 Text("https://www.ptu.edu.cn/", fontSize = t.type.caption, color = p.textDim, maxLines = 2)
                 Spacer(Modifier.height(t.spacing.sm))
                 OfficialLinkButton("打开莆田学院官网", "https://www.ptu.edu.cn/")
+            }
+
+            Spacer(Modifier.height(t.spacing.lg))
+            SectionLabel("开源许可")
+            PtuCard(Modifier.fillMaxWidth(), onClick = onOpenLicenses, padding = PaddingValues(t.spacing.lg)) {
+                Text("开源字体许可", fontSize = t.type.body, color = p.text, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(t.spacing.xs))
+                Text(
+                    "站酷快乐体、站酷小薇体、马善政楷书、龙藏体、刘建毛草、志莽行书以 SIL Open Font License 1.1 分发，点此查看许可全文。",
+                    fontSize = t.type.caption, color = p.textDim, lineHeight = 20.sp,
+                )
             }
 
             Spacer(Modifier.height(t.spacing.lg))

@@ -62,6 +62,7 @@ import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Segmented
 import com.ptu.campus.ui.TopBar
 import com.ptu.campus.util.TimeUtils
+import com.ptu.campus.util.TodoAggregator
 import com.ptu.campus.util.groupAssignments
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -96,7 +97,7 @@ fun AssignmentsScreen(vm: AppViewModel, onBack: () -> Unit, onSync: () -> Unit =
     val allExpanded = expanded.size >= shown.size && shown.isNotEmpty()
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        TopBar("学习通未完成集合", onBack = onBack, actions = {
+        TopBar("全部作业", onBack = onBack, actions = {
             Text("未交 $pendingTotal 项", fontSize = 12.sp, color = p.danger, modifier = Modifier.padding(end = 12.dp))
         })
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 40.dp)) {
@@ -192,8 +193,9 @@ fun AssignmentsScreen(vm: AppViewModel, onBack: () -> Unit, onSync: () -> Unit =
                             Column(Modifier.weight(1f)) {
                                 Text(g.subject, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text)
                                 Spacer(Modifier.height(3.dp))
+                                val sources = g.all.map { TodoAggregator.normalizeSource(it.source) }.distinct().joinToString(" / ")
                                 Text(
-                                    "共 ${g.all.size} 项 · " + (g.nearest?.let {
+                                    "$sources · 共 ${g.all.size} 项 · " + (g.nearest?.let {
                                         "最近 ${TimeUtils.dueLabel(it).substringAfter(" ")} · ${TimeUtils.countdown(it)}"
                                     } ?: "无未交"),
                                     fontSize = 11.sp, color = p.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -248,7 +250,7 @@ private fun AssignmentRow(a: Assignment, vm: AppViewModel) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                "${TimeUtils.dueLabel(a.dueAt)} 截止 · " + (if (a.submitted) "已提交" else TimeUtils.countdown(a.dueAt)),
+                "[${TodoAggregator.normalizeSource(a.source)}] ${TimeUtils.dueLabel(a.dueAt)} 截止 · " + (if (a.submitted) "已提交" else TimeUtils.countdown(a.dueAt)),
                 fontSize = 11.sp,
                 color = if (a.submitted) p.green else p.textDim,
             )
@@ -302,6 +304,7 @@ private fun AddAssignmentDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                             Assignment(
                                 id = "", subject = subject.trim(), title = title.trim(),
                                 dueAt = due.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                                source = "手动",
                             )
                         )
                         vm.rescheduleReminders()
