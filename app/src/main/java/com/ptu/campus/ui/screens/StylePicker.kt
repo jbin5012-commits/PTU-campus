@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.ui.PtuTheme
@@ -55,16 +56,29 @@ internal fun StylePicker(
     val current = normalizedStyleId(selected)
     if (onModePick != null && mode != null) {
         val p = PtuTheme.palette
-        val accent = paletteAccent(current)
         SectionLabel("明暗")
-        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色").forEach { (id, label) ->
                 val on = mode == id
                 Box(
-                    Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(if (on) accent else p.surfaceAlt)
-                        .selectable(on, role = Role.RadioButton) { onModePick(id) }.padding(vertical = 10.dp),
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = PtuTheme.tokens.spacing.touch)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (on) p.accent else p.surfaceAlt)
+                        .selectable(on, role = Role.RadioButton) { onModePick(id) }
+                        .padding(horizontal = 6.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center,
-                ) { Text(label, color = if (on) p.onAccent else p.text, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
+                ) {
+                    Text(
+                        label,
+                        color = if (on) p.onAccent else p.text,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -144,7 +158,8 @@ internal fun StylePicker(
                             fontSize = 11.sp,
                             lineHeight = 15.sp,
                             color = subColor,
-                            maxLines = 1,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -154,13 +169,6 @@ internal fun StylePicker(
     }
 }
 
-/** 明暗切换使用的强调色，与四套主题令牌保持一致。 */
-private fun paletteAccent(styleId: String): Color = when (normalizedStyleId(styleId)) {
-    "campus" -> Color(0xFFD33A45)
-    "mochi" -> Color(0xFF5F8D63)
-    "crane" -> Color(0xFFB3261E)
-    else -> Color(0xFF3E7BFA)
-}
 
 /** 晴空蓝预览：白玻璃主面板 + 顶部蓝条与灰条 + 四个淡蓝小格 + 两条行条。 */
 private fun DrawScope.drawSkyPreview() {

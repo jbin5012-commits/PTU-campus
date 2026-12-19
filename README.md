@@ -16,14 +16,16 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)](#-技术栈)
 [![Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202024.09.03-4285F4?logo=jetpackcompose&logoColor=white)](#-技术栈)
 [![minSdk](https://img.shields.io/badge/minSdk-26%20%C2%B7%20targetSdk%2035-blue)](#-技术栈)
-[![Tests](https://img.shields.io/badge/unit%20tests-212%20passed-brightgreen)](#-测试)
+[![Tests](https://img.shields.io/badge/unit%20tests-249%20passed-brightgreen)](#-测试)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 [功能特性](#-功能特性) · [界面预览](#-界面预览) · [架构](#-项目结构) · [快速开始](#-快速开始) · [接口文档](#-接口逆向文档) · [测试](#-测试)
 
 </div>
 
-> **v1.5.2 已发布**：`versionName 1.5.2` / `versionCode 9`，正式签名包见 GitHub Releases。本版新增**图书馆查询与空间预约**：馆藏检索（超星发现，匿名可查）、静音舱 / 研讨室空间预约（智慧莆院统一认证登录），协议与边界见 [图书馆接口说明](docs/libtop-api.md)。
+> **v1.6.0 已发布**：`versionName 1.6.0`，正式签名包见 GitHub Releases。本版为 **Gemini UI 界面焕新**：首页服务搜索与今日动态、学习页紧迫度概览、课表冲突总览与课程编辑、生活页高频 / 更多工具分区、我的页账号同步与外观数据设置重排；登录、同步、图书馆等业务协议与本地数据保持不变。更新内容见 [CHANGELOG](CHANGELOG.md)。
+>
+> 上一正式版 v1.5.2 新增图书馆馆藏检索与空间预约，协议与边界见 [图书馆接口说明](docs/libtop-api.md)。
 
 > **v2.0.0 测试版**：`versionName 2.0.0` / `versionCode 8`，已构建**内部测试包**，未发布。本版新增实验课逐周导入与冲突分栏、作业+考试统一待办、提醒直达条目、10 款界面字体；与演示视频的逐项对照及未接入项见 [v2.0 对标说明](docs/v2.0-benchmark.md)。
 
@@ -311,7 +313,10 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 - `dist/PTU-Campus-v2.0.0-test.apk`：**内部测试包**，与正式包相同的签名证书（v2.0.0 / versionCode 8），可覆盖升级已安装的正式版。包含独立账号智能水电同步（本人账号真机联调通过）、一卡通同步入口与独立动态码入口；一卡通 H5 token 仍在排查，动态码供料与部分页面仍需实测，不作为正式发布包。
 - `dist/PTU-Campus-v2.0.0-source.zip`：**精简可构建源码快照**（v2.0.0，仅保留运行源码与构建所需文件：`app/src/main`、字体及 OFL 许可、Gradle Wrapper、构建脚本、README、LICENSE 和签名配置示例）。不含单元测试、截图、接口文档、CI、变更日志、正式签名密钥、口令、个人登录资料或抓包/反编译输出；签名配置请从 `keystore.properties.example` 复制后自行填写。
-- `dist/PTU-Campus-v1.5.2-release.apk`：**当前发布版**，正式签名（v1.5.2 / versionCode 9），新增图书馆馆藏检索与空间预约，其余功能与 v1.5.1 一致。
+- `dist/PTU-Campus-v1.6.0-release.apk`：**当前发布版**，正式签名（v1.6.0 / versionCode 120），Gemini UI 界面焕新；登录、同步、图书馆等业务协议与本地数据保持不变。
+- `dist/RELEASE_NOTES_v1.6.0.md`：v1.6.0 GitHub Release 正文（更新内容 + 安装包 SHA-256 + 构建验证 + 限制说明）。
+- `dist/PTU-Campus-v1.6.0-source.zip`：v1.6.0 源码快照（含运行源码、单元测试、接口文档、截图与 CI 配置；不含签名密钥、口令、个人数据与抓包/逆向产物）。
+- `dist/PTU-Campus-v1.5.2-release.apk`：上一发布版，正式签名（v1.5.2 / versionCode 9），新增图书馆馆藏检索与空间预约，其余功能与 v1.5.1 一致。
 - `dist/PTU-Campus-v1.5.2-source.zip`：v1.5.2 源码快照（含运行源码、单元测试、接口文档、截图与 CI 配置；不含签名密钥、口令、个人数据与抓包/逆向产物）。
 - `dist/RELEASE_NOTES_v1.5.2.md`：v1.5.2 GitHub Release 正文（更新内容 + 安装包 SHA-256 + 构建验证 + 限制说明）。
 - `dist/PTU-Campus-v1.5.1-release.apk`：**上一发布版**，正式签名（v1.5.1 / versionCode 7），课表独立底部页签、一次性加群提示，保留今日校园短信登录与完美校园动态码等改动。
@@ -326,8 +331,8 @@ adb shell am start -n com.ptu.campus/.MainActivity
 
 - 推送到 `main` 或 Pull Request 时，`.github/workflows/android-release.yml` 运行 JVM 单元测试，并上传测试报告。
 - 推送 `v*` 标签时，单测通过后由 Actions 使用仓库 Secrets（`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`）还原正式签名材料，执行 `assembleRelease`；`versionName` 取标签去掉前缀 `v`，`versionCode` 为 `100 + run_number`。工作流校验签名并发布 GitHub Release，Release 仅附一个正式签名的 `PTU-Campus-<tag>.apk`。
-- 发布命令：`git push origin main`，随后 `git tag -a v1.5.2 -m "PTU Campus v1.5.2"` 与 `git push origin v1.5.2`。签名材料只在 CI 临时还原并在任务结束时删除。
-- Release 正文取 `dist/RELEASE_NOTES_v1.5.2.md`；最终附件是当前标签源码的本地正式签名构建（默认 `versionCode 9`），发布后核对包名、版本、签名证书与 SHA-256。`dist/` 下的产物不入库，仅供复核。
+- 发布命令：`git push origin main`，随后 `git tag -a v1.6.0 -m "PTU Campus v1.6.0"` 与 `git push origin v1.6.0`。签名材料只在 CI 临时还原并在任务结束时删除。
+- Release 正文取 `dist/RELEASE_NOTES_v1.6.0.md`；CI 附件为当前标签源码的正式签名构建（`versionCode = 100 + run_number`），本地同时以相同版本号构建并核对包名、版本、签名证书与 SHA-256。`dist/` 下的产物不入库，仅供复核。
 
 ---
 

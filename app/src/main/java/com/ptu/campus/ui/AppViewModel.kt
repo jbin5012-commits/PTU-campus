@@ -527,21 +527,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 自动同步（后台 JobScheduler + 前台立即同步） ----------------
 
+    var syncingAll by mutableStateOf(false)
+        private set
+
     /** 立即在后台线程跑一次全量同步（学习通 / 教务 / 完美校园），完成后从磁盘重载数据。 */
     fun backgroundSyncNow(silent: Boolean = false) {
+        if (syncingAll) return
+        syncingAll = true
         val app = getApplication<Application>()
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { runCatching { AutoSync.runAll(app) }.getOrElse { emptyList() } }
-            val rev = dataRevision
-            val loaded = withContext(Dispatchers.IO) { repo.load() }
-            if (rev != dataRevision) return@launch
-            val changed = widgetsFingerprint(loaded) != widgetsFingerprint(data)
-            data = loaded
-            if (changed) runCatching { Widgets.updateAll(app) }
-            syncStamp = System.currentTimeMillis()
-            val done = res.filter { it.message != "未登录，跳过" && it.message != "未绑定水电账号，跳过" }
-            if (!silent && done.isNotEmpty()) {
-                note(done.joinToString("；") { "${it.source} ${if (it.ok) "✓" else "✗"} ${it.message}" })
+            try {
+                val res = withContext(Dispatchers.IO) { runCatching { AutoSync.runAll(app) }.getOrElse { emptyList() } }
+                val rev = dataRevision
+                val loaded = withContext(Dispatchers.IO) { repo.load() }
+                if (rev != dataRevision) return@launch
+                val changed = widgetsFingerprint(loaded) != widgetsFingerprint(data)
+                data = loaded
+                if (changed) runCatching { Widgets.updateAll(app) }
+                syncStamp = System.currentTimeMillis()
+                val done = res.filter { it.message != "未登录，跳过" && it.message != "未绑定水电账号，跳过" }
+                if (!silent && done.isNotEmpty()) {
+                    note(done.joinToString("；") { "${it.source} ${if (it.ok) "✓" else "✗"} ${it.message}" })
+                }
+            } finally {
+                syncingAll = false
             }
         }
     }
