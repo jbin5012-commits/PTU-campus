@@ -4,8 +4,8 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.Security.SecRandomCopyBytes
+import platform.Security.errSecSuccess
 import platform.Security.kSecRandomDefault
-import platform.Security.kSecSuccess
 
 @OptIn(ExperimentalForeignApi::class)
 internal actual object SecureRandomBytes {
@@ -13,7 +13,7 @@ internal actual object SecureRandomBytes {
         val out = ByteArray(count)
         out.usePinned { pinned ->
             val status = SecRandomCopyBytes(kSecRandomDefault, count.toULong(), pinned.addressOf(0))
-            check(status == kSecSuccess) { "SecRandomCopyBytes 失败：$status" }
+            check(status == errSecSuccess) { "SecRandomCopyBytes 失败：$status" }
         }
         return out
     }
