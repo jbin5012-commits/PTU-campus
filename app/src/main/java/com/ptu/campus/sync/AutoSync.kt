@@ -53,22 +53,30 @@ object AutoSync {
             val d = repo.load()
             // 四个数据源互不依赖：并发执行，总耗时 = 最慢的那个源，而不是四个相加。
             // Repository.update 有进程级锁，各源写回时串行合并，不会互相覆盖。
-            val tasks = ArrayList<Pair<String, () -> Result>>()
-            if (only == null || only == "cx") tasks.add("学习通" to { runCx(app, repo, d) })
-            if (only == null || only == "jw") tasks.add("正方教务" to { runJw(app, repo, d) })
-            if (only == null || only == "wx") tasks.add("完美校园" to { runWx(app, repo, d) })
-            if (only == null || only == "parcel") tasks.add("快递物流" to { runParcels(repo, d) })
+            // 每个数据源同时写一条同步健康记录（moduleId → 展示名 → 任务）。
+            val tasks = ArrayList<Triple<String, String, () -> Result>>()
+            if (only == null || only == "cx") tasks.add(Triple(SyncModule.CX, "学习通") { runCx(app, repo, d) })
+            if (only == null || only == "jw") tasks.add(Triple(SyncModule.JW, "正方教务") { runJw(app, repo, d) })
+            if (only == null || only == "wx") tasks.add(Triple(SyncModule.WX, "完美校园") { runWx(app, repo, d) })
+            if (only == null || only == "parcel") tasks.add(Triple(SyncModule.PARCEL, "快递物流") { runParcels(repo, d) })
             val out = ArrayList<Result>()
             if (tasks.size == 1) {
-                val r = runCatching { tasks[0].second() }.getOrElse { Result(tasks[0].first, false, it.message ?: it.javaClass.simpleName) }
-                out.add(r)
+                val (key, name, fn) = tasks[0]
+                out.add(observed(app, key, name, fn))
             } else if (tasks.size > 1) {
                 val pool = java.util.concurrent.Executors.newFixedThreadPool(tasks.size) { r -> Thread(r, "ptu-autosync").apply { isDaemon = true } }
                 try {
-                    val futures = tasks.map { (_, fn) -> pool.submit(java.util.concurrent.Callable { fn() }) }
-                    tasks.forEachIndexed { i, (name, _) ->
-                        val r = runCatching { futures[i].get(120, java.util.concurrent.TimeUnit.SECONDS) }
-                            .getOrElse { Result(name, false, it.cause?.message ?: it.message ?: it.javaClass.simpleName) }
+                    val futures = tasks.map { (key, name, fn) -> pool.submit(java.util.concurrent.Callable { observed(app, key, name, fn) }) }
+                    tasks.forEachIndexed { i, (key, name, _) ->
+                        val got = runCatching { futures[i].get(120, java.util.concurrent.TimeUnit.SECONDS) }
+                        val r = got.getOrElse { Result(name, false, it.cause?.message ?: it.message ?: it.javaClass.simpleName) }
+                        if (got.isFailure) {
+                            // 超时/异常时 future 里那条记录可能还停在「同步中」，补一条失败结论。
+                            runCatching {
+                                val token = SyncHealth.begin(app, key)
+                                SyncHealth.finish(app, key, token, SyncOutcome(false, r.message))
+                            }
+                        }
                         out.add(r)
                     }
                 } finally {
@@ -84,6 +92,19 @@ object AutoSync {
     }
 
     // ---------------- 学习通 ----------------
+
+    /**
+     * 包一层同步健康记录：开始时标记「同步中」，结束时写入结论。
+     *
+     * 记录写入由 [SyncHealth] 用单调 token 裁决，旧任务晚返回时不会把新状态回滚；
+     * 任何异常都不会影响同步本身的结果。
+     */
+    private fun observed(app: Context, key: String, name: String, fn: () -> Result): Result {
+        val token = SyncHealth.begin(app, key)
+        val result = runCatching(fn).getOrElse { Result(name, false, it.message ?: it.javaClass.simpleName) }
+        runCatching { SyncHealth.finish(app, key, token, SyncOutcome(result.ok, result.message)) }
+        return result
+    }
 
     private fun runCx(app: Context, repo: Repository, d: com.ptu.campus.data.AppData): Result {
         if (!d.chaoxingLoggedIn && d.cxUser.isBlank()) return Result("学习通", true, "未登录，跳过")

@@ -27,6 +27,8 @@ sealed class Route {
     data class Todo(val focusId: String = "") : Route()
     object FontPicker : Route()
     object Licenses : Route()
+    /** 同步健康中心：所有数据源的登录 / 同步状态。 */
+    object SyncHealth : Route()
     object PickupCodes : Route()
     object Cpdaily : Route()
     object Express : Route()

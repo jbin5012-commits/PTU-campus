@@ -245,6 +245,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { runCatching { ChaoxingClient.open(app).logout() } }
         }
+        markHealthLoggedOut(com.ptu.campus.sync.SyncModule.CX)
         cx = CxPanelState()
         set { d ->
             d.copy(
@@ -324,6 +325,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!outcome.ok) {
             cx = cx.copy(busy = false, stage = "", error = outcome.errors.firstOrNull() ?: "同步失败")
             set { d -> d.copy(chaoxingLoggedIn = false) }
+            markHealthLoggedOut(com.ptu.campus.sync.SyncModule.CX)
             return
         }
         val modelAssignments = outcome.assignments.map {
@@ -501,6 +503,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun jwLogout() {
         val app = getApplication<Application>()
         viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { JwClient.open(app).logout() } } }
+        markHealthLoggedOut(com.ptu.campus.sync.SyncModule.JW)
         jw = JwPanelState()
         set { d ->
             d.copy(
@@ -1014,6 +1017,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearWanxiaoAuth() = set { d ->
         d.copy(wanxiaoAuth = WanxiaoAuth(), wanxiaoLoggedIn = false, wanxiaoEnergy = com.ptu.campus.data.WanxiaoEnergy())
+    }.also { markHealthLoggedOut(com.ptu.campus.sync.SyncModule.WX) }
+
+    /** 登录态失效 / 主动退出时，把同步健康中心的该模块收敛为「未登录」（保留历史成功时间）。 */
+    private fun markHealthLoggedOut(moduleId: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { com.ptu.campus.sync.SyncHealth.markLoggedOut(app, moduleId) }
+        }
     }
 
     fun setHotWater(info: HotWaterInfo) = set { d -> d.copy(hotWater = info) }

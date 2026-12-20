@@ -307,6 +307,14 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(t.spacing.sm),
             ) {
                 SectionLabel("同步状态")
+                PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
+                    PtuListRow(
+                        title = "同步健康中心",
+                        subtitle = "查看各模块登录 / 同步状态与最近失败原因",
+                        leadingIcon = Icons.Outlined.Sync,
+                        onClick = { onOpen(Route.SyncHealth) },
+                    )
+                }
                 AutoSyncCard(vm)
                 RealtimeSyncExpandableCard(
                     vm = vm,

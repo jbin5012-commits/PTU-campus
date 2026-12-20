@@ -52,6 +52,8 @@ class PtuApp : Application() {
         // 守护服务恢复和整库读取都放到单线程后台顺序执行，避免在 Application.onCreate 阻塞首帧。
         val app = this
         thread(start = true, isDaemon = true, name = "ptu-startup") {
+            // 上次进程被系统结束时可能留下「同步中」的记录，开机收敛掉，避免健康中心一直转圈
+            runCatching { com.ptu.campus.sync.SyncHealth.clearStaleRunning(app) }
             runCatching { Widgets.updateAll(app) }
             runCatching { ReminderScheduler.rescheduleAll(app) }
             // 自动同步：按设置的间隔（默认 2 小时）周期同步学习通 / 正方教务 / 完美校园；仅在有网且电量不低时跑
