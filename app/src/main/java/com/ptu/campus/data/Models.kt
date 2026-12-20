@@ -727,10 +727,16 @@ object Codec {
     fun fromJson(text: String): AppData {
         val root = JSONObject(text)
         fun arr(key: String): JSONArray = root.optJSONArray(key) ?: JSONArray()
-        val courses = arr("courses").let { a -> (0 until a.length()).map { courseFromJson(a.getJSONObject(it)) } }
-        val exams = arr("exams").let { a -> (0 until a.length()).map { examFromJson(a.getJSONObject(it)) } }
-        val assignments = arr("assignments").let { a -> (0 until a.length()).map { assignmentFromJson(a.getJSONObject(it)) } }
-        val parcels = arr("parcels").let { a -> (0 until a.length()).map { parcelFromJson(a.getJSONObject(it)) } }
+        // v1.7.0：逐条跳过坏行（对象缺失 / 类型不对），一行脏数据不再让整库读不出来。
+        // 各字段解析本身都走 opt*，所以只要条目是对象就能读出可用记录。
+        fun objs(key: String): List<JSONObject> {
+            val a = arr(key)
+            return (0 until a.length()).mapNotNull { runCatching { a.optJSONObject(it) }.getOrNull() }
+        }
+        val courses = objs("courses").map { courseFromJson(it) }
+        val exams = objs("exams").map { examFromJson(it) }
+        val assignments = objs("assignments").map { assignmentFromJson(it) }
+        val parcels = objs("parcels").map { parcelFromJson(it) }
         val net = root.optJSONObject("net")?.let { o ->
             NetConfig(
                 portalUrl = o.str("portalUrl"), gateway = o.str("gateway"), account = o.str("account"),
@@ -744,7 +750,9 @@ object Codec {
             HotWaterInfo(
                 balance = o.optDouble("balance", 0.0), room = o.str("room"), updatedAt = o.str("updatedAt"),
                 isDemo = o.optBoolean("isDemo", false),
-                bills = (0 until billsArr.length()).map { waterBillFromJson(billsArr.getJSONObject(it)) },
+                bills = (0 until billsArr.length())
+                    .mapNotNull { runCatching { billsArr.optJSONObject(it) }.getOrNull() }
+                    .map { waterBillFromJson(it) },
             )
         } ?: HotWaterInfo()
         val identity = root.optJSONObject("identity")?.let { o ->

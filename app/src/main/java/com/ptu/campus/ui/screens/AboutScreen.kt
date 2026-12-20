@@ -97,10 +97,10 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit, onOpenLicenses: () -> Unit
             Spacer(Modifier.height(t.spacing.lg))
             SectionLabel("开源许可")
             PtuCard(Modifier.fillMaxWidth(), onClick = onOpenLicenses, padding = PaddingValues(t.spacing.lg)) {
-                Text("开源字体许可", fontSize = t.type.body, color = p.text, fontWeight = FontWeight.Medium)
+                Text("字体与开源许可", fontSize = t.type.body, color = p.text, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(t.spacing.xs))
                 Text(
-                    "站酷快乐体、站酷小薇体、马善政楷书、龙藏体、刘建毛草、志莽行书以 SIL Open Font License 1.1 分发，点此查看许可全文。",
+                    "本应用不再内置第三方字体（v1.7.0 起移除全部随包字体），界面默认跟随系统字体；需要其它字体可自行导入，授权由你自行确认。点此查看许可说明。",
                     fontSize = t.type.caption, color = p.textDim, lineHeight = 20.sp,
                 )
             }

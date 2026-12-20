@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -36,10 +37,35 @@ class Repository(context: Context) {
                         return fresh
                     }
                 }
-                runCatching { Codec.fromJson(raw) }.getOrNull()?.let { parsed ->
-                    cachedRaw = raw
-                    cachedData = parsed
-                    return parsed
+                when (val r = Recovery.decode(raw)) {
+                    is Recovery.Load.Ok -> {
+                        val good = if (r.repaired) Codec.toJson(r.data) else raw
+                        if (r.repaired) {
+                            // 只是被截断 / 多了尾巴：修好后写回，保留原文供排查，免得每次启动都修一遍。
+                            quarantine(raw, "文本截断，已修复")
+                            writeMain(good)
+                            note("已从损坏的本地快照中恢复")
+                        }
+                        cachedRaw = good
+                        cachedData = r.data
+                        return r.data
+                    }
+                    is Recovery.Load.Corrupt -> {
+                        quarantine(raw, r.reason)
+                        // 主快照读不出来：回退到上一次成功写入前的副本，用户数据不会凭空消失。
+                        val prev = Recovery.reusable(prefs.getString(KEY_PREV, null))
+                        return if (prev != null) {
+                            val text = Codec.toJson(prev)
+                            writeMain(text)
+                            cachedRaw = text
+                            cachedData = prev
+                            note("本地快照损坏，已回退到上一份可用副本")
+                            prev
+                        } else {
+                            note("本地快照损坏且无可用副本")
+                            Seed.build()
+                        }
+                    }
                 }
             }
             return Seed.build()
@@ -49,10 +75,14 @@ class Repository(context: Context) {
     fun save(data: AppData) {
         synchronized(lock) {
             val raw = Codec.toJson(data)
-            prefs.edit().putString(KEY_DATA, raw).apply()
+            val editor = prefs.edit().putString(KEY_DATA, raw)
+            // 同一把锁内顺手留一份「上一版」：只多一个键、一次文件写入，换来读不出来时的兜底。
+            cachedRaw?.takeIf { it != raw }?.let { editor.putString(KEY_PREV, it) }
+            editor.apply()
             // apply() 已同步更新进程内的 SharedPreferences 映射；让随后的 load() 直接命中缓存。
             cachedRaw = raw
             cachedData = data
+            revision++
         }
     }
 
@@ -68,15 +98,47 @@ class Repository(context: Context) {
         synchronized(lock) { save(AppData()) }
     }
 
+    /** 本进程内的写入序号，供调用方判断「我读到的快照是否已经过时」。 */
+    fun revision(): Long = synchronized(lock) { revision }
+
     /** 供同步引擎访问应用级 SharedPreferences（如快递100 会话）。 */
     fun appContext(): Context = appCtx
+
+    /** 最近一次自愈的结果（已脱敏，可直接出现在诊断文本里）。 */
+    fun lastRecovery(): String? = synchronized(lock) { recoveryNote }
+
+    private fun writeMain(raw: String) {
+        prefs.edit().putString(KEY_DATA, raw).apply()
+    }
+
+    private fun note(text: String) {
+        recoveryNote = text
+        LAST_RECOVERY = text
+    }
+
+    /** 把读不出来的快照另存一份，绝不静默丢弃；最多留 5 份，避免占满空间。 */
+    private fun quarantine(raw: String, reason: String) {
+        runCatching {
+            val dir = File(appCtx.filesDir, "recovery").apply { mkdirs() }
+            dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
+            File(dir, "corrupt-${System.currentTimeMillis()}.json").writeText(raw)
+            File(dir, "corrupt-latest-reason.txt").writeText(reason)
+        }
+    }
 
     companion object {
         private val GLOBAL_LOCK = Any()
         private const val KEY_DATA = "app_data_v1"
-        private const val KEY_ALIAS = "ptu_campus_net_key"
+        private const val KEY_PREV = "app_data_v1_prev"
         private var cachedRaw: String? = null
         private var cachedData: AppData? = null
+        private var revision = 0L
+        private var recoveryNote: String? = null
+
+        /** 静态镜像：没有 Repository 实例的调用方（诊断、日志）也能读到自愈结果。 */
+        @Volatile
+        var LAST_RECOVERY: String? = null
+            private set
     }
 }
 

@@ -7,6 +7,7 @@ import android.os.Build
 import com.ptu.campus.BuildConfig
 import com.ptu.campus.data.AppData
 import com.ptu.campus.data.FontStyle
+import com.ptu.campus.data.Repository
 import com.ptu.campus.ui.FontCatalog
 import com.ptu.campus.sync.RealtimeSync
 import com.ptu.campus.sync.SyncHealth
@@ -53,6 +54,8 @@ object Diagnostics {
         val autoSync: String = "未知",
         val realtimeSync: String = "未知",
         val fontSource: String = "未知",
+        /** 本地数据自愈结果；只写状态，不写文件路径或内容。 */
+        val storage: String = "未知",
         val crash: String = "",
         val at: Long = System.currentTimeMillis(),
     )
@@ -123,6 +126,7 @@ object Diagnostics {
         sb.appendLine("自动同步：${input.autoSync}")
         sb.appendLine("实时同步：${input.realtimeSync}")
         sb.appendLine("当前字体：${input.fontSource}")
+        sb.appendLine("本地数据：${input.storage}")
         sb.appendLine()
         sb.appendLine("【最近异常】")
         sb.appendLine(if (input.crash.isBlank()) "最近崩溃：无" else "最近崩溃：${input.crash}")
@@ -175,6 +179,7 @@ object Diagnostics {
                 "已关闭"
             },
             fontSource = fontSource(data),
+            storage = Repository.LAST_RECOVERY ?: "正常（未发生自愈）",
             crash = crashSummary(ctx),
             at = at,
         )
