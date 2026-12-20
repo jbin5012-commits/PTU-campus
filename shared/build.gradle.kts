@@ -31,6 +31,13 @@ kotlin {
                 implementation(kotlin("test"))
             }
         }
+        // SM2 单测用 BouncyCastle 反向解密当参照物；它只出现在 JVM 单测里，
+        // 不会进入 commonMain，也不影响 iOS framework 的依赖面。
+        val androidUnitTest by getting {
+            dependencies {
+                implementation("org.bouncycastle:bcprov-jdk18on:1.77")
+            }
+        }
     }
 }
 

@@ -9,17 +9,14 @@
 //   2. 经 WebVPN 反代 https://172-16-9-206.webvpn.ptu.edu.cn 建会话。
 //   3. POST /sso/ddlogin?ticket=... 进内网正方，落到 /jwglxt/...。
 //
-//  iOS 侧的现状：
-//  - 第 1 步的「SM2 加密账号密码」没有系统实现，且本模块不允许引 SPM 依赖，
-//    所以 **账号密码登录（JwCrypto.sm2Encrypt）尚未实现**，这条链路会在第一步就
-//    给出明确错误，不会静默失败。
-//  - **可用的替代链路**：`loginWithWebViewCookies(_:)`——用 WKWebView 打开统一认证页面，
-//    用户在里面自己登录（滑块由系统的网页交互完成），登录成功后把 WebView 的 Cookie
-//    （含 /jwglxt 的 JSESSIONID）灌进 JwCookieJar。之后成绩/考试/课表接口的请求形式
-//    与 Android 完全一致（见 JwServiceImpl.endpoints），所以功能上是完整可用的。
+//  iOS 侧两条链路都能用：
+//  - 账号密码：`JwCrypto.sm2Encrypt` 调用共享模块的 SM2 实现（commonMain，与
+//    Android 同一份曲线/KDF 代码，单测里由 BouncyCastle 反向解密验证），滑块点选
+//    走 AES-ECB；自动识别连续失败时返回 `needsWebLogin`。
+//  - 兜底：`loginWithWebViewCookies(_:)`——用 WKWebView 打开统一认证页面，用户自己
+//    完成滑块，成功后把 WebView 的 Cookie（含 /jwglxt 的 JSESSIONID）灌进 JwCookieJar。
 //
-//  保留账号密码链路的完整请求结构（虽然后半段用不到），是为了将来补上 SM2 时
-//  不需要重新对照 Android 代码。
+//  两条通道最终都落在同一个 cookie 会话上，后续成绩/考试/课表请求完全一致。
 //
 
 import Foundation
@@ -68,7 +65,7 @@ final class JwLoginClient {
         self.http = http
     }
 
-    // MARK: - 账号密码登录（当前不可用：SM2 缺失）
+    // MARK: - 账号密码登录
 
     /// 完整登录：统一认证 → WebVPN → 教务。
     ///
@@ -84,8 +81,9 @@ final class JwLoginClient {
             return JwLoginResult.failure("学号和密码都要填")
         }
         if !JwCrypto.canEncryptCredentials {
+            // 共享模块的 SM2 不可用时（例如框架没编进来）才会走到这里。
             return JwLoginResult.failure(
-                "当前版本还不支持账号密码直接登录（缺少 SM2 加密实现），请点「打开教务网页登录」完成一次登录。",
+                "本机的 SM2 加密不可用，请点「打开教务网页登录」完成一次登录。",
                 needsWebLogin: true
             )
         }

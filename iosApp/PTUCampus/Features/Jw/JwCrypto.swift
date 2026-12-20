@@ -2,25 +2,18 @@
 //  JwCrypto.swift
 //  PTUCampus
 //
-//  JW 登录链路用到的两块密码学：AES-128-ECB（滑块验证码）+ SM2（账号密码加密）。
+//  JW 登录链路用到的两块密码学：
+//   - AES-128-ECB（滑块验证码点选结果）—— CryptoKit 实现；
+//   - SM2（账号密码加密）—— 共享模块 `Sm2` 实现（commonMain 里与 Android 同一份代码，
+//     用 BouncyCastle 反向解密验证过），Swift 侧只负责调用与十六进制编码。
 //
-//  现状（务必读）：
-//   - AES-128-ECB/PKCS7 用 CryptoKit（iOS 13+，系统自带）实现，**可用**。
-//   - SM2 需要 BouncyCastle（Android 端用 org.bouncycastle 的 GMNamedCurves/SM2Engine），
-//     iOS 没有系统实现，本模块也不允许引第三方依赖，所以 **SM2 加密尚未实现**（`sm2Encrypt` 返回 nil）。
-//
-//  不实现 SM2 的直接后果：`JwLoginClient.login(password:)` 这条「账号密码登录」链路不可用，
-//  界面会给出明确提示。**替代方案是可用的**：`JwLoginClient.loginWithWebViewCookies(_:)`
-//  用 SFSafariViewController/WKWebView 让用户在学校统一认证页面自己登录（含滑块），
-//  登录成功后把 WebView 里的 Cookie（含 /jwglxt 的 JSESSIONID）灌进 JwCookieJar，
-//  后续成绩/考试/课表查询与账号密码登录完全一致。详见 JwLoginClient.swift。
-//
-//  TODO(SM2)：若后续允许引 SPM 依赖（例如 GMObjC / GmSSL 的 Swift 包），
-//  只需实现下方的 `sm2Encrypt(_:)`，其余登录链路的请求结构已经照抄 Android 实现。
+//  账号密码登录因此可用；网页登录（WKWebView 拿 Cookie）仍是滑块连续失败时的兜底，
+//  两条通道最终都落到同一个 `JwCookieJar` 会话上，后续查询完全一致。
 //
 
 import Foundation
 import CryptoKit
+import Shared
 
 enum JwCrypto {
 
@@ -50,17 +43,10 @@ enum JwCrypto {
         guard let symmetricKey = try? SymmetricKey(data: Data(keyBytes)) else {
             return nil
         }
-        let sealed: Data?
-        switch keyBytes.count {
-        case 16:
-            sealed = try? AES(key: symmetricKey).encrypt(padded, mode: .ECB(padding: .none))
-        case 24:
-            sealed = try? AES(key: symmetricKey).encrypt(padded, mode: .ECB(padding: .none))
-        default:
-            sealed = try? AES(key: symmetricKey).encrypt(padded, mode: .ECB(padding: .none))
+        guard let sealed = try? AES(key: symmetricKey).encrypt(padded, mode: .ECB(padding: .none)) else {
+            return nil
         }
-        guard let cipher = sealed else { return nil }
-        return cipher.base64EncodedString()
+        return sealed.base64EncodedString()
     }
 
     /// PKCS#7 填充：末尾追加 n 个值为 n 的字节（n 取值 1...blockSize）。
@@ -81,17 +67,15 @@ enum JwCrypto {
         "0446fd55c96538b12444b091cfeca8fcb507cecd20c2c72e08986142f65dd3a37a" +
         "399faef1d4487ecb4ca6f80aebac831594933ae042cf2ede3d80026206a808fc"
 
-    /// C1C3C2 排列的 SM2 密文 → Base64。**当前未实现，恒定返回 nil。**
+    /// 用教务公钥加密账号/密码，返回 `C1C3C2` 的小写十六进制（与 Android 一致）。
     ///
-    /// 若要补齐：需要（1）SM3 杂凑（CryptoKit 有 SHA256 没有 SM3，得自己写压缩函数）；
-    /// （2）SM2 的 kG / 点加 / 点乘（256 位素域曲线运算，纯 Swift 大约 300 行）；
-    /// （3）KDF 派生。正确性无法在本机验证，因此这里宁可显式失败，也不写半成品。
+    /// 实现、曲线运算和 SM3/KDF 都在 `shared/.../sm/Sm2.kt`；`Sm2BcTest` 会用
+    /// BouncyCastle 解密回原文，避免「自己加密自己解」的假验证。
     static func sm2Encrypt(_ plain: String) -> String? {
-        _ = plain
-        return nil
+        return Sm2.shared.encrypt(plain: plain, publicKeyHex: sm2PublicKey)
     }
 
-    /// 给界面用的能力标志：账号密码登录是否可用（取决于 SM2 是否实现）。
+    /// 给界面用的能力标志：账号密码登录是否可用。
     static var canEncryptCredentials: Bool {
         return sm2Encrypt("probe") != nil
     }
