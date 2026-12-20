@@ -95,6 +95,7 @@ import com.ptu.campus.sync.RealtimeSync
 import com.ptu.campus.sync.SyncScheduler
 import com.ptu.campus.sync.SyncState
 import com.ptu.campus.ui.AppViewModel
+import com.ptu.campus.ui.ActivationCard
 import com.ptu.campus.ui.FontCatalog
 import com.ptu.campus.ui.GlassDivider
 import com.ptu.campus.ui.GlassIconButton
@@ -442,6 +443,8 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                         onClick = { vm.reopenOnboarding() },
                     )
                 }
+                // 激活状态：有效期、更换激活码（v1.7.0）
+                ActivationCard(vm)
             }
         }
 

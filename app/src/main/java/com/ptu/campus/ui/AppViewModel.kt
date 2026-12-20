@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import com.ptu.campus.data.AppData
 import com.ptu.campus.data.Assignment
 import com.ptu.campus.data.Backup
+import com.ptu.campus.data.Activation
+import com.ptu.campus.data.ActivationStore
 import com.ptu.campus.data.Codec
 import com.ptu.campus.data.Course
 import com.ptu.campus.data.Crypto
@@ -25,6 +27,7 @@ import com.ptu.campus.data.UserFont
 import com.ptu.campus.data.UserFonts
 import com.ptu.campus.data.WanxiaoAuth
 import com.ptu.campus.net.CampusNetService
+import com.ptu.campus.net.ActivationClient
 import com.ptu.campus.net.ChaoxingClient
 import com.ptu.campus.net.CloudPayClient
 import com.ptu.campus.net.JwClient
@@ -144,6 +147,113 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 「我的」里的重新查看入口。 */
     fun reopenOnboarding() {
         showOnboarding = true
+    }
+
+    // ==== 激活码（v1.7.0）====
+
+    private val activationStore = ActivationStore(app)
+
+    /** 本地激活记录：只用于离线放行与展示，是否有效一律以服务器返回为准。 */
+    var activationRecord by mutableStateOf(activationStore.record())
+        private set
+
+    /** 手动校验中（按钮转圈、禁用输入）。 */
+    var activationBusy by mutableStateOf(false)
+        private set
+
+    /** 上一次校验给用户的一句话。 */
+    var activationMessage by mutableStateOf("")
+        private set
+
+    var activationMessageOk by mutableStateOf(false)
+        private set
+
+    /** 静默复核中：只防重复，不显示 loading。 */
+    private var activationRefreshing = false
+
+    private var lastManualActivationAt = 0L
+
+    private fun nowSec(): Long = System.currentTimeMillis() / 1_000L
+
+    /** 需要显示激活页：本地没有记录，或本地记录已过有效期。 */
+    val activationRequired: Boolean
+        get() = activationRecord?.activeAt(nowSec()) != true
+
+    /**
+     * 启动 / 回到前台调用：本地有效期先放行，满足间隔才后台静默复核一次。
+     * 接口不可达（429 / 5xx / 网络失败）时保持现状，不把用户降级。
+     * 本地记录已经过期时不再打接口（门禁自己会拦），把过期记录留着只是为了让激活页说明白原因。
+     */
+    fun refreshActivation() {
+        val record = activationRecord ?: return
+        if (!record.activeAt(nowSec())) return
+        if (activationRefreshing || !activationStore.mayCheckSilently()) return
+        activationRefreshing = true
+        activationStore.markChecked()
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { ActivationClient.verify(record.code) }.getOrNull()
+            withContext(Dispatchers.Main) {
+                activationRefreshing = false
+                if (result is Activation.Result.Ok) applyVerified(record.code, result.response, silent = true)
+            }
+        }
+    }
+
+    /** 激活页 / 「我的」里提交激活码。连点会本地节流，避免把 40 次/分的配额打满。 */
+    fun submitActivationCode(raw: String) {
+        val input = raw.trim()
+        if (activationBusy) return
+        if (input.isEmpty()) {
+            activationMessageOk = false
+            activationMessage = "请输入激活码"
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastManualActivationAt < Activation.MIN_MANUAL_INTERVAL_MS) {
+            activationMessageOk = false
+            activationMessage = "操作太频繁，请稍后再试"
+            return
+        }
+        lastManualActivationAt = now
+        activationBusy = true
+        activationMessage = ""
+        activationMessageOk = false
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { ActivationClient.verify(input) }.getOrNull()
+                ?: Activation.Result.NetworkError("校验失败")
+            withContext(Dispatchers.Main) {
+                activationBusy = false
+                if (result is Activation.Result.Ok) {
+                    applyVerified(input, result.response, silent = false)
+                } else {
+                    activationMessageOk = false
+                    activationMessage = Activation.message(result)
+                }
+            }
+        }
+    }
+
+    /** 接口结论落地：valid+active/expiring 保存记录；其它情况撤掉本地记录并给出原因。 */
+    private fun applyVerified(input: String, response: Activation.Response, silent: Boolean) {
+        if (response.valid && response.reason.activatable) {
+            val record = Activation.recordFrom(input, response, nowSec())
+            activationStore.save(record)
+            activationRecord = record
+            activationMessageOk = true
+            if (!silent) {
+                activationMessage = Activation.messageFor(response)
+            } else if (response.reason == Activation.Reason.EXPIRING) {
+                // 静默复核只在快到期时打扰一次。
+                snack = Activation.messageFor(response)
+            }
+        } else {
+            activationMessageOk = false
+            activationMessage = Activation.messageFor(response)
+            if (Activation.shouldDowngrade(activationRecord?.code, input, silent)) {
+                activationStore.clear()
+                activationRecord = null
+            }
+        }
     }
 
     /** 最近一次导入成功、等待用户确认的字体（用于解析后预览）。 */

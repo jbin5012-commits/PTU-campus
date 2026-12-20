@@ -67,6 +67,7 @@ import com.ptu.campus.pickup.PickupDestination
 import com.ptu.campus.pickup.PickupLauncher
 import com.ptu.campus.ui.AgreementFullScreen
 import com.ptu.campus.ui.AppViewModel
+import com.ptu.campus.ui.ActivationGate
 import com.ptu.campus.ui.MainTab
 import com.ptu.campus.ui.OnboardingOverlay
 import com.ptu.campus.ui.PtuTheme
@@ -118,10 +119,22 @@ class MainActivity : ComponentActivity() {
             val data = vm.data
             PtuTheme(data.themeMode, data.uiStyle, data.fontStyle, data.userFonts) {
                 RemoteDialogs(vm) {
-                    AppRoot(vm, routeState, portalUrlState) { routeState = null; portalUrlState = "" }
+                    // 激活码门禁（v1.7.0）：本地没有记录或已过有效期时先拦住，激活后自动放行。
+                    LaunchedEffect(Unit) { vm.refreshActivation() }
+                    if (vm.activationRequired) {
+                        ActivationGate(vm)
+                    } else {
+                        AppRoot(vm, routeState, portalUrlState) { routeState = null; portalUrlState = "" }
+                    }
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 回到前台时按 10 分钟节流静默复核一次有效期；离线/接口异常时保持本地记录不动。
+        runCatching { vm.refreshActivation() }
     }
 
     override fun onNewIntent(intent: Intent) {

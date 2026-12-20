@@ -46,7 +46,8 @@ import kotlinx.coroutines.withContext
  * - 「不同意」调用 [onDisagree]（由调用方 finish 退出）。
  */
 object Agreement {
-    const val AGREEMENT_VERSION = 1
+    // v2（1.7.0）：隐私政策新增「激活码校验服务器」的说明，数据流向变了，需要重新征得同意。
+    const val AGREEMENT_VERSION = 2
     const val PREF_NAME = "ptu_agreement"
     const val KEY_VERSION = "agreed_version"
     const val ASSET_AGREEMENT = "agreement.txt"
