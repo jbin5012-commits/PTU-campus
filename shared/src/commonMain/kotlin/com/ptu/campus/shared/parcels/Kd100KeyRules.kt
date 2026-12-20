@@ -34,7 +34,7 @@ object Kd100KeyRules {
     fun mask(text: String): String {
         val value = text.trim()
         if (value.isEmpty()) return ""
-        if (value.length <= 6) return String(CharArray(value.length) { '•' })
+        if (value.length <= 6) return "•".repeat(value.length)
         val head = value.take(3)
         val tail = value.takeLast(3)
         return head + "-••••••-" + tail

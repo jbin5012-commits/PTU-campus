@@ -196,7 +196,7 @@ object JwParse {
      * 也接受中文逗号、顿号、全角括号；"单/双" 作用于整串。结果升序去重，范围 1..30。
      */
     fun parseWeeks(raw: String): List<Int> {
-        val set = sortedSetOf<Int>()
+        val set = mutableSetOf<Int>()
         val cleaned = raw.replace('（', '(').replace('）', ')')
         val parityOdd = cleaned.contains("单")
         val parityEven = cleaned.contains("双")
@@ -217,7 +217,7 @@ object JwParse {
                 set.add(w)
             }
         }
-        return set.toList()
+        return set.sorted()
     }
 
     /**
