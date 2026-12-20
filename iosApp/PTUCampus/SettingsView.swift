@@ -107,10 +107,28 @@ struct SettingsView: View {
                     Text("1.6.2 · iOS MVP")
                         .foregroundColor(.secondary)
                 }
-                Text("原生 SwiftUI 客户端，课程周次规则、课表 JSON/CSV 解析、倒计时文案和 Code128 编码由 Kotlin Multiplatform 共享层提供。")
+                Text("原生 SwiftUI 客户端，课程周次、课表解析、倒计时、Code128、SM2/SM3 与教务/学习通/图书馆/快递等协议解析由 Kotlin Multiplatform 共享层提供，与 Android 版同一份逻辑。")
                     .font(.footnote)
                     .foregroundColor(.secondary)
-                Text("首版范围：本地课表、作业与考试待办、手动快递取件码、本地备份与提醒。暂不支持学习通/教务在线登录同步、自动查寝、NFC、校园网自动认证、桌面小组件、应用内更新等 Android 专有能力。")
+                Text("在线服务：教务系统（成绩 / 考试 / 课表）、学习通（作业 / 考试）、今日校园（待办 / 手动签到）、图书馆、完美校园（余额 / 水电）、快递查询、空教室、校园网认证。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+
+            Section("与 Android 版的能力差异") {
+                Text("以下能力 iOS 版不提供，也不计划后续补上：")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                Text("· 自动查寝后台：iOS 不允许长驻后台定时提交，只提供待办列表、App 内手动签到与到点提醒。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                Text("· 桌面小组件：Android AppWidget 在 iOS 没有等价物，首页聚合卡片替代。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                Text("· 身份码 / 付款码：Android 靠无障碍服务读取其它 App 界面，iOS 无此 API，也不做跨 App 采集。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                Text("另外暂未实现：NFC 与相机扫码、应用内自更新。")
                     .font(.footnote)
                     .foregroundColor(.secondary)
             }

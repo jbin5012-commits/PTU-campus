@@ -327,6 +327,66 @@ final class AppStore: ObservableObject {
         data.parcels.removeAll { $0.id == id }
     }
 
+    // MARK: - 学习通同步结果
+
+    /// 把学习通同步结果合并进本地数据。
+    ///
+    /// 与 Android `runSync` 同口径：
+    ///  - 只替换 `source == "学习通"` 且 id 以 cx / cxe 开头的同步条目，手动记录不动；
+    ///  - 作业按「科目|标题」、考试按「名称|日期|开始」去重，重复同步不会堆积。
+    func mergeChaoxing(_ outcome: ChaoxingSyncOutcome) -> String {
+        let incomingAssignments = outcome.assignments.map { item in
+            Assignment(
+                id: item.id, subject: item.subject, title: item.title, dueAt: item.dueAt,
+                source: "学习通", submitted: item.submitted
+            )
+        }
+        let keptAssignments = data.assignments.filter { !($0.source == "学习通" && $0.id.hasPrefix("cx")) }
+        let mergedAssignments = AppStore.dedupe(incomingAssignments + keptAssignments) {
+            "\($0.subject)|\($0.title)"
+        }
+
+        let incomingExams = outcome.exams.map { item in
+            Exam(
+                id: item.id, name: item.name,
+                date: Fmt.dayString(item.startDate),
+                start: Fmt.clockString(item.startDate),
+                end: Fmt.clockString(item.endDate),
+                room: item.room, method: "超星考试", source: "学习通"
+            )
+        }
+        let mergedExams = AppStore.dedupe((data.exams.filter { !$0.id.hasPrefix("cxe") } + incomingExams)) {
+            "\($0.name)|\($0.date)|\($0.start)"
+        }
+
+        data.assignments = mergedAssignments
+        data.exams = mergedExams
+        // 同步进来的截止时间可能变了，重新排一次提醒（同 id 覆盖，不会重复弹）。
+        for assignment in mergedAssignments where !assignment.submitted && assignment.dueAt > 0 {
+            scheduleAssignment(assignment)
+        }
+        for exam in incomingExams { scheduleExam(exam) }
+
+        let pending = incomingAssignments.filter { !$0.submitted }.count
+        return "学习通：\(outcome.courses.count) 门课程 · 待做 \(pending) 项 / 已交 \(incomingAssignments.count - pending) 项"
+    }
+
+    /// 退出学习通：移除同步进来的条目，手动记录保留。
+    func clearChaoxingData() {
+        data.assignments.removeAll { $0.source == "学习通" && $0.id.hasPrefix("cx") }
+        data.exams.removeAll { $0.id.hasPrefix("cxe") }
+    }
+
+    /// 保持首次出现顺序的去重。
+    private static func dedupe<T>(_ items: [T], key: (T) -> String) -> [T] {
+        var seen = Set<String>()
+        var out: [T] = []
+        for item in items where seen.insert(key(item)).inserted {
+            out.append(item)
+        }
+        return out
+    }
+
     // MARK: - Backup / restore
 
     func exportBackup() -> String {

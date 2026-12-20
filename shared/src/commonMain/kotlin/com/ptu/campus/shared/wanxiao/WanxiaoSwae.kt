@@ -130,7 +130,7 @@ object WanxiaoSwae {
     }
 
     fun percentEncode(text: String): String {
-        val bytes = text.toByteArray(Charsets.UTF_8)
+        val bytes = text.encodeToByteArray()
         val sb = StringBuilder(bytes.size * 3)
         for (b in bytes) {
             val v = b.toInt() and 0xFF

@@ -78,31 +78,31 @@ object WanxiaoCrypto {
     /** AES-128-ECB/PKCS7 加密，返回 Base64。密钥取 UTF-8 前 16 字节（与 Java SecretKeySpec("AES") 行为一致）。 */
     fun aesEncrypt(plain: String, key: String): String {
         val keyBytes = normalizeKey(key, 16)
-        return base64Encode(Aes128.ecbEncrypt(pkcs7Pad(plain.toByteArray(Charsets.UTF_8), 16), keyBytes))
+        return base64Encode(Aes128.ecbEncrypt(pkcs7Pad(plain.encodeToByteArray(), 16), keyBytes))
     }
 
     /** AES-128-ECB/PKCS7 解密，入参为 Base64。 */
     fun aesDecrypt(cipherBase64: String, key: String): String {
         val keyBytes = normalizeKey(key, 16)
         val raw = Aes128.ecbDecrypt(base64Decode(cipherBase64), keyBytes)
-        return String(pkcs7Unpad(raw, 16), Charsets.UTF_8)
+        return pkcs7Unpad(raw, 16).decodeToString()
     }
 
     /** 3DES(EDE)/CBC/PKCS5 加密，返回 Base64。密钥 24 字节 ASCII，IV 8 字节 ASCII。 */
     fun desEdeEncrypt(plain: String, key: String, iv: String): String {
         val keyBytes = normalizeKey(key, 24)
-        return base64Encode(desEdeCbc(pkcs7Pad(plain.toByteArray(Charsets.UTF_8), 8), keyBytes, normalizeKey(iv, 8), true))
+        return base64Encode(desEdeCbc(pkcs7Pad(plain.encodeToByteArray(), 8), keyBytes, normalizeKey(iv, 8), true))
     }
 
     /** 3DES(EDE)/CBC/PKCS5 解密，入参为 Base64。 */
     fun desEdeDecrypt(cipherBase64: String, key: String, iv: String): String {
         val keyBytes = normalizeKey(key, 24)
         val raw = desEdeCbc(base64Decode(cipherBase64), keyBytes, normalizeKey(iv, 8), false)
-        return String(pkcs7Unpad(raw, 8), Charsets.UTF_8)
+        return pkcs7Unpad(raw, 8).decodeToString()
     }
 
     private fun normalizeKey(key: String, size: Int): ByteArray {
-        val raw = key.toByteArray(Charsets.UTF_8)
+        val raw = key.encodeToByteArray()
         require(raw.size >= size) { "密钥长度不足 $size 字节" }
         return if (raw.size == size) raw else raw.copyOf(size)
     }

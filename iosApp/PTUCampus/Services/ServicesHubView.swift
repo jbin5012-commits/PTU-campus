@@ -6,6 +6,7 @@ import SwiftUI
 enum ServiceDestination: String, CaseIterable, Identifiable {
     case jw
     case cpdaily
+    case chaoxing
     case library
     case wanxiao
     case campusNet
@@ -18,6 +19,7 @@ enum ServiceDestination: String, CaseIterable, Identifiable {
         switch self {
         case .jw: return "教务系统"
         case .cpdaily: return "今日校园"
+        case .chaoxing: return "学习通"
         case .library: return "图书馆"
         case .wanxiao: return "完美校园"
         case .campusNet: return "校园网"
@@ -30,6 +32,7 @@ enum ServiceDestination: String, CaseIterable, Identifiable {
         switch self {
         case .jw: return "成绩 · 考试 · 课表导入"
         case .cpdaily: return "待办 · 签到"
+        case .chaoxing: return "作业 · 考试"
         case .library: return "借阅 · 检索"
         case .wanxiao: return "余额 · 网费 · 能量"
         case .campusNet: return "Portal 认证"
@@ -42,6 +45,7 @@ enum ServiceDestination: String, CaseIterable, Identifiable {
         switch self {
         case .jw: return "graduationcap.fill"
         case .cpdaily: return "checkmark.shield.fill"
+        case .chaoxing: return "book.closed.fill"
         case .library: return "books.vertical.fill"
         case .wanxiao: return "creditcard.fill"
         case .campusNet: return "wifi"
@@ -54,6 +58,7 @@ enum ServiceDestination: String, CaseIterable, Identifiable {
         switch self {
         case .jw: return .ptuBlue
         case .cpdaily: return .ptuGreen
+        case .chaoxing: return .ptuSky
         case .library: return .ptuPurple
         case .wanxiao: return .ptuOrange
         case .campusNet: return .ptuSky
@@ -73,6 +78,7 @@ enum ServiceDestination: String, CaseIterable, Identifiable {
         // instead of a silently empty tab.
         case .jw: return JwService.self != nil
         case .cpdaily: return CpdailyService.self != nil
+        case .chaoxing: return ChaoxingService.self != nil
         case .library: return LibraryService.self != nil
         case .wanxiao: return WanxiaoService.self != nil
         case .campusNet: return CampusNetService.self != nil
@@ -85,14 +91,19 @@ enum ServiceDestination: String, CaseIterable, Identifiable {
     /// hub only has to build the destination itself.
     /// - Parameter timetableSink: lets 教务 write the fetched timetable into the
     ///   local data store; `nil` keeps the sync in-memory only.
+    /// - Parameter studySink: lets 学习通 merge fetched assignments/exams into
+    ///   the 学习 tab; `nil` keeps the sync in-memory only.
     @ViewBuilder
     func destinationView(
-        timetableSink: ((String) -> (added: Int, errors: [String]))? = nil
+        timetableSink: ((String) -> (added: Int, errors: [String]))? = nil,
+        studySink: ChaoxingService.StudySink? = nil,
+        clearStudySink: ChaoxingService.ClearSink? = nil
     ) -> some View {
         switch self {
         case .jw:
             JwView(timetableSink: timetableSink)
         case .cpdaily: CpdailyView()
+        case .chaoxing: ChaoxingView(studySink: studySink, clearSink: clearStudySink)
         case .library: LibraryView()
         case .wanxiao: WanxiaoView()
         case .campusNet: CampusNetView()
@@ -118,6 +129,16 @@ struct ServicesHubView: View {
         }
     }
 
+    /// Bridge from the 学习通 module to the shared store, so a successful sync
+    /// shows up on the 学习 tab with reminders.
+    private var studySink: ChaoxingService.StudySink {
+        { outcome in store.mergeChaoxing(outcome) }
+    }
+
+    private var clearStudySink: ChaoxingService.ClearSink {
+        { store.clearChaoxingData() }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -132,7 +153,11 @@ struct ServicesHubView: View {
                     ForEach(ServiceDestination.allCases) { item in
                         if item.isAvailable {
                             NavigationLink {
-                                item.destinationView(timetableSink: timetableSink)
+                                item.destinationView(
+                                    timetableSink: timetableSink,
+                                    studySink: studySink,
+                                    clearStudySink: clearStudySink
+                                )
                                     .navigationTitle(item.title)
                                     .navigationBarTitleDisplayMode(.inline)
                             } label: {

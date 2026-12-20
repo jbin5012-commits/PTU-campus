@@ -2,7 +2,7 @@
 
 这是 PTU Campus 的 **原生 iOS 新客户端**：使用 SwiftUI 编写界面，通过 Kotlin Multiplatform（KMP）的 `Shared` 静态 framework 复用少量纯 Kotlin 规则。它**不是** Android APK 的包装或转换产物，也不复用 Android 的 Compose / Service / WebView 页面。
 
-> **状态（2026-12-19）**：原生 SwiftUI MVP 源码、工程配置、资源与文档已落盘。Windows 主机上已通过共享模块的 Android/JVM 单测（`shared` 7 个 commonTest）、Android 回归（`:app:testDebugUnitTest`，330 项）及 `:app:assembleDebug` / `:shared:assembleDebug` 打包；还做了 YAML/plist/Asset Catalog 检查与 11 个 Swift 文件的 tree-sitter 语法解析（0 error 节点，非类型检查）。**没有在 macOS 上实际运行过 `xcodegen generate`、Xcode 构建、Kotlin/Native 编译或模拟器/真机运行，Swift 源码也未经 Swift 编译器验证**。首版功能覆盖少于 Android v1.6.2，详见 [迁移矩阵](../docs/ios-porting-matrix.md)。请不要把本文当作“iOS 已编译通过”的说明。
+> **状态（2026-12-20）**：原生 SwiftUI 客户端源码已覆盖 Android v1.6.2 的在线服务模块：教务系统（SM2 登录 / 成绩 / 考试 / 课表导入）、学习通（登录 / 课程作业 / 考试）、今日校园（待办 / 手动签到）、图书馆、完美校园（余额 / 水电）、快递查询、空教室、校园网 Portal 认证。共享层 `:shared:testDebugUnitTest` **249 项**、Android 回归 `:app:testDebugUnitTest` **340 项**均通过，`:app:assembleDebug` 打包成功。**仍未在 macOS 上运行 `xcodegen generate`、Xcode 构建、Kotlin/Native 编译或模拟器/真机，Swift 源码未经编译器类型检查**。逐模块差异与不迁能力见 [迁移矩阵](../docs/ios-porting-matrix.md)；请不要把本文当作"iOS 已编译通过"的说明。
 
 ## 快速开始（需要 macOS）
 
@@ -46,6 +46,15 @@ iosApp/
     ├── Models.swift               # 课程/任务/包裹模型 Codable 映射
     ├── Theme.swift                # 颜色与节次时间表
     ├── NotificationManager.swift  # 本地通知授权与调度
+    ├── Services/ServicesHubView.swift  # 校园服务入口（路由 + 可用性）
+    ├── Features/Jw/               # 教务：SM2 登录、成绩 / 考试 / 课表
+    ├── Features/Chaoxing/         # 学习通：登录、作业 / 考试同步
+    ├── Features/Cpdaily/          # 今日校园：待办、手动签到
+    ├── Features/Library/          # 图书馆：登录、借阅、检索
+    ├── Features/Wanxiao/          # 完美校园：余额、水电
+    ├── Features/CampusNet/        # 校园网 Portal 认证
+    ├── Features/Parcels/          # 快递查询、取件码
+    ├── Features/Classroom/        # 空教室
     ├── Info.plist                 # 显示名 PTU Campus、Bundle 变量、仅竖屏等
     └── Assets.xcassets/           # AppIcon（1024，取自仓库 dist）与 AccentColor
 ```
@@ -71,9 +80,10 @@ iosApp/
 
 `Info.plist` 没有配置 ATS 放行、相机/相册/定位用途说明或签名 entitlements；首版只用纯文本剪贴板（`UIPasteboard`）、本地通知（`UserNotifications`）和本地文件/`UserDefaults`，这些不需要额外 plist 权限说明。以后新增相机、相册、NFC 等功能时再按最小必要补 `NSCameraUsageDescription` 等 key。
 
-## 已知限制（首版）
+## 已知限制
 
-- 已实现的是本地 MVP：课表与周次、作业/考试/待办、手动包裹/取件码与 Code128、本地备份/恢复（可导入 Android AppData 备份的基础数据）、本地通知；不是 Android v1.6.2 的全量对等实现。
-- 无账号登录、无同步；无自动查寝、无 NFC、无无障碍采集、无桌面小组件、无校园网自动认证、无相机扫码等 Android 专属能力。
-- 不直接复用 Android APK；`shared/` 目前只包含少量纯 Kotlin 规则，不是完整业务层。
-- 实际的 iOS 功能清单、与 Android 的逐模块差异及后续 M1/M2/M3 建议见 [docs/ios-porting-matrix.md](../docs/ios-porting-matrix.md)。
+- 已实现：本地课表与周次、作业/考试/待办、包裹与取件码、备份/恢复、本地通知，以及上面八个在线服务模块（凭证存 Keychain，Cookie 存本机）。
+- **明确不支持**：自动查寝后台（iOS 不允许长驻后台定时提交，只做待办 + 手动签到 + 提醒）、AppWidget 桌面小组件（无 iOS 等价物）、无障碍采集（身份码 / 付款码 / 跨 App 界面读取）。原因与替代方案见迁移矩阵和 App「设置 → 与 Android 版的能力差异」。
+- 暂未实现：NFC 与相机扫码、通知深链、应用内自更新、多主题 / 自定义字体。
+- 不直接复用 Android APK；`shared/` 是纯 Kotlin 协议 / 规则层，网络、凭证、通知、UI 各平台自写。
+- 逐模块差异与后续 M1/M2/M3 建议见 [docs/ios-porting-matrix.md](../docs/ios-porting-matrix.md)。
