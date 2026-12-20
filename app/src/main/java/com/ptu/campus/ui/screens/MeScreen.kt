@@ -334,7 +334,9 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
                     PtuListRow(
                         title = "界面字体",
-                        subtitle = "当前：${FontCatalog.displayName(data.fontStyle)} · 内置开源中文字体与系统字体",
+                        subtitle = "当前：${FontCatalog.displayName(data.fontStyle, data.userFonts)} · " +
+                            if (data.userFonts.isEmpty()) "系统字体 / 可自行导入"
+                            else "已导入 ${data.userFonts.size} 款",
                         leadingIcon = Icons.Outlined.FontDownload,
                         onClick = { onOpen(Route.FontPicker) },
                     )

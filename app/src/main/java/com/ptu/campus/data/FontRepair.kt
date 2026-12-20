@@ -51,13 +51,16 @@ object FontRepair {
     }
 
     /** 廉价健康检查：文件存在、非空、文件头是可识别的 sfnt 包装。 */
-    fun looksHealthy(ctx: Context, font: UserFont): Boolean = try {
-        val f = UserFonts.fileFor(ctx, font) ?: return false
-        if (!f.isFile || f.length() <= 64L) return false
-        val header = ByteArray(8)
-        val n = f.inputStream().use { it.read(header) }
-        FontImportRules.sniffFormat(header, n) == "ttf" || FontImportRules.sniffFormat(header, n) == "otf"
-    } catch (t: Throwable) {
-        false
+    fun looksHealthy(ctx: Context, font: UserFont): Boolean {
+        return try {
+            val f = UserFonts.fileFor(ctx, font) ?: return false
+            if (!f.isFile || f.length() <= 64L) return false
+            val header = ByteArray(8)
+            val n = f.inputStream().use { it.read(header) }
+            val sniffed = FontImportRules.sniffFormat(header, n)
+            sniffed == "ttf" || sniffed == "otf"
+        } catch (t: Throwable) {
+            false
+        }
     }
 }

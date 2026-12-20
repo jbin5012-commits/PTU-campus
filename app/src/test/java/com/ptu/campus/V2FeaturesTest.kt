@@ -5,6 +5,7 @@ import com.ptu.campus.data.Assignment
 import com.ptu.campus.data.Codec
 import com.ptu.campus.data.Course
 import com.ptu.campus.data.Exam
+import com.ptu.campus.data.FontStyle
 import com.ptu.campus.ui.FontCatalog
 import com.ptu.campus.util.ExternalTodoImporter
 import com.ptu.campus.util.TimeUtils
@@ -50,7 +51,8 @@ class V2FeaturesTest {
         assertTrue(c.activeInWeek(3)); assertFalse(c.activeInWeek(4)); assertTrue(c.activeInWeek(5)); assertFalse(c.activeInWeek(6))
         assertEquals("第3、5、9周", c.weeksLabel())
         assertEquals("学习通", back.exams.single().source)
-        assertEquals("kuaile", back.fontStyle)
+        // v1.7.0 起随包字体已移除，旧 id 必须在读盘时回退到默认字体
+        assertEquals("default", back.fontStyle)
         assertNotNull(Codec.fromJson(Codec.toJson(AppData())).fontStyle)
         assertEquals("default", AppData().fontStyle)
     }
@@ -314,14 +316,17 @@ class V2FeaturesTest {
     // ---------- 字体 ----------
 
     @Test
-    fun fontCatalogHasTenUniqueChoicesAndSystemDefaultFallback() {
-        assertEquals(10, FontCatalog.options.size)
-        assertEquals(10, FontCatalog.options.map { it.id }.toSet().size)
+    fun fontCatalogKeepsOnlySystemFamiliesAndFallsBackSafely() {
+        // 随包字体全部移除后只剩系统族，且默认字体排第一
+        assertEquals(4, FontCatalog.options.size)
+        assertEquals(4, FontCatalog.options.map { it.id }.toSet().size)
         assertEquals(FontCatalog.DEFAULT, FontCatalog.options.first().id)
-        assertEquals("kuaile", FontCatalog.normalize("kuaile"))
+        // 旧内置字体 id 与未知 id 都回退默认
+        FontStyle.LEGACY_BUNDLED.forEach { assertEquals(FontCatalog.DEFAULT, FontCatalog.normalize(it)) }
         assertEquals(FontCatalog.DEFAULT, FontCatalog.normalize("not-a-font"))
-        assertEquals(setOf("xiaowei", "kuaile", "mashan", "longcang", "maocao", "zhimang"), FontCatalog.bundledResIds.keys)
-        assertEquals("快乐体", FontCatalog.displayName("kuaile"))
+        assertEquals(FontCatalog.DEFAULT, FontCatalog.normalize(""))
+        assertEquals("sans", FontCatalog.normalize("sans"))
+        assertEquals("默认（iOS 风格）", FontCatalog.displayName("kuaile"))
         assertNotNull(FontCatalog.familyFor("default"))
     }
 }

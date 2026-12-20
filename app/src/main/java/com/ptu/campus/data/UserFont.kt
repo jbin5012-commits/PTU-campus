@@ -26,8 +26,8 @@ data class UserFont(
 
     /** 例如 `748 KB`。 */
     fun sizeLabel(): String = when {
-        sizeBytes >= 1024L * 1024L -> String.format("%.1f MB", sizeBytes / 1048576.0)
-        sizeBytes >= 1024L -> String.format("%d KB", sizeBytes / 1024L)
+        sizeBytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", sizeBytes / 1048576.0)
+        sizeBytes >= 1024L -> String.format(java.util.Locale.US, "%d KB", sizeBytes / 1024L)
         else -> "$sizeBytes B"
     }
 }

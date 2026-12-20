@@ -124,7 +124,7 @@ object FontImporter {
         val input = runCatching { ctx.contentResolver.openInputStream(uri) }.getOrNull()
             ?: throw Reject("无法读取所选文件，请重新选择")
         var total = 0L
-        var nextReport = PROGRESS_STEP
+        var nextReport = PROGRESS_STEP.toLong()
         input.use { ins ->
             tmp.outputStream().use { out ->
                 val buf = ByteArray(COPY_BUFFER)

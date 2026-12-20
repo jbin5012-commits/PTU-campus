@@ -1,4 +1,4 @@
-﻿package com.ptu.campus
+package com.ptu.campus
 
 import android.app.Application
 import androidx.compose.runtime.getValue
@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import com.ptu.campus.data.Assignment
 import com.ptu.campus.data.Course
 import com.ptu.campus.data.Exam
+import com.ptu.campus.data.FontRepair
 import com.ptu.campus.data.HotWaterInfo
 import com.ptu.campus.data.IdentityInfo
 import com.ptu.campus.data.NetConfig
@@ -28,6 +29,9 @@ class PtuApp : Application() {
     override fun onCreate() {
         super.onCreate()
         repository = Repository(this)
+        // 字体自检：升级后残留的旧内置字体 id、已被删除或损坏的用户字体，都在 UI 首次读取数据前
+        // 安全回退到默认字体；只做文件存在 + 文件头检查（不解析字体），不会拖慢冷启动。
+        runCatching { FontRepair.run(this, repository) }
         // 崩溃日志收集：任何未捕获异常都落盘，用户可随时在「我的 → 诊断」复制反馈
         CrashLog.install(
             this,

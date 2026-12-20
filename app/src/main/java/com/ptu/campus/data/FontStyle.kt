@@ -46,7 +46,8 @@ object FontStyle {
      * 带 `user:` 前缀的 id 原样保留（文件是否还在由 [normalize] 的 fonts 重载与 ui 层检查）。
      */
     fun normalize(id: String?): String {
-        val v = id?.trim().orEmpty()
+        // 系统族与用户字体 id 都是小写，历史数据里的大小写差异统一收敛，避免误判成未知 id。
+        val v = id?.trim()?.lowercase().orEmpty()
         return when {
             v.isEmpty() -> DEFAULT
             v in SYSTEM -> v
