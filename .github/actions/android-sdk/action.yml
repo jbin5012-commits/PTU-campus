@@ -1,6 +1,17 @@
 name: Configure Android SDK
 description: Export a usable ANDROID_HOME/ANDROID_SDK_ROOT for Gradle and warn when none is found.
 
+inputs:
+  accept-licenses:
+    description: >-
+      Answer y to every pending sdkmanager licence when the SDK is installed by
+      this action. Leave it off when the SDK is already provisioned and only
+      needs exporting; also leave it off when android-actions/setup-android runs
+      first, because v3 already accepts the licences and a second run trips over
+      its own 'Failed to find package tools'.
+    required: false
+    default: 'false'
+
 runs:
   using: composite
   steps:
@@ -21,6 +32,34 @@ runs:
             fi
           done
         fi
+
+        # Install only when there is nothing to export. The android-test module
+        # needs platform android-35 and build-tools 36.0.0 by name.
+        if [ -z "$sdk" ]; then
+          echo "No Android SDK found; installing cmdline-tools into $RUNNER_TEMP/android-sdk"
+          mkdir -p "$RUNNER_TEMP/android-sdk/cmdline-tools"
+          url="https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" "$url"
+          unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$RUNNER_TEMP/cmdline-tools-unzipped"
+          mv "$RUNNER_TEMP/cmdline-tools-unzipped/cmdline-tools" "$RUNNER_TEMP/android-sdk/cmdline-tools/latest"
+          rm -rf "$RUNNER_TEMP/cmdline-tools-unzipped" "$RUNNER_TEMP/cmdline-tools.zip"
+          sdk="$RUNNER_TEMP/android-sdk"
+          export ANDROID_HOME="$sdk"
+          export ANDROID_SDK_ROOT="$sdk"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-35" "build-tools;36.0.0" >/dev/null
+        elif [ "${{ inputs.accept-licenses }}" = 'true' ]; then
+          # Pre-existing SDK, licences not yet accepted.
+          sdkman=""
+          for f in "$sdk"/cmdline-tools/*/bin/sdkmanager "$sdk"/tools/bin/sdkmanager; do
+            if [ -x "$f" ]; then sdkman="$f"; break; fi
+          done
+          if [ -n "$sdkman" ]; then
+            yes | "$sdkman" --licenses >/dev/null 2>&1 || true
+          fi
+        fi
+
         if [ -z "$sdk" ]; then
           # Do not abort: let Gradle report its own, more specific error.
           echo "::warning title=Android SDK not found::No Android SDK directory found; Gradle tasks that configure the Android target will fail."

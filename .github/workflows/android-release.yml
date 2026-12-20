@@ -74,14 +74,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Setup Android SDK
-        # The local action just exports ANDROID_HOME for an SDK the runner image
-        # already has. A fresh ubuntu-latest image ships neither the SDK nor
-        # ./gradlew, so install it first and export the real path afterwards.
-        uses: android-actions/setup-android@v3
-      - uses: gradle/actions/setup-gradle@v4
       - name: Configure Android SDK
+        # Installs cmdline-tools when the image has no SDK, otherwise exports the
+        # one it found. Do not stack android-actions/setup-android on top: v3
+        # re-runs `sdkmanager tools` and fails with "Failed to find package
+        # 'tools'" on an already provisioned image.
         uses: ./.github/actions/android-sdk
+        with:
+          accept-licenses: 'true'
+      - uses: gradle/actions/setup-gradle@v4
       - name: Point Gradle at the SDK
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
@@ -131,12 +132,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Setup Android SDK
-        # See the test job: install the SDK, then let the local action export it.
-        uses: android-actions/setup-android@v3
-      - uses: gradle/actions/setup-gradle@v4
       - name: Configure Android SDK
+        # See the test job. This one also exports apksigner for the signing check.
         uses: ./.github/actions/android-sdk
+        with:
+          accept-licenses: 'true'
+      - uses: gradle/actions/setup-gradle@v4
       - name: Point Gradle at the SDK
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
