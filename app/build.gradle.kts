@@ -32,8 +32,10 @@ android {
         targetSdk = 35
         // CI 用运行编号递增，保证每次发布都能升级安装。
         // 1.6.1 的 GitHub Actions 正式包是 123（100 + run_number），本地默认值需高于它才能覆盖升级。
-        versionCode = (providers.gradleProperty("versionCode").orNull ?: "126").toInt()
-        versionName = providers.gradleProperty("versionName").orNull ?: "1.6.4"
+        // 已发布的 v1.6.4 由 Actions 以 100 + run_number 构建（v1.6.2 为 125，v1.6.4 为 127），
+        // 本地默认值取 129，保证任何本地正式包都能覆盖已发布的 v1.6.4。
+        versionCode = (providers.gradleProperty("versionCode").orNull ?: "129").toInt()
+        versionName = providers.gradleProperty("versionName").orNull ?: "1.7.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -50,7 +52,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8：代码压缩 + 资源压缩（字体瘦身带来的收益单独计量，这里只算 R8 的增益）。
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             // 发布包只走正式签名；没有 keystore 时仍可用 debug 与 release 构建，但 assembleRelease 会明确失败。
             signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else null
         }
@@ -71,6 +79,10 @@ android {
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // BouncyCastle 只用了 SM2 轻量 API：后量子算法（pqc）与证书路径审查（x509）
+        // 的 .properties 资源合计约 1.3 MB，运行期永远不会被读取，直接从包里排除。
+        resources.excludes += "/org/bouncycastle/pqc/**"
+        resources.excludes += "/org/bouncycastle/x509/**"
     }
 }
 
