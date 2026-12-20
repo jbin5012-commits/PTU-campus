@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ 的系统备份与设备迁移规则（android:dataExtractionRules）。
+
+  与 backup_rules.xml 同一口径：整库排除。
+  账号、密码密文、Cookie/Token、取件码、学号姓名、宿舍房间、一卡通卡号与 NFC 卡信息
+  一律不进云备份、不进换机迁移；普通数据想迁移请用应用内导出（导入时自动校验并脱敏）。
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>

@@ -87,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.BuildConfig
+import com.ptu.campus.data.Backup
 import com.ptu.campus.reminder.ChangeAlerts
 import com.ptu.campus.reminder.ChangeKind
 import com.ptu.campus.sync.RealtimeState
@@ -175,6 +176,8 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
     var wallpaperExpanded by rememberSaveable { mutableStateOf(false) }
     var campusReminderExpanded by rememberSaveable { mutableStateOf(false) }
     var dataStorageExpanded by rememberSaveable { mutableStateOf(false) }
+    // 恢复备份前先确认：备份会整体替换课表/成绩/外观设置，且不含登录态。
+    var pendingRestoreText by remember { mutableStateOf<String?>(null) }
 
     val kdLoggedIn = remember(vm.syncStamp, accountTick) { vm.kdLoggedIn() }
     val crashCount = remember(crashTick) { vm.crashLogCount() }
@@ -192,11 +195,7 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             val text = runCatching {
                 ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
             }.getOrNull()
-            when {
-                text.isNullOrBlank() -> vm.note("备份文件为空或无法读取")
-                vm.importBackup(text) -> vm.note("备份已从文件恢复")
-                else -> vm.note("文件内容不是有效的备份 JSON，原数据未改动")
-            }
+            if (text.isNullOrBlank()) vm.note("备份文件为空或无法读取") else pendingRestoreText = text
         }
     }
     val pickAvatar = rememberImagePicker { uri ->
@@ -416,11 +415,7 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                     onRestoreClipboard = {
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
-                        when {
-                            text.isEmpty() -> vm.note("剪贴板为空，请先复制备份 JSON")
-                            vm.importBackup(text) -> vm.note("备份已恢复")
-                            else -> vm.note("剪贴板内容不是有效的备份 JSON，原数据未改动")
-                        }
+                        if (text.isEmpty()) vm.note("剪贴板为空，请先复制备份 JSON") else pendingRestoreText = text
                     },
                     onClearGrades = { showClearGrades = true },
                     onViewCrashLog = { showCrashLog = true },
@@ -564,6 +559,28 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
             dismissButton = {
                 TextButton(onClick = { showReset = false }, modifier = Modifier.heightIn(min = t.spacing.touch)) {
                     Text("取消", color = p.textDim)
+                }
+            },
+        )
+    }
+
+    if (pendingRestoreText != null) {
+        PtuDialog(
+            onDismissRequest = { pendingRestoreText = null },
+            title = "用备份替换当前数据？",
+            text = "备份会整体替换课表、考试、作业、成绩与外观设置，当前数据不会保留。" +
+                "备份里不含账号、密码与 Cookie，恢复后需要重新登录各模块；" +
+                "用户导入的字体文件不在备份内，缺失时自动回退默认字体。",
+            confirmLabel = "覆盖并恢复",
+            onConfirm = {
+                val text = pendingRestoreText.orEmpty()
+                pendingRestoreText = null
+                when (val r = vm.importBackup(text)) {
+                    is Backup.Import.Ok -> {
+                        accountTick++
+                        vm.note("备份已恢复：${r.data.courses.size} 门课程 / ${r.data.exams.size} 场考试，请重新登录各模块")
+                    }
+                    is Backup.Import.Failed -> vm.note("恢复失败：${r.reason}（原数据未改动）")
                 }
             },
         )

@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.ptu.campus.data.AppData
 import com.ptu.campus.data.Assignment
+import com.ptu.campus.data.Backup
 import com.ptu.campus.data.Codec
 import com.ptu.campus.data.Course
 import com.ptu.campus.data.Crypto
@@ -1622,19 +1623,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 导出当前全部本地数据（JSON，与磁盘格式一致，含加密后的校园网密码）。 */
-    fun exportBackup(): String = Codec.toJson(data)
+    /** 导出当前普通数据（已脱敏：不含账号、密码密文、Token、取件码、学号宿舍与设备编码）。 */
+    fun exportBackup(): String = Backup.exportText(data)
 
-    /** 从 JSON 备份恢复；格式不合法或解析异常返回 false，原数据保持不变。 */
-    fun importBackup(text: String): Boolean {
-        val parsed = runCatching { Codec.fromJson(text.trim()) }.getOrNull() ?: return false
-        data = parsed
-        dataRevision++
-        repo.save(parsed)
-        refreshWidgetsAsync()
-        runCatching { CampusNetService.sync(getApplication(), parsed.net) }
-        rescheduleReminders()
-        return true
+    /**
+     * 从 JSON 备份恢复。返回结构化的成功/失败原因，失败时原数据一定保持不变。
+     *
+     * 恢复后的一致性处理：
+     *  - 凭据与登录态在 [Backup] 里已被清掉，因此不会带回旧账号或失效 Cookie；
+     *  - 同步健康记录、变化提醒基线、提醒队列全部重建，避免「上一次的失败状态」和重复提醒；
+     *  - 字体自检跑一遍，备份里存在但文件已丢失的用户字体自动回退默认字体。
+     */
+    fun importBackup(text: String): Backup.Import {
+        val result = runCatching { Backup.parse(text) }
+            .getOrElse { Backup.Import.Failed(it.message ?: "备份解析失败") }
+        val parsed = (result as? Backup.Import.Ok)?.data ?: return result
+        val ctx = getApplication<Application>()
+        runCatching {
+            data = parsed
+            dataRevision++
+            repo.save(parsed)
+            refreshWidgetsAsync()
+            com.ptu.campus.sync.SyncHealth.clear(ctx)
+            com.ptu.campus.reminder.ChangeAlerts.resetBaseline(ctx)
+            com.ptu.campus.data.FontRepair.run(ctx, repo)
+            data = repo.load()
+            dataRevision++
+            runCatching { CampusNetService.stop(getApplication()) }
+            rescheduleReminders()
+        }.onFailure {
+            // 备份已在写入前完成校验；这里只可能是副作用失败，数据本身已经落盘。
+            return Backup.Import.Failed("备份已写入，但恢复后续步骤失败：${it.message ?: it.javaClass.simpleName}")
+        }
+        return Backup.Import.Ok(data)
     }
 
     /** 清空全部本地数据并回到全新安装状态。 */

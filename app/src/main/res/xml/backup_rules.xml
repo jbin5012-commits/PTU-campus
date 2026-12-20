@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 11 及以下的系统备份规则（android:fullBackupContent）。
+
+  PTU Campus 的本地库是一个整体 JSON（课表 + 设置 + Keystore 加密后的账号密文），
+  在文件粒度上无法把「课表」和「账号密文」分开，因此这里是「整库排除」：
+  系统云备份与换机迁移不会带走任何 App 私有数据，敏感字段无从泄露。
+
+  需要迁移的用户请使用应用内「备份与恢复」：导出为文件、导入前校验、导入即脱敏，
+  账号与登录态永远不会进入备份文件。与之配套的 API 31+ 规则见 data_extraction_rules.xml。
+-->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>
