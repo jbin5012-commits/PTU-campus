@@ -68,6 +68,7 @@ import com.ptu.campus.pickup.PickupLauncher
 import com.ptu.campus.ui.AgreementFullScreen
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.MainTab
+import com.ptu.campus.ui.OnboardingOverlay
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.RemoteDialogs
 import com.ptu.campus.ui.Route
@@ -149,6 +150,8 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
 
     // 打开 App 静默补一次自动同步（距上次超过 15 分钟才跑）
     LaunchedEffect(Unit) { vm.foregroundAutoSync() }
+    // 首次打开（或数据为空时）弹一次新手引导；跳过后不再打扰。
+    LaunchedEffect(Unit) { vm.maybeShowOnboarding() }
 
     LaunchedEffect(externalRoute) {
         if (externalRoute != null) {
@@ -251,6 +254,13 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (vm.showOnboarding) {
+            OnboardingOverlay(
+                data = vm.data,
+                onOpen = ::open,
+                onDismiss = { vm.dismissOnboarding() },
+            )
         }
     }
 }

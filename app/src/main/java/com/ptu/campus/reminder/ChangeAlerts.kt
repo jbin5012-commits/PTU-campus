@@ -123,7 +123,11 @@ object ChangeAlerts {
         return sent
     }
 
+    // Lint 看不到 canNotify() 里的权限检查，这里显式声明：未授权时直接返回，不会调用 notify。
+    @android.annotation.SuppressLint("MissingPermission")
     private fun notifyOne(ctx: Context, e: ChangeEvent): Boolean {
+        // Android 13+ 通知属于运行时权限：没有授权就静默跳过，绝不因为发不出通知而崩溃。
+        if (!canNotify(ctx)) return false
         val launch = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("route", e.route)
@@ -146,8 +150,19 @@ object ChangeAlerts {
         return runCatching {
             NotificationManagerCompat.from(ctx).notify(code, n)
             true
-        }.getOrDefault(false)
+        }.getOrElse { false }
     }
+
+    /** 通知权限是否可用；低版本系统默认可用。 */
+    fun canNotify(ctx: Context): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx, android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        } else {
+            NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        }
+    }.getOrDefault(false)
 
     private fun ensureChannel(nm: NotificationManager) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

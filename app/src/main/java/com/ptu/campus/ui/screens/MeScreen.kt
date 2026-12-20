@@ -434,6 +434,14 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                         onClick = { onOpen(Route.Diagnostics) },
                     )
                 }
+                PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
+                    PtuListRow(
+                        title = "新手引导",
+                        subtitle = "重新查看三步上手说明（登录教务、学习通、生活服务）",
+                        leadingIcon = Icons.Outlined.MenuBook,
+                        onClick = { vm.reopenOnboarding() },
+                    )
+                }
             }
         }
 

@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -83,6 +84,7 @@ import androidx.compose.ui.unit.sp
 import com.ptu.campus.data.AppData
 import com.ptu.campus.data.Course
 import com.ptu.campus.ui.AppViewModel
+import com.ptu.campus.ui.DataScenario
 import com.ptu.campus.ui.EmptyState
 import com.ptu.campus.ui.GlassDivider
 import com.ptu.campus.ui.InfoRow
@@ -93,9 +95,13 @@ import com.ptu.campus.ui.PtuStatusBadge
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.courseColors
+import com.ptu.campus.ui.dataStateCopy
 import com.ptu.campus.ui.pink
 import com.ptu.campus.ui.pinkSoft
 import com.ptu.campus.ui.rememberForegroundMinuteTick
+import com.ptu.campus.ui.scenarioOf
+import com.ptu.campus.sync.SyncHealth
+import com.ptu.campus.sync.SyncModule
 import com.ptu.campus.util.TimeUtils
 import com.ptu.campus.util.TimetableBlock
 import com.ptu.campus.util.TimetableLayout
@@ -124,6 +130,11 @@ fun TimetableScreen(
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     val data = vm.data
+    val ctx = LocalContext.current
+    // 课表为空时要分清「没登录 / 登录过期 / 同步失败 / 确实没有课」，四种处境的下一步完全不同。
+    val emptyScenario = remember(data.jwLoggedIn, vm.syncStamp) {
+        scenarioOf(data.jwLoggedIn, SyncHealth.entry(ctx, SyncModule.JW))
+    }
     val now = rememberForegroundMinuteTick()
     val today = now.toLocalDate()
     val nowTime = now.toLocalTime()
@@ -220,12 +231,23 @@ fun TimetableScreen(
         Spacer(Modifier.height(t.spacing.sm))
 
         if (data.courses.isEmpty()) {
+            val copy = dataStateCopy(
+                scenario = emptyScenario,
+                subject = "教务",
+                emptyTitle = "尚未导入课表",
+                emptyMessage = "从教务系统同步，或使用导出文件、手动录入安排这一周。",
+                emptyAction = "从教务系统同步",
+                error = SyncHealth.entry(ctx, SyncModule.JW)?.lastError,
+            )
             PtuCard(Modifier.fillMaxWidth().padding(horizontal = t.spacing.page), padding = PaddingValues(0.dp)) {
                 EmptyState(
-                    title = "尚未导入课表",
-                    message = "从教务系统同步，或使用导出文件、手动录入安排这一周。",
-                    actionLabel = "从教务系统同步",
-                    onAction = { onOpen(Route.Jw) },
+                    title = copy.title,
+                    message = copy.message,
+                    actionLabel = copy.actionLabel,
+                    onAction = {
+                        // 同步失败先看同步健康中心（那里能重试），登录问题直接去登录页。
+                        if (emptyScenario == DataScenario.SYNC_FAILED) onOpen(Route.SyncHealth) else onOpen(Route.Jw)
+                    },
                     icon = Icons.Outlined.CalendarMonth,
                 )
                 Row(

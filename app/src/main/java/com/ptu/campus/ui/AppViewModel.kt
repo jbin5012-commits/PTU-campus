@@ -125,6 +125,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var fontBusyLabel by mutableStateOf("")
         private set
 
+    /** 新手引导是否正在显示：首次启动自动弹一次，之后只能从「我的」重新打开。 */
+    var showOnboarding by mutableStateOf(false)
+        private set
+
+    /** 首次进入时按本机标记决定是否弹引导；已看过就不打扰。 */
+    fun maybeShowOnboarding() {
+        val ctx = getApplication<Application>()
+        if (!OnboardingState.isDone(ctx)) showOnboarding = true
+    }
+
+    /** 关闭引导并记下「已看过」，跳过后不再自动弹出。 */
+    fun dismissOnboarding() {
+        showOnboarding = false
+        OnboardingState.markDone(getApplication())
+    }
+
+    /** 「我的」里的重新查看入口。 */
+    fun reopenOnboarding() {
+        showOnboarding = true
+    }
+
     /** 最近一次导入成功、等待用户确认的字体（用于解析后预览）。 */
     var fontPreview by mutableStateOf<UserFont?>(null)
         private set
