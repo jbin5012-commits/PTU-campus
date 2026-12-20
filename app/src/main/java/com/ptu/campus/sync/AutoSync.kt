@@ -46,7 +46,7 @@ object AutoSync {
     data class Result(val source: String, val ok: Boolean, val message: String)
 
     /** 立即同步全部已登录数据源。阻塞调用，放后台线程 / JobService。 */
-    fun runAll(ctx: Context, only: String? = null): List<Result> {
+    fun runAll(ctx: Context, only: String? = null, force: Boolean = false): List<Result> {
         val app = ctx.applicationContext
         synchronized(lock) {
             val repo = Repository(app)
@@ -62,11 +62,11 @@ object AutoSync {
             val out = ArrayList<Result>()
             if (tasks.size == 1) {
                 val (key, name, fn) = tasks[0]
-                out.add(observed(app, key, name, fn))
+                out.add(observed(app, key, name, force, fn))
             } else if (tasks.size > 1) {
                 val pool = java.util.concurrent.Executors.newFixedThreadPool(tasks.size) { r -> Thread(r, "ptu-autosync").apply { isDaemon = true } }
                 try {
-                    val futures = tasks.map { (key, name, fn) -> pool.submit(java.util.concurrent.Callable { observed(app, key, name, fn) }) }
+                    val futures = tasks.map { (key, name, fn) -> pool.submit(java.util.concurrent.Callable { observed(app, key, name, force, fn) }) }
                     tasks.forEachIndexed { i, (key, name, _) ->
                         val got = runCatching { futures[i].get(120, java.util.concurrent.TimeUnit.SECONDS) }
                         val r = got.getOrElse { Result(name, false, it.cause?.message ?: it.message ?: it.javaClass.simpleName) }
@@ -86,6 +86,8 @@ object AutoSync {
             runCatching { Widgets.updateAll(app) }
             runCatching { ReminderScheduler.rescheduleAll(app) }
             SyncState.recordRun(app, out)
+            // 数据变化提醒：首次同步只建基线；之后每类变化只通知一次（去重集合持久化在本机）
+            runCatching { com.ptu.campus.reminder.ChangeAlerts.check(app, repo.load()) }
             out.forEach { Log.i(TAG, "${it.source} ok=${it.ok} ${it.message}") }
             return out
         }
@@ -99,7 +101,16 @@ object AutoSync {
      * 记录写入由 [SyncHealth] 用单调 token 裁决，旧任务晚返回时不会把新状态回滚；
      * 任何异常都不会影响同步本身的结果。
      */
-    private fun observed(app: Context, key: String, name: String, fn: () -> Result): Result {
+    private fun observed(app: Context, key: String, name: String, force: Boolean, fn: () -> Result): Result {
+        // 退避期内直接跳过：不写健康记录、不发请求（手动刷新 force=true 跳过该限制）
+        if (!force) {
+            val entry = SyncHealth.entry(app, key)
+            val now = System.currentTimeMillis()
+            if (entry != null && SyncPolicy.shouldSkip(entry.failures, entry.status, entry.lastAttemptAt, now)) {
+                Log.i(TAG, "$key skipped: ${SyncPolicy.backoffHint(entry.failures, entry.lastAttemptAt, now)}")
+                return Result(name, true, "退避中，稍后重试")
+            }
+        }
         val token = SyncHealth.begin(app, key)
         val result = runCatching(fn).getOrElse { Result(name, false, it.message ?: it.javaClass.simpleName) }
         runCatching { SyncHealth.finish(app, key, token, SyncOutcome(result.ok, result.message)) }
@@ -408,7 +419,13 @@ object SyncScheduler {
         val app = ctx.applicationContext
         val js = app.getSystemService(JobScheduler::class.java) ?: return
         if (!isEnabled(app)) return
-        val intervalMs = intervalHours(app) * 3_600_000L
+        // 自适应间隔：用户设置的是基准值，夜间 / 息屏 / 低电量 / 临近截止各自增减，
+        // 同时不超过 JobScheduler 允许的 15 分钟下限。
+        val env = runCatching { SyncEnvironment.current(app) }.getOrDefault(SyncEnvironment(hourOfDay = 12))
+        val minutes = runCatching {
+            SyncPolicy.intervalMinutes(intervalHours(app) * 60, env)
+        }.getOrDefault(intervalHours(app) * 60).coerceIn(15, 24 * 60)
+        val intervalMs = minutes * 60_000L
         val info = JobInfo.Builder(JOB_ID, ComponentName(app, AutoSyncJobService::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setRequiresBatteryNotLow(true)
@@ -463,6 +480,8 @@ class AutoSyncJobService : JobService() {
             } catch (e: Throwable) {
                 Log.w(AutoSync.TAG, "job failed: ${e.message}")
             } finally {
+                // 每次跑完按当时的电量 / 时段 / 截止情况重排下一次，实现自适应间隔
+                runCatching { SyncScheduler.schedule(applicationContext) }
                 jobFinished(params, false)
             }
         }.start()

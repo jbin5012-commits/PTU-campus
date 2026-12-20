@@ -50,6 +50,8 @@ data class SyncHealthEntry(
     val appliedToken: Long = 0L,
     /** 正在进行的尝试序号，0 表示空闲。 */
     val runningToken: Long = 0L,
+    /** 连续失败次数：用于指数退避，成功一次即清零。 */
+    val failures: Int = 0,
 ) {
     val running: Boolean get() = runningToken > 0L
 }
@@ -112,6 +114,12 @@ object SyncHealthPolicy {
             lastSuccessAt = if (status == SyncHealthStatus.OK) maxOf(base.lastSuccessAt, outcome.at) else base.lastSuccessAt,
             lastError = if (status.needsAttention) sanitizeMessage(outcome.message) else "",
             lastErrorAt = if (status.needsAttention) outcome.at else base.lastErrorAt,
+            // 只有真正的失败才累计退避；「未登录，跳过」不算失败，但也不清零
+            failures = when {
+                status == SyncHealthStatus.OK -> 0
+                status.needsAttention -> (base.failures + 1).coerceAtMost(99)
+                else -> base.failures
+            },
             appliedToken = maxOf(base.appliedToken, token),
             runningToken = if (base.runningToken == token) 0L else base.runningToken,
         )
@@ -171,6 +179,7 @@ object SyncHealthCodec {
                 put("lastErrorAt", e.lastErrorAt)
                 put("appliedToken", e.appliedToken)
                 put("runningToken", e.runningToken)
+                put("failures", e.failures)
             })
         }
         return JSONObject().apply {
@@ -198,6 +207,7 @@ object SyncHealthCodec {
                     lastErrorAt = o.optLong("lastErrorAt", 0L),
                     appliedToken = o.optLong("appliedToken", 0L),
                     runningToken = o.optLong("runningToken", 0L),
+                    failures = o.optInt("failures", 0),
                 )
             }.getOrNull()?.let { out[id] = it }
         }
@@ -227,6 +237,10 @@ object SyncHealth {
     )
 
     fun moduleTitle(id: String): String = modules.firstOrNull { it.id == id }?.title ?: id
+
+    /** 单个模块的记录（用于退避判断）。 */
+    fun entry(ctx: Context, moduleId: String): SyncHealthEntry? =
+        synchronized(LOCK) { runCatching { read(ctx).first[moduleId] }.getOrNull() }
 
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -32,6 +32,7 @@ import com.ptu.campus.sync.SyncHealth
 import com.ptu.campus.sync.SyncHealthEntry
 import com.ptu.campus.sync.SyncHealthStatus
 import com.ptu.campus.sync.SyncModule
+import com.ptu.campus.sync.SyncPolicy
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuDialog
@@ -172,6 +173,11 @@ private fun ModuleCard(
             KeyValueLine("最后尝试", timeLabel(entry?.lastAttemptAt ?: 0L), p.textDim)
             if (!entry?.lastError.isNullOrBlank()) {
                 KeyValueLine("失败原因", entry?.lastError.orEmpty(), p.danger)
+            }
+            // 连续失败时说明下次什么时候重试，避免用户以为「再也不会同步了」
+            val failures = entry?.failures ?: 0
+            if (failures > 0 && entry != null) {
+                KeyValueLine("重试计划", SyncPolicy.backoffHint(failures, entry.lastAttemptAt, System.currentTimeMillis()), p.textDim)
             }
             if (!module.autoSync) {
                 KeyValueLine("同步方式", "该模块没有定时同步，只按需手动查询", p.textDim)

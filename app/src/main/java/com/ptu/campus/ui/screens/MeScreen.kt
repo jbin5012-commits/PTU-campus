@@ -87,6 +87,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.BuildConfig
+import com.ptu.campus.reminder.ChangeAlerts
+import com.ptu.campus.reminder.ChangeKind
 import com.ptu.campus.sync.RealtimeState
 import com.ptu.campus.sync.RealtimeSync
 import com.ptu.campus.sync.SyncScheduler
@@ -169,6 +171,7 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
     var showCrashLog by remember { mutableStateOf(false) }
 
     var realtimeExpanded by rememberSaveable { mutableStateOf(false) }
+    var changeAlertExpanded by rememberSaveable { mutableStateOf(false) }
     var wallpaperExpanded by rememberSaveable { mutableStateOf(false) }
     var campusReminderExpanded by rememberSaveable { mutableStateOf(false) }
     var dataStorageExpanded by rememberSaveable { mutableStateOf(false) }
@@ -321,6 +324,10 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                     vm = vm,
                     expanded = realtimeExpanded,
                     onToggle = { realtimeExpanded = !realtimeExpanded },
+                )
+                ChangeAlertExpandableCard(
+                    expanded = changeAlertExpanded,
+                    onToggle = { changeAlertExpanded = !changeAlertExpanded },
                 )
             }
         }
@@ -998,6 +1005,74 @@ private fun AutoSyncCard(vm: AppViewModel) {
                 Text("刷新状态", fontSize = 13.sp, color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+/**
+ * 数据变化提醒：课表 / 考试 / 作业 / 成绩发生变化时提醒一次。
+ *
+ * 与「作业 / 考试截止提醒」是两套：这里是「同步后发现内容变了」，截止提醒是「时间点到了」。
+ */
+@Composable
+private fun ChangeAlertExpandableCard(expanded: Boolean, onToggle: () -> Unit) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val on = remember(tick) { ChangeAlerts.isEnabled(ctx) }
+
+    PtuExpandableCard(
+        title = "数据变化提醒",
+        subtitle = "课表 / 考试 / 作业 / 成绩变了才提醒，首次同步不打扰",
+        leadingIcon = Icons.Outlined.NotificationsActive,
+        badge = if (on) "已开启" else "已关闭",
+        expanded = expanded,
+        onToggle = onToggle,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("总开关", fontSize = t.type.body, fontWeight = FontWeight.Medium, color = p.text)
+                Text(
+                    "关闭后不再提示任何变化；重新开启不会补发关闭期间的变化",
+                    fontSize = t.type.eyebrow, color = p.textDim, lineHeight = 16.sp,
+                )
+            }
+            PtuSwitch(
+                checked = on,
+                onCheckedChange = { v ->
+                    ChangeAlerts.setEnabled(ctx, v)
+                    tick++
+                },
+            )
+        }
+        Spacer(Modifier.height(t.spacing.sm))
+        GlassDivider()
+        Spacer(Modifier.height(t.spacing.sm))
+        ChangeKind.entries.forEach { kind ->
+            val checked = remember(tick, kind) { ChangeAlerts.isKindEnabled(ctx, kind) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    kind.label + "变化",
+                    fontSize = t.type.caption,
+                    color = if (on) p.text else p.textDim,
+                    modifier = Modifier.weight(1f),
+                )
+                PtuSwitch(
+                    checked = checked && on,
+                    enabled = on,
+                    onCheckedChange = { v ->
+                        ChangeAlerts.setKindEnabled(ctx, kind, v)
+                        tick++
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.height(t.spacing.xs))
+        Text(
+            "首次同步只建立基线不会提醒；同一条变化（重复同步、重启、后台任务重跑）只提醒一次。" +
+                "点击提醒会直接打开对应页面，找不到时打开对应列表。",
+            fontSize = t.type.eyebrow, color = p.textDim, lineHeight = 16.sp,
+        )
     }
 }
 

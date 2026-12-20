@@ -638,17 +638,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var syncingAll by mutableStateOf(false)
         private set
+    /** 手动刷新去抖：4 秒内的重复点击直接忽略，避免同一数据源被并发请求。 */
+    private val MANUAL_SYNC_DEBOUNCE_MS = 4_000L
+    private var lastManualSyncAt = 0L
     /** 短时间多次数据变更只跑最后一次提醒重排。 */
     private var reminderJob: Job? = null
 
     /** 立即在后台线程跑一次全量同步（学习通 / 教务 / 完美校园），完成后从磁盘重载数据。 */
     fun backgroundSyncNow(silent: Boolean = false) {
         if (syncingAll) return
+        // 手动刷新不受后台退避影响，但要挡住短时间连点造成的重复请求
+        val now = System.currentTimeMillis()
+        if (now - lastManualSyncAt < MANUAL_SYNC_DEBOUNCE_MS) {
+            if (!silent) note("刚刚已经刷新过，请稍候再试")
+            return
+        }
+        lastManualSyncAt = now
         syncingAll = true
         val app = getApplication<Application>()
         viewModelScope.launch {
             try {
-                val res = withContext(Dispatchers.IO) { runCatching { AutoSync.runAll(app) }.getOrElse { emptyList() } }
+                val res = withContext(Dispatchers.IO) { runCatching { AutoSync.runAll(app, force = true) }.getOrElse { emptyList() } }
                 val rev = dataRevision
                 val loaded = withContext(Dispatchers.IO) { repo.load() }
                 if (rev != dataRevision) return@launch

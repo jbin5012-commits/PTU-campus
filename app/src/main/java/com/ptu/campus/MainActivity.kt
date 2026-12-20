@@ -158,6 +158,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "campusnet" -> pages.add(Route.CampusNet)
                 "assignments" -> pages.add(Route.Assignments)
                 "exams" -> pages.add(Route.Exams)
+                "timetable", "schedule", "courses" -> pages.add(Route.Timetable)
                 "todo", "todos" -> pages.add(Route.Todo())
                 "classrooms" -> pages.add(Route.Rooms)
                 "chaoxing" -> pages.add(Route.Chaoxing)
