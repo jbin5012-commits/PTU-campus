@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
         handlePickupIntent(intent)
         setContent {
             val data = vm.data
-            PtuTheme(data.themeMode, data.uiStyle, data.fontStyle) {
+            PtuTheme(data.themeMode, data.uiStyle, data.fontStyle, data.userFonts) {
                 RemoteDialogs(vm) {
                     AppRoot(vm, routeState, portalUrlState) { routeState = null; portalUrlState = "" }
                 }

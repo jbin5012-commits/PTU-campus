@@ -331,8 +331,13 @@ data class AppData(
     val themeMode: String = "system",           // system / light / dark
     /** UI 风格：sky 原生极简 / campus 青春校园；旧值加载时会自动映射。 */
     val uiStyle: String = "sky",
-    /** 字体：default 系统默认，其余见 ui/FontCatalog.kt（随应用内置的开源中文字体）。 */
+    /**
+     * 字体：default 系统默认 / sans 黑体 / serif 宋体 / mono 等宽 / `user:<id>` 用户导入。
+     * 随包内置字体已在 v1.7.0 全部移除，旧 id 由 [FontStyle.normalize] 自动回退默认。
+     */
     val fontStyle: String = "default",
+    /** 用户自行导入的字体元数据（文件在私有目录，不上传、默认不进备份）。 */
+    val userFonts: List<UserFont> = emptyList(),
     /** 用户自定义昵称（首页问候与「我的」展示，可随时改） */
     val nickname: String = "PTUer",
     /** 自定义头像：content:// 或 file:// URI，空则用昵称首字生成 */
@@ -643,14 +648,15 @@ object Codec {
 
     fun toJson(d: AppData): String {
         val root = JSONObject()
-        root.put("schema", 6)
+        root.put("schema", 7)
         root.put("semesterStart", d.semesterStart)
         root.put("totalWeeks", d.totalWeeks)
         root.put("periodTimes", JSONArray().apply { d.periodTimes.forEach { put(it) } })
         root.put("semesterName", d.semesterName)
         root.put("themeMode", d.themeMode)
         root.put("uiStyle", d.uiStyle)
-        root.put("fontStyle", d.fontStyle)
+        root.put("fontStyle", FontStyle.normalize(d.fontStyle, d.userFonts))
+        root.put("userFonts", UserFontCodec.toArray(d.userFonts))
         root.put("nickname", d.nickname)
         root.put("avatarUri", d.avatarUri)
         root.put("wallpaperUri", d.wallpaperUri)
@@ -754,6 +760,8 @@ object Codec {
         val ovJson = root.optJSONObject("classroomOverrides") ?: JSONObject()
         val ov = mutableMapOf<String, String>()
         ovJson.keys().forEach { k -> ov[k] = ovJson.optString(k) }
+        // 用户字体元数据：坏条目只丢自己；旧版本的随包字体 id 在下面统一回退到默认字体。
+        val userFonts = UserFontCodec.fromArray(root.optJSONArray("userFonts"))
         return AppData(
             semesterStart = root.str("semesterStart", "2026-08-31"),
             totalWeeks = root.optInt("totalWeeks", 20),
@@ -763,7 +771,8 @@ object Codec {
             semesterName = root.str("semesterName", "2026-2027学年 第1学期"),
             themeMode = root.str("themeMode", "system"),
             uiStyle = root.str("uiStyle", "sky").ifBlank { "sky" },
-            fontStyle = root.str("fontStyle", "default").ifBlank { "default" },
+            fontStyle = FontStyle.normalize(root.str("fontStyle", "default"), userFonts),
+            userFonts = userFonts,
             nickname = root.str("nickname", "PTUer").ifBlank { "PTUer" },
             avatarUri = root.str("avatarUri", ""),
             wallpaperUri = root.str("wallpaperUri", ""),

@@ -1,6 +1,7 @@
 package com.ptu.campus.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,11 +12,16 @@ import com.ptu.campus.data.Codec
 import com.ptu.campus.data.Course
 import com.ptu.campus.data.Crypto
 import com.ptu.campus.data.Exam
+import com.ptu.campus.data.FontImportResult
+import com.ptu.campus.data.FontImporter
+import com.ptu.campus.data.FontStyle
 import com.ptu.campus.data.HotWaterInfo
 import com.ptu.campus.data.IdentityInfo
 import com.ptu.campus.data.NetConfig
 import com.ptu.campus.data.Parcel
 import com.ptu.campus.data.Repository
+import com.ptu.campus.data.UserFont
+import com.ptu.campus.data.UserFonts
 import com.ptu.campus.data.WanxiaoAuth
 import com.ptu.campus.net.CampusNetService
 import com.ptu.campus.net.ChaoxingClient
@@ -108,6 +114,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     var wanxiao by mutableStateOf(WanxiaoPanelState())
+        private set
+
+    /** 字体导入的忙碌状态：导入期间禁用入口，避免重复点击并发导入。 */
+    var fontBusy by mutableStateOf(false)
+        private set
+
+    /** 导入进度/阶段文案（复制字节数、解析中…）。 */
+    var fontBusyLabel by mutableStateOf("")
+        private set
+
+    /** 最近一次导入成功、等待用户确认的字体（用于解析后预览）。 */
+    var fontPreview by mutableStateOf<UserFont?>(null)
         private set
 
     /** 图书馆（馆藏检索 + 空间预约）面板；会话 token 独立加密保存，状态不落盘。 */
@@ -361,8 +379,83 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshNotificationTheme()
     }
 
-    /** 切换内置字体；只影响界面排版，不改系统字体设置。 */
-    fun setFontStyle(id: String) = set { it.copy(fontStyle = id) }
+    /**
+     * 切换界面字体；只影响本应用排版，不改系统字体设置。
+     * 旧版随包字体 id、未知 id、已被删除的用户字体都会安全回退到默认字体。
+     */
+    fun setFontStyle(id: String) {
+        val next = FontStyle.normalize(id, data.userFonts)
+        if (next == data.fontStyle) return
+        set { it.copy(fontStyle = next) }
+    }
+
+    fun dismissFontPreview() {
+        fontPreview = null
+    }
+
+    /** 用户字体占用的私有目录体积（展示用）。 */
+    fun userFontBytes(): Long {
+        val app = getApplication<Application>()
+        return UserFonts.totalBytes(app, data.userFonts)
+    }
+
+    /**
+     * 通过系统文件选择器（SAF）导入字体：复制到私有目录 → 真实解析 → 中文覆盖检查 → 自动切换。
+     * 全程在 IO 线程，失败只提示原因，不动现有字体与设置。
+     */
+    fun importUserFont(uri: Uri) {
+        if (fontBusy) return
+        val app = getApplication<Application>()
+        val existing = data.userFonts
+        fontBusy = true
+        fontBusyLabel = "正在读取字体…"
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                FontImporter.import(app, uri, existing) { copied ->
+                    fontBusyLabel = "正在复制字体… ${copied / 1024} KB"
+                }
+            }.getOrElse { FontImportResult.Failure("导入失败：${it.javaClass.simpleName}") }
+            withContext(Dispatchers.Main) {
+                fontBusy = false
+                fontBusyLabel = ""
+                when (result) {
+                    is FontImportResult.Success -> {
+                        val font = result.font
+                        set { d ->
+                            if (d.userFonts.any { it.id == font.id }) d
+                            else d.copy(userFonts = d.userFonts + font)
+                        }
+                        fontPreview = font
+                        note("已导入「${font.label}」，确认预览后可切换使用")
+                    }
+                    is FontImportResult.Failure -> note(result.reason)
+                }
+            }
+        }
+    }
+
+    /** 预览确认：把刚刚导入的字体设为当前界面字体。 */
+    fun useFontPreview() {
+        val font = fontPreview ?: return
+        setFontStyle(font.styleId)
+        fontPreview = null
+        note("界面字体已切换为${font.label}")
+    }
+
+    /** 删除已导入字体：先让设置不再引用它（正在使用则切回默认），再删磁盘文件。 */
+    fun deleteUserFont(rawId: String) {
+        val font = data.userFonts.firstOrNull { it.id == rawId } ?: return
+        set { d ->
+            d.copy(
+                fontStyle = if (d.fontStyle == font.styleId) FontCatalog.DEFAULT else d.fontStyle,
+                userFonts = d.userFonts.filterNot { it.id == rawId },
+            )
+        }
+        if (fontPreview?.id == rawId) fontPreview = null
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) { runCatching { UserFonts.delete(app, font) } }
+        note("已删除字体「${font.label}」，界面已切回默认字体")
+    }
 
     /** 主题 / 深浅切换后，让正在展示的常驻通知（实时同步、校园网守护）立即按新主题重绘。 */
     private fun refreshNotificationTheme() {

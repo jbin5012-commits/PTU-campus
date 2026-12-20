@@ -209,7 +209,7 @@ class ChaoxingParserTest {
     }
 
     @Test
-    fun `time parser handles epoch seconds, millis and sql datetimes`() {
+    fun `time parser handles epoch seconds and millis and sql datetimes`() {
         assertEquals(1_766_246_340_000L, CxTime.parse("1766246340000", 0L))
         assertEquals(1_766_246_340_000L, CxTime.parse("1766246340", 0L))
         assertEquals(ms("2026-12-20 23:59"), CxTime.parse("2026-12-20 23:59:00", 0L))

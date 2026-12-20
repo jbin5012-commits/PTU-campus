@@ -10,11 +10,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ptu.campus.data.UserFont
 
 data class PtuPalette(
     val styleId: String, val dark: Boolean, val bg: Color, val surface: Color,
@@ -278,7 +280,13 @@ fun courseColors(index: Int, dark: Boolean = PtuTheme.palette.dark): Pair<Color,
 }
 
 @Composable
-fun PtuTheme(mode: String, styleId: String = "sky", fontId: String = FontCatalog.DEFAULT, content: @Composable () -> Unit) {
+fun PtuTheme(
+    mode: String,
+    styleId: String = "sky",
+    fontId: String = FontCatalog.DEFAULT,
+    userFonts: List<UserFont> = emptyList(),
+    content: @Composable () -> Unit,
+) {
     val dark = when (mode) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
     val p = paletteFor(styleId, dark)
     val tokens = remember(p.styleId) { tokensFor(p.styleId) }
@@ -294,7 +302,11 @@ fun PtuTheme(mode: String, styleId: String = "sky", fontId: String = FontCatalog
             onSurfaceVariant = p.textDim, outline = p.line, error = p.danger,
         )
     }
-    val fontFamily = remember(fontId) { FontCatalog.familyFor(fontId) }
+    // 用户字体需要 Context 解析私有目录里的文件；系统字体不依赖它。
+    val fontCtx = LocalContext.current
+    val fontFamily = remember(fontId, userFonts, fontCtx) {
+        FontCatalog.familyFor(fontId, userFonts, fontCtx)
+    }
     val typography = remember(p.styleId, fontFamily) {
         val titleTracking = when (p.styleId) {
             "crane" -> 1.sp

@@ -61,8 +61,8 @@ class JwImportJsonTest {
     @Test
     fun weeksTextCarriesParity() {
         // 单 = U+5355，双 = U+53CC；用码点拼，避免中文字面量常量被读坏。
-        val odd = String(charArrayOf(0x5355.toChar()))
-        val even = String(charArrayOf(0x53CC.toChar()))
+        val odd = charArrayOf(0x5355.toChar()).concatToString()
+        val even = charArrayOf(0x53CC.toChar()).concatToString()
         assertEquals("1-16" + odd, JwImportJson.weeksText(1, 16, "ODD"))
         assertEquals("1-16" + even, JwImportJson.weeksText(1, 16, "EVEN"))
         assertEquals("5" + even, JwImportJson.weeksText(5, 5, "EVEN"))
@@ -155,7 +155,7 @@ class JwImportJsonTest {
     @Test
     fun roundTripKeepsChineseName() {
         // 用码点拼字符串，避免源文件里的中文常量在 Windows 编译产物中被读坏。
-        val chinese = String(charArrayOf(0x9AD8.toChar(), 0x7B49.toChar(), 0x6570.toChar(), 0x5B66.toChar()))
+        val chinese = charArrayOf(0x9AD8.toChar(), 0x7B49.toChar(), 0x6570.toChar(), 0x5B66.toChar()).concatToString()
         val text = JwImportJson.coursesJson(listOf(row(name = chinese)))
         val lesson = TimetableImport.parse(text).lessons[0]
         assertEquals(chinese.length, lesson.name.length)
