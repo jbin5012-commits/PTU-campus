@@ -173,6 +173,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "payment", "paycode" -> pages.add(Route.Payment)
             "pickup" -> pages.add(Route.PickupCodes)
             "health", "synchealth" -> pages.add(Route.SyncHealth)
+            "diagnostics", "diag" -> pages.add(Route.Diagnostics)
             "cpdaily" -> pages.add(Route.Cpdaily)
                 "portal" -> pages.add(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, externalPortalUrl))
                 "timetable", "schedule" -> tab = MainTab.TIMETABLE
@@ -399,6 +400,7 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.FontPicker -> FontPickerScreen(vm, onBack)
         is Route.Licenses -> LicensesScreen(onBack)
         is Route.SyncHealth -> com.ptu.campus.ui.screens.SyncHealthScreen(vm, onBack, onOpen)
+        is Route.Diagnostics -> com.ptu.campus.ui.screens.DiagnosticsScreen(vm, onBack)
         is Route.Widgets -> WidgetsScreen(vm, onBack) { onOpen(Route.WidgetPreview) }
         is Route.PickupCodes -> PickupScreen(onBack)
         is Route.Cpdaily -> CpdailyScreen(onBack)

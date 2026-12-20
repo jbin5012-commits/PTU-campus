@@ -39,6 +39,7 @@ import com.ptu.campus.ui.PtuStatusBadge
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.SectionLabel
+import com.ptu.campus.ui.SyncHealthLookup
 import com.ptu.campus.ui.TopBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -107,7 +108,7 @@ fun SyncHealthScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (Route) -> Un
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SyncHealth.modules.forEach { module ->
                     val entry = entries[module.id]
-                    val logged = loginState(module.id, data, vm, zhsLogged)
+                    val logged = SyncHealthLookup.loginState(module.id, data, vm.pangguai.ui.loggedIn, zhsLogged)
                     ModuleCard(
                         module = module,
                         entry = entry,
@@ -154,7 +155,7 @@ private fun ModuleCard(
 ) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
-    val status = resolveStatus(logged, entry)
+    val status = SyncHealthLookup.resolve(logged, entry)
     val (tint, bg) = statusColors(status, p)
     PtuCard(Modifier.fillMaxWidth()) {
         Column {
@@ -166,11 +167,7 @@ private fun ModuleCard(
                 PtuStatusBadge(status.label, tint, bg)
             }
             Spacer(Modifier.height(8.dp))
-            KeyValueLine("登录状态", when (logged) {
-                true -> "已登录"
-                false -> "未登录"
-                null -> "无需登录"
-            }, if (logged == false) p.danger else p.textDim)
+            KeyValueLine("登录状态", SyncHealthLookup.loginLabel(logged), if (logged == false) p.danger else p.textDim)
             KeyValueLine("最后成功", timeLabel(entry?.lastSuccessAt ?: 0L), p.textDim)
             KeyValueLine("最后尝试", timeLabel(entry?.lastAttemptAt ?: 0L), p.textDim)
             if (!entry?.lastError.isNullOrBlank()) {
@@ -197,15 +194,6 @@ private fun KeyValueLine(key: String, value: String, valueColor: androidx.compos
     }
 }
 
-/** 结合登录态与本地同步记录得出展示状态。 */
-private fun resolveStatus(logged: Boolean?, entry: SyncHealthEntry?): SyncHealthStatus = when {
-    entry != null && entry.running -> SyncHealthStatus.SYNCING
-    logged == false -> SyncHealthStatus.NOT_LOGGED_IN
-    entry != null && entry.status != SyncHealthStatus.UNKNOWN -> entry.status
-    logged == true -> SyncHealthStatus.OK
-    else -> SyncHealthStatus.UNKNOWN
-}
-
 private fun statusColors(
     status: SyncHealthStatus,
     p: com.ptu.campus.ui.PtuPalette,
@@ -216,18 +204,6 @@ private fun statusColors(
     SyncHealthStatus.EXPIRED -> p.danger to p.dangerSoft
     SyncHealthStatus.FAILED -> p.danger to p.dangerSoft
     SyncHealthStatus.UNKNOWN -> p.textDim to p.surfaceAlt
-}
-
-/** null 表示该模块不需要登录（快递按单号查询）。 */
-private fun loginState(id: String, data: AppData, vm: AppViewModel, zhs: Boolean?): Boolean? = when (id) {
-    SyncModule.CX -> data.chaoxingLoggedIn
-    SyncModule.JW -> data.jwLoggedIn
-    SyncModule.WX -> data.wanxiaoLoggedIn
-    SyncModule.PARCEL -> null
-    SyncModule.NET -> data.net.account.isNotBlank()
-    SyncModule.ZHS -> zhs
-    SyncModule.PANG -> vm.pangguai.ui.loggedIn
-    else -> null
 }
 
 private fun routeFor(id: String): Route = when (id) {

@@ -127,4 +127,34 @@ object CrashLog {
         File(context.filesDir, DIRECTORY_NAME)
             .listFiles { f -> f.isFile && f.name.startsWith("crash-") && f.name.endsWith(".txt") }
             ?.size ?: 0
+
+    /** 最近一份崩溃文本（新的在前）；读不到返回 null。 */
+    fun latestText(context: android.content.Context): String? {
+        val newest = File(context.filesDir, DIRECTORY_NAME)
+            .listFiles { f -> f.isFile && f.name.startsWith("crash-") && f.name.endsWith(".txt") }
+            ?.maxByOrNull { it.lastModified() } ?: return null
+        return runCatching { newest.readText(Charsets.UTF_8) }.getOrNull()
+    }
+
+    /**
+     * 只抽取「异常类型 + 发生时间」，用于反馈诊断的脱敏摘要。
+     *
+     * 堆栈、包路径、异常消息一律丢弃——消息里可能带账号、URL 查询参数或接口返回片段。
+     */
+    fun summarize(text: String?): String {
+        if (text.isNullOrBlank()) return ""
+        var time = ""
+        var kind = ""
+        text.lineSequence().forEach { line ->
+            val l = line.trim()
+            if (time.isEmpty() && l.startsWith("时间:")) time = l.removePrefix("时间:").trim()
+            if (kind.isEmpty() && l.startsWith("异常:")) {
+                val raw = l.removePrefix("异常:").trim()
+                val cls = raw.substringBefore(':').trim()
+                kind = (if (cls.isBlank()) raw else cls).substringAfterLast('.').take(80)
+            }
+        }
+        if (kind.isEmpty()) return ""
+        return if (time.isBlank()) kind else "$kind（$time）"
+    }
 }

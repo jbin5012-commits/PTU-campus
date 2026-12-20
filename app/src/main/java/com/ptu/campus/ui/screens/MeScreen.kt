@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -423,6 +424,14 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                     },
                     onResetAll = { showReset = true },
                 )
+                PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
+                    PtuListRow(
+                        title = "反馈诊断",
+                        subtitle = "生成脱敏诊断文本，预览后自行复制",
+                        leadingIcon = Icons.Outlined.BugReport,
+                        onClick = { onOpen(Route.Diagnostics) },
+                    )
+                }
             }
         }
 

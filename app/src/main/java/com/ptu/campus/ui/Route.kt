@@ -29,6 +29,8 @@ sealed class Route {
     object Licenses : Route()
     /** 同步健康中心：所有数据源的登录 / 同步状态。 */
     object SyncHealth : Route()
+    /** 反馈诊断：本机生成脱敏诊断文本，用户确认后自行复制。 */
+    object Diagnostics : Route()
     object PickupCodes : Route()
     object Cpdaily : Route()
     object Express : Route()
