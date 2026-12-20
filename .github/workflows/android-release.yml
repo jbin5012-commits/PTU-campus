@@ -74,9 +74,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Setup Android SDK
+        # The local action just exports ANDROID_HOME for an SDK the runner image
+        # already has. A fresh ubuntu-latest image ships neither the SDK nor
+        # ./gradlew, so install it first and export the real path afterwards.
+        uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
       - name: Configure Android SDK
         uses: ./.github/actions/android-sdk
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Point Gradle at the SDK
+        run: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
       - name: Make gradlew executable
         run: chmod +x gradlew
       - name: Run JVM unit tests
@@ -123,9 +131,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Setup Android SDK
+        # See the test job: install the SDK, then let the local action export it.
+        uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
       - name: Configure Android SDK
         uses: ./.github/actions/android-sdk
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Point Gradle at the SDK
+        run: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
       - name: Make gradlew executable
         run: chmod +x gradlew
       - name: Require release signing secrets
