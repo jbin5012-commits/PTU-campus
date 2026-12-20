@@ -18,13 +18,13 @@ class WanxiaoCryptoTest {
     @Test
     fun base64_roundtrip_matches_known_values() {
         assertEquals("", WanxiaoCrypto.base64Encode(ByteArray(0)))
-        assertEquals("YQ==", WanxiaoCrypto.base64Encode("a".toByteArray()))
-        assertEquals("YWI=", WanxiaoCrypto.base64Encode("ab".toByteArray()))
-        assertEquals("YWJj", WanxiaoCrypto.base64Encode("abc".toByteArray()))
-        assertEquals("5Lit5paH", WanxiaoCrypto.base64Encode("中文".toByteArray()))
-        assertEquals("中文", String(WanxiaoCrypto.base64Decode("5Lit5paH")))
+        assertEquals("YQ==", WanxiaoCrypto.base64Encode("a".encodeToByteArray()))
+        assertEquals("YWI=", WanxiaoCrypto.base64Encode("ab".encodeToByteArray()))
+        assertEquals("YWJj", WanxiaoCrypto.base64Encode("abc".encodeToByteArray()))
+        assertEquals("5Lit5paH", WanxiaoCrypto.base64Encode("中文".encodeToByteArray()))
+        assertEquals("中文", WanxiaoCrypto.base64Decode("5Lit5paH").decodeToString())
         // 带换行的 Base64（部分网关会折行）也要能解
-        assertEquals("abc", String(WanxiaoCrypto.base64Decode("YWJj\n")))
+        assertEquals("abc", WanxiaoCrypto.base64Decode("YWJj\n").decodeToString())
     }
 
     // ------------------------------------------------------------ AES-128-ECB
