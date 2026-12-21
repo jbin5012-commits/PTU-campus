@@ -355,6 +355,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- 学习通（超星）真实账号 ----------------
 
+    /**
+     * 学习通会话代次：登录 / 退出 / 导入网页会话时 +1。
+     *
+     * 后台实时同步、进度条与手动同步各自 new 一个 [ChaoxingClient]，异步结果可能乱序回来；
+     * 与落盘 Cookie 的代次同源（App 冷启动后从 [ChaoxingClient.loginEpoch] 恢复，进程内不归零）：
+     * 只有「发起时代次 == 落盘时代次」才允许写 `chaoxingLoggedIn`，晚到的旧任务不会把
+     * 刚登录的状态覆盖成未登录（也不会把刚退出的状态改回已登录）。
+     */
+    private var cxEpoch = runCatching { ChaoxingClient.open(app).loginEpoch() }.getOrDefault(0L)
+
+    private fun bumpCxEpoch(): Long = (++cxEpoch)
+
     fun cxLogin(fidRaw: String, userRaw: String, pwdRaw: String) {
         val fid = fidRaw.trim()
         val user = userRaw.trim()
@@ -364,16 +376,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val app = getApplication<Application>()
+        // 已有可用会话（例如启动时恢复的 Cookie）就不必再走一次明文登录。
+        if (!data.chaoxingLoggedIn) refreshCxSession()
         cx = cx.copy(busy = true, stage = "正在登录学习通…", error = "")
+        val epoch = bumpCxEpoch()
         viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching { ChaoxingClient.open(app).login(fid, user, pwd) }
                     .getOrElse { ChaoxingClient.LoginOutcome(false, it.message ?: "网络错误") }
             }
+            // 登录期间又点了登录 / 网页导入：本次结果作废（同代次继续）。
+            if (epoch != cxEpoch) return@launch
             if (!outcome.ok) {
                 cx = cx.copy(busy = false, stage = "", error = outcome.message)
                 return@launch
             }
+            // 登录成功：校准落盘代次，使旧代次的同步任务（如启动时拉起的那一路）结果被丢弃。
+            refreshCxSession()
             set { d ->
                 d.copy(
                     chaoxingLoggedIn = true,
@@ -383,7 +402,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             cx = cx.copy(stage = "登录成功，正在同步课程与作业…")
-            runSync(app)
+            runSync(app, epoch)
         }
     }
 
@@ -394,13 +413,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val app = getApplication<Application>()
         cx = cx.copy(busy = true, stage = "正在同步学习通作业与考试…", error = "")
-        viewModelScope.launch { runSync(app) }
+        val epoch = cxEpoch
+        viewModelScope.launch { runSync(app, epoch) }
     }
 
     fun cxLogout() {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { ChaoxingClient.open(app).logout() } }
+            withContext(Dispatchers.IO) {
+                runCatching { ChaoxingClient.open(app).logout() }
+                refreshCxSession()
+            }
         }
         markHealthLoggedOut(com.ptu.campus.sync.SyncModule.CX)
         cx = CxPanelState()
@@ -419,29 +442,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 网页模式登录成功后调用：把 WebView 的会话 Cookie 交给手机接口客户端。 */
     fun cxImportWebSession(cookieHeader: String) {
         val app = getApplication<Application>()
-        if (cookieHeader.isBlank()) return
+        if (cookieHeader.isBlank()) {
+            cx = cx.copy(error = "网页页面上还没有登录态，请先在学习通官方页面完成登录")
+            return
+        }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { ChaoxingClient.open(app).importCookieHeader(cookieHeader) }
             }
-            cx = cx.copy(hint = "已接管网页登录会话，可直接点「同步作业 / 考试」")
+            refreshCxSession()
+            // 网页会话同样要落盘登录态：Cookie 进 jar 之后立刻标记已登录，否则下次重启 / 换页又回到未登录。
+            val has = runCatching { ChaoxingClient.open(app).hasCookies() }.getOrDefault(false)
+            if (has) {
+                set { d -> d.copy(chaoxingLoggedIn = true) }
+                cx = cx.copy(error = "", hint = "已接管网页登录会话，会话已保存在本机")
+                runSync(app)
+            } else {
+                cx = cx.copy(error = "网页登录态导入失败，请在学习通页面重新登录一次")
+            }
         }
+    }
+
+    /**
+     * 用落盘代次校准内存代次：登录 / 退出 / 导入网页会话都会让 [ChaoxingClient.loginEpoch] +1，
+     * 这里只「追平或超过」，不回落，保证任何异步任务都能用 `epoch != cxEpoch` 判断自己是否过时。
+     */
+    @Synchronized
+    private fun refreshCxSession() {
+        val disk = runCatching { ChaoxingClient.open(getApplication()).loginEpoch() }.getOrDefault(0L)
+        if (disk > cxEpoch) cxEpoch = disk
     }
 
     /** 只读课程列表，登录后用于展示课程名；失败不影响已登录状态。 */
     fun cxLoadCourses() {
         if (!data.chaoxingLoggedIn) return
         val app = getApplication<Application>()
+        val epoch = cxEpoch
         viewModelScope.launch {
             val list = withContext(Dispatchers.IO) {
                 runCatching { ChaoxingClient.open(app).courses() }.getOrDefault(emptyList())
             }
+            if (epoch != cxEpoch) return@launch
             cx = cx.copy(courses = list)
             if (list.isNotEmpty()) set { d -> d.copy(cxCourseCount = list.size) }
         }
     }
 
-    private suspend fun runSync(app: Application, allowRelogin: Boolean = true) {
+    private suspend fun runSync(app: Application, epoch: Long = cxEpoch, allowRelogin: Boolean = true) {
         val client = withContext(Dispatchers.IO) { ChaoxingClient.open(app) }
         var outcome = withContext(Dispatchers.IO) {
             runCatching { client.sync() }
@@ -454,7 +501,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
         }
         // 会话过期兜底：本机存了账号密码就自动重登一次，再同步；网页模式导入的会话没有密码，跳过。
-        if (!outcome.ok && allowRelogin) {
+        if (!outcome.ok && outcome.sessionExpired && allowRelogin) {
             val d = data
             val pwd = Crypto.decrypt(d.cxPasswordEnc)
             if (d.cxFid.isNotBlank() && d.cxUser.isNotBlank() && pwd.isNotBlank()) {
@@ -464,6 +511,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         .getOrElse { ChaoxingClient.LoginOutcome(false, it.message ?: "网络错误") }
                 }
                 if (relogin.ok) {
+                    // 重登成功：会话换了代，本次收尾按新代次继续落盘。
+                    bumpCxEpoch()
                     outcome = withContext(Dispatchers.IO) {
                         runCatching { client.sync() }
                             .getOrElse {
@@ -479,10 +528,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        // 期间发生过登录 / 退出 / 导入网页会话：本次结果已过时，直接丢弃，绝不改登录态。
+        if (epoch != cxEpoch) return
         if (!outcome.ok) {
-            cx = cx.copy(busy = false, stage = "", error = outcome.errors.firstOrNull() ?: "同步失败")
-            set { d -> d.copy(chaoxingLoggedIn = false) }
-            markHealthLoggedOut(com.ptu.campus.sync.SyncModule.CX)
+            val msg = outcome.errors.firstOrNull() ?: "同步失败"
+            if (outcome.sessionExpired) {
+                // 只有服务端明确说会话失效才登出本地登录态。
+                cx = cx.copy(busy = false, stage = "", error = msg, hint = "需要重新登录学习通后才能继续同步")
+                set { d -> d.copy(chaoxingLoggedIn = false) }
+                markHealthLoggedOut(com.ptu.campus.sync.SyncModule.CX)
+            } else {
+                // 暂时不可用（断网 / 超时 / 5xx / 解析异常）：保留本地会话，给可重试提示。
+                cx = cx.copy(
+                    busy = false, stage = "", error = msg,
+                    hint = "本地登录状态已保留，网络恢复后点「同步作业 / 考试」即可重试",
+                )
+            }
             return
         }
         val modelAssignments = outcome.assignments.map {
@@ -895,6 +956,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         RealtimeState.addListener(realtimeListener)
+        // 冷启动：Cookie 已落盘就不该再显示「未登录」。先本地恢复，再后台向服务端校验一次。
+        restoreCxSessionOnStart()
+    }
+
+    /**
+     * 启动时的学习通会话恢复。
+     *
+     * 之前完全没有这一步：`chaoxingLoggedIn` 只由登录成功的登录 —— 只要登录时那次落盘没成功
+     * （或者用户是在网页模式里登录的），重启后界面一律显示未登录，而 Cookie 其实还在。
+     *
+     * 顺序固定为「先恢复、后校验」：
+     *  1. 读持久化 Cookie；有 Cookie 就先把登录态恢复成已登录（不等网络）；
+     *  2. 再起一个后台协程做三态校验，只有服务端**明确**回到 passport2 登录页才置为未登录；
+     *     网络错误 / 超时 / 5xx 一律保持已登录（否则一断网就"自动退出"）。
+     */
+    private fun restoreCxSessionOnStart() {
+        val app = getApplication<Application>()
+        refreshCxSession()
+        val hasCookies = runCatching { ChaoxingClient.open(app).hasCookies() }.getOrDefault(false)
+        if (!hasCookies) return
+        val stamp = data.cxLastSync
+        if (!data.chaoxingLoggedIn) set { d -> d.copy(chaoxingLoggedIn = true) }
+        val epoch = cxEpoch
+        viewModelScope.launch {
+            val check = withContext(Dispatchers.IO) {
+                runCatching { ChaoxingClient.open(app).checkSession() }
+                    .getOrDefault(ChaoxingClient.SessionCheck.UNKNOWN)
+            }
+            if (epoch != cxEpoch) return@launch
+            // 启动校验期间如果已经完成过一次同步（有新数据），以那次结果为准。
+            if (data.cxLastSync != stamp) return@launch
+            if (check.isExpired) {
+                set { d -> d.copy(chaoxingLoggedIn = false) }
+                markHealthLoggedOut(com.ptu.campus.sync.SyncModule.CX)
+            }
+            // OK / UNKNOWN 都保持本地恢复出来的登录态（UNKNOWN = 暂时不可用，保留会话、不清 Cookie）。
+            if (data.chaoxingLoggedIn && cx.courses.isEmpty()) cxLoadCourses()
+        }
     }
 
     override fun onCleared() {

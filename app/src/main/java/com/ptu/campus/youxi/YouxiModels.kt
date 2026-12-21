@@ -48,9 +48,13 @@ data class YouxiUser(
         return if (value.toDoubleOrNull() != null) "¥$value" else value
     }
 
-    /** 主余额 + 赠金，H5 余额支付时两者都会参与抵扣。 */
+    /**
+     * 主余额 + 赠金（+ 洗衣金），H5 余额支付时都会参与抵扣。
+     *
+     * 1.8.2：`giftBalance` / `freshBalance` 可能是数字、空串或 null，`toDoubleOrNull` 拿 null 时按 0 计。
+     */
     val balanceTotal: Double
-        get() = listOf(balance, giftBalance).sumOf { it.trim().toDoubleOrNull() ?: 0.0 }
+        get() = listOf(balance, giftBalance, freshBalance).sumOf { it.trim().toDoubleOrNull() ?: 0.0 }
 
     /** 余额支付前在本机做的可用性判断：不满足就不发写请求，避免服务端返回难懂的扣款错误。 */
     fun balanceProblem(price: String): String? {

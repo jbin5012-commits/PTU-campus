@@ -109,6 +109,12 @@ fun YouxiScreen(vm: AppViewModel, onBack: () -> Unit) {
         }
     }
 
+    // 进入/回到本页时补一次刷新：切后台久了 OkHttp 复用的连接已失效，
+    // 不重连就会一直停在「网络请求失败」的空列表上。控制器内部只在已登录且没在查询时才会真的发请求。
+    LaunchedEffect(Unit) {
+        controller.onShown()
+    }
+
     if (confirmLogout) {
         PtuDialog(
             onDismissRequest = { confirmLogout = false },
@@ -1144,7 +1150,11 @@ private fun YouxiOrderCard(
                             color = p.text,
                             fontSize = t.type.body,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                // 1.8.2：接口换了订单号字段后长度可能变化，一律折行显示，不截断。
+                                .clickable { onCopyOrder(order.orderNumber) },
+                            maxLines = 2,
                         )
                         GlassButton(
                             text = "复制",
@@ -1159,6 +1169,11 @@ private fun YouxiOrderCard(
                     }
                     if (order.orderStateName.isNotBlank()) {
                         InfoRow(Icons.Outlined.Info, "订单状态：${order.orderStateName}")
+                    }
+                    if (order.payState != null && order.payState != 1 && !order.paid) {
+                        // 1.8.2：查单拿到了明确状态（例如 0 = 未支付），告诉用户服务端还认为没付。
+                        Spacer(Modifier.height(t.spacing.xs))
+                        InfoRow(Icons.Outlined.Info, "悠洗记录的支付状态码：${order.payState}（1 = 已支付）")
                     }
 
                     Spacer(Modifier.height(t.spacing.sm))

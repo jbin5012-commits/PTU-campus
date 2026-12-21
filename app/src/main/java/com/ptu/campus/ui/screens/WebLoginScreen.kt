@@ -257,10 +257,11 @@ fun WebLoginScreen(vm: AppViewModel, kind: WebLoginKind, onBack: () -> Unit, por
                         webview?.let { extractAssignments(it) }
                     }
                     WebAction("已登录 · 完成", true, Modifier.weight(1f)) {
-                        val header = CookieManager.getInstance().getCookie("https://i.chaoxing.com").orEmpty()
+                        // Cookie 读取本身是同步的；导入 + 落盘 + 标记已登录取在 ViewModel 的 IO 协程里做，
+                        // 这里只交 Cookie 串，不再无条件 setChaoxingLoggedIn(true)。
+                        val header = cxCookieHeader()
                         vm.cxImportWebSession(header)
-                        vm.setChaoxingLoggedIn(true)
-                        vm.note("学习通已登录，网页会话已交给同步客户端")
+                        if (header.isBlank()) vm.note("还没有检测到学习通登录态，请先在下方页面完成登录")
                         onBack()
                     }
                 }

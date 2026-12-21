@@ -5,6 +5,7 @@ import com.ptu.campus.youxi.YouxiSession
 import com.ptu.campus.youxi.YouxiSessionCodec
 import com.ptu.campus.youxi.YouxiSessionLoad
 import com.ptu.campus.youxi.YouxiSessionStore
+import com.ptu.campus.youxi.YouxiTokenExpiry
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -103,5 +104,60 @@ class YouxiSessionStoreTest {
         // 类型契约：注入加解密函数后仍然能构造（真机路径由 Crypto 提供）。
         val ctor = YouxiSessionStore::class.java.constructors.first()
         assertEquals(3, ctor.parameterTypes.size)
+    }
+
+    // ---------------- JWT 过期判定 ----------------
+
+    /** 按指定 exp（秒）造一条三段式 JWT：签名段内容无所谓，本地只读载荷。 */
+    private fun tokenWithExp(exp: Long): String {
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        val header = enc.encodeToString("""{"alg":"HS384","typ":"JWT"}""".toByteArray())
+        val payload = enc.encodeToString(JSONObject().put("exp", exp).toString().toByteArray())
+        return "$header.$payload.${"s".repeat(43)}"
+    }
+
+    @Test
+    fun `expiry reads exp from the payload`() {
+        val token = tokenWithExp(1_790_000_000L)
+        assertEquals(1_790_000_000_000L, YouxiTokenExpiry.expiresAtMillis(token))
+        // 判过期用的是「现在」，两个时间点结果必须相反。
+        assertTrue(YouxiTokenExpiry.isExpired(token, nowMs = 1_800_000_000_000L))
+        assertFalse(YouxiTokenExpiry.isExpired(token, nowMs = 1_780_000_000_000L))
+    }
+
+    @Test
+    fun `clock skew keeps a freshly expired token usable`() {
+        val exp = 1_790_000_000L
+        val token = tokenWithExp(exp)
+        // 本机时间快了 2 分钟：仍在 5 分钟容差内，不能把用户踢下线。
+        assertFalse(YouxiTokenExpiry.isExpired(token, nowMs = exp * 1000L + 2 * 60_000L))
+        // 快了 6 分钟：超出容差，判定为过期。
+        assertTrue(YouxiTokenExpiry.isExpired(token, nowMs = exp * 1000L + 6 * 60_000L))
+    }
+
+    @Test
+    fun `unparseable tokens are never treated as expired`() {
+        // 没有 exp、载荷不是 JSON、段数不对：一律按「可用」处理，交给服务端 401 判定。
+        assertNull(YouxiTokenExpiry.expiresAtMillis("a.b.c"))
+        assertFalse(YouxiTokenExpiry.isExpired("a.b.c"))
+        assertFalse(YouxiTokenExpiry.isExpired("not-a-token"))
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        val noExp = enc.encodeToString("""{"alg":"HS384"}""".toByteArray())
+        val token = "${enc.encodeToString("{}".toByteArray())}.$noExp.${"s".repeat(43)}"
+        assertNull(YouxiTokenExpiry.expiresAtMillis(token))
+        assertFalse(YouxiTokenExpiry.isExpired(token, nowMs = Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `expired load state is distinguishable from empty and unreadable`() {
+        val expired = YouxiSessionLoad.Expired(YouxiSession(plausibleToken()))
+        assertTrue(expired is YouxiSessionLoad.Expired)
+        // 过期状态仍然携带令牌：上层据此保留密文，只把界面切回登录卡片。
+        assertEquals(plausibleToken(), (expired as YouxiSessionLoad.Expired).session.token)
+        // 三个状态互斥：Expired 不能被当成 Empty（会直接回登录页）或 Unreadable（会提示密文损坏）。
+        // 用 as? 而不是 is：Empty / Unreadable 是 object，Kotlin 会直接拒绝 `is` 判定。
+        assertNull(expired as? YouxiSessionLoad.Empty)
+        assertNull(expired as? YouxiSessionLoad.Unreadable)
+        assertNotNull(expired as? YouxiSessionLoad.Expired)
     }
 }

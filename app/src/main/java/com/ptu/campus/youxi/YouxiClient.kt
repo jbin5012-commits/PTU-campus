@@ -93,11 +93,14 @@ class YouxiClient(
 
     override suspend fun deviceOffer(imei: String): YouxiResult<YouxiDeviceOffer> =
         callAsync("/washer/device/info/v1", JSONObject().put("imei", imei)) { data ->
-            (data as? JSONObject)?.toDeviceOffer(imei)
+            // 1.8.2：`data` 可能是设备对象、包一层的设备对象或 JSON 字符串，统一交给 unwrapDeviceOffer。
+            unwrapDeviceOffer(data)?.toDeviceOffer(imei)
         }
 
     override suspend fun orderPrice(imei: String, model: String): YouxiResult<Double> =
-        callAsync("/washer/order/price/v1", priceBody(imei, model)) { data -> parseYouxiPrice(data) }
+        callAsync("/washer/order/price/v1", priceBody(imei, model)) { data ->
+            parseYouxiPrice(data) ?: (unwrapPrice(data)?.let { parseYouxiPrice(it) })
+        }
 
     override suspend fun createOrder(imei: String, model: String, orderMinutes: Int?): YouxiResult<String> =
         callAsync("/washer/order/create", createOrderBody(imei, model, orderMinutes)) { data ->
@@ -106,11 +109,41 @@ class YouxiClient(
 
     override suspend fun orderState(orderNumber: String): YouxiResult<YouxiOrderStatus> =
         callAsync("/washer/order/state", JSONObject().put("orderNo", orderNumber)) { data ->
-            (data as? JSONObject)?.toOrderStatus(orderNumber)
+            // 1.8.2：兼容 data 为标量订单号、或订单对象外层再包一层 {order:{…}} 的形态。
+            (unwrapOrderStatus(data) ?: (data as? JSONObject))?.toOrderStatus(orderNumber)
+                ?: if (data is String || data is Number) {
+                    YouxiOrderStatus(
+                        orderNumber = parseYouxiOrderNumber(data).orEmpty().ifBlank { orderNumber },
+                        payState = 0,
+                        state = 0,
+                        orderStateName = "",
+                        price = null,
+                        modelName = "",
+                        location = "",
+                    )
+                } else {
+                    null
+                }
         }
 
     override suspend fun payOrder(orderNumber: String, payWay: Int): YouxiResult<YouxiWechatPay> =
-        callAsync("/washer/order/pay/v1", payOrderBody(orderNumber, payWay)) { data -> parseYouxiWechatPay(data) }
+        callAsync("/washer/order/pay/v1", payOrderBody(orderNumber, payWay)) { data ->
+            // 1.8.2：已支付/重复支付的订单，服务端可能不回 payData（返回 null 或 {paid:true}）。
+            // 这时不该报「格式异常」，而是给出一组空参数，交给界面提示「已支付，去刷新支付状态」。
+            parseYouxiWechatPay(data) ?: alreadyPaidPayMarker()
+        }
+
+    /** `/washer/order/pay/v1` 对已支付订单不回参时的占位：字段全空，[YouxiWechatPay.validationError] 会给出提示。 */
+    private fun alreadyPaidPayMarker(): YouxiWechatPay = YouxiWechatPay(
+        appId = "",
+        partnerId = "",
+        prepayId = "",
+        packageValue = "Sign=WXPay",
+        nonceStr = "",
+        timeStamp = "",
+        sign = "",
+        signType = "MD5",
+    )
 
     /**
      * 余额支付：`/washer/order/pay/v1 {orderNo, payWay:1, sellCouponPackageId:null}`。
@@ -134,6 +167,22 @@ class YouxiClient(
         .put("imei", imei)
         .put("couponId", "")
         .put("model", model)
+
+    /**
+     * 1.8.2：查价 `data` 除标量外还见过 `{price: 5.5}` / `{totalFee: "550"}` / `{amount: …}`。
+     * 只取金额字段，取不到就返回 null 交给上层报「数据格式异常」。
+     */
+    internal fun unwrapPrice(data: Any?): Any? {
+        val obj = when (data) {
+            is JSONObject -> data
+            is String -> runCatching { JSONObject(data.trim()) }.getOrNull()
+            else -> null
+        } ?: return null
+        for (key in listOf("price", "payPrice", "realPrice", "totalFee", "fee", "amount", "money")) {
+            if (obj.has(key) && !obj.isNull(key)) return obj.opt(key)
+        }
+        return obj.optJSONObject("order")?.opt("realPrice")
+    }
 
     /**
      * 创建订单的请求体，字段与 H5 `createOrder` 一致：
@@ -200,20 +249,45 @@ class YouxiClient(
      * 解析统一信封。悠洗的成功码是 `code == 1`，并且响应头会回吐新 token——
      * 这里只读业务体，不接管 token 刷新（本模块不保存服务端推送的令牌）。
      */
-    private fun <T : Any> parseResponse(response: Response, parse: (Any?) -> T?): YouxiResult<T> {
+    private fun <T : Any> parseResponse(
+        response: Response,
+        parse: (Any?) -> T?,
+        path: String = "",
+    ): YouxiResult<T> {
         val text = response.body?.string().orEmpty()
         val envelope = runCatching { JSONObject(text) }.getOrNull()
         if (!response.isSuccessful) {
             val msg = envelope?.string("message").orEmpty()
-            val unauthorized = response.code == 401 || response.code == 403
+            // 1.8.2：401 才是「令牌失效」；403 在悠洗是风控/限流（返回 HTML 或 JSON 都能见到），
+            // 把它当登出会让用户在一次连点刷新后被迫重新登录。
+            val unauthorized = response.code == 401
+            val riskControl = response.code == 403
             return YouxiResult.Err(
-                message = if (unauthorized) "登录已过期，请重新登录" else "悠洗服务返回错误：${msg.ifBlank { "HTTP ${response.code}" }}",
+                message = when {
+                    unauthorized -> "悠洗登录已失效，请重新登录"
+                    riskControl -> "悠洗暂时拒绝了本次请求（风控/限流），请稍后再试"
+                    else -> "悠洗服务返回错误：${msg.ifBlank { "HTTP ${response.code}" }}"
+                },
                 code = envelope?.optInt("code"),
                 unauthorized = unauthorized,
             )
         }
         if (envelope == null) {
-            return YouxiResult.Err("悠洗服务返回了无法解析的数据，请稍后重试")
+            // 1.8.2：200 + HTML 有两种来源——会话失效的登录页（重定向到 login 或含登录表单）与风控拦截页。
+            // 只有前者才算登出；风控页保持登录态，提示稍后重试即可。
+            val html = text.trimStart().startsWith("<")
+            val loginPage = html && (text.contains("login", ignoreCase = true) ||
+                text.contains("passport", ignoreCase = true) ||
+                text.contains("loginName", ignoreCase = true) ||
+                text.contains("password", ignoreCase = true))
+            return YouxiResult.Err(
+                message = when {
+                    loginPage -> "悠洗登录已失效，请重新登录"
+                    html -> "悠洗返回了网页而不是数据（可能被风控拦截），请稍后再试"
+                    else -> "悠洗服务返回了无法解析的数据，请稍后重试"
+                },
+                unauthorized = loginPage,
+            )
         }
         val code = if (envelope.has("code")) envelope.optInt("code", Int.MIN_VALUE) else Int.MIN_VALUE
         if (code == Int.MIN_VALUE) {
@@ -223,14 +297,15 @@ class YouxiClient(
             // 悠洗把业务失败也放在 HTTP 200 里（例如「亲，你点的太快了」），必须看 code。
             val msg = envelope.string("message").ifBlank { "服务请求失败（$code）" }
             return YouxiResult.Err(
-                message = msg,
+                message = if (code == 403) "悠洗暂时拒绝了本次请求（风控/限流）：$msg" else msg,
                 code = code,
-                unauthorized = code == 401 || code == 403,
+                // 业务码 403 同样是风控，不当登出。
+                unauthorized = code == 401,
             )
         }
         val parsed = runCatching { parse(envelope.opt("data")) }.getOrNull()
         return if (parsed == null) {
-            YouxiResult.Err("悠洗服务返回的数据格式异常，请稍后重试")
+            YouxiResult.Err(youxiParseFailure(path, response.code, code))
         } else {
             YouxiResult.Ok(parsed)
         }
@@ -241,7 +316,7 @@ class YouxiClient(
         body: JSONObject,
         parse: (Any?) -> T?,
     ): YouxiResult<T> = try {
-        buildCall(path, body).execute().use { response -> parseResponse(response, parse) }
+        buildCall(path, body).execute().use { response -> parseResponse(response, parse, path) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -276,7 +351,7 @@ class YouxiClient(
                     return
                 }
                 val result = try {
-                    response.use { parseResponse(it, parse) }
+                    response.use { parseResponse(it, parse, path) }
                 } catch (e: CancellationException) {
                     if (continuation.isActive) continuation.resumeWithException(e)
                     return
@@ -389,6 +464,26 @@ internal fun JSONObject.boolOrFalse(name: String): Boolean {
 /** 多个候选键里任一为真即为真（服务端不同版本给 `balancePayDisabled` / `balance_off` 等）。 */
 internal fun JSONObject.optBooleanLike(vararg names: String): Boolean =
     names.any { boolOrFalse(it) }
+
+/**
+ * 让「服务端返回的数据格式异常」可归因：带上接口路径、HTTP 码与业务码（不含 body、不含令牌）。
+ *
+ * 1.8.2 起解析失败都走这里，用户截图即可定位是哪个接口、哪种壳没被兼容。
+ */
+internal fun youxiParseFailure(path: String, httpCode: Int, bizCode: Int): String {
+    val where = when {
+        path.startsWith("/washer/order/create") -> "创建订单"
+        path.startsWith("/washer/order/state") -> "查询订单状态"
+        path.startsWith("/washer/order/pay") -> "获取支付参数"
+        path.startsWith("/washer/order/price") -> "查询应付金额"
+        path.startsWith("/washer/device/info") -> "读取设备套餐"
+        path.startsWith("/washer/operate/start") -> "提交启动"
+        path.startsWith("/auth/user/info") -> "读取账号信息"
+        path.startsWith("/washer/device/surround") -> "读取周边设备"
+        else -> "服务"
+    }
+    return "悠洗${where}接口（$path）返回了暂未识别的数据格式（HTTP $httpCode / code $bizCode），请稍后重试或到微信悠洗核对"
+}
 
 /** `/auth/user/info`：只保留脱敏手机号，响应里的明文 phone 不进入模型。 */
 private fun JSONObject.toUser(): YouxiUser? {

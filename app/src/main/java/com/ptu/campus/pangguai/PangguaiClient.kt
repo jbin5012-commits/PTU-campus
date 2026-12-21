@@ -33,6 +33,55 @@ internal interface PangguaiApi {
     suspend fun deviceReserves(goodsId: String): PangguaiResult<List<PangguaiReserve>>
     suspend fun deviceHealth(goodsId: String): PangguaiResult<PangguaiHealth>
     suspend fun deviceLastOrder(goodsId: String): PangguaiResult<PangguaiLastOrder>
+    /** 洗烘可售规格（下单前的 `skuId` 来源）。 */
+    suspend fun deviceSkus(goodsId: String): PangguaiResult<List<PangguaiSku>> =
+        PangguaiResult.Err("当前接口实现不支持规格查询")
+}
+
+/**
+ * 会改变设备/订单状态的写接口。与只读接口分开：所有写请求都要求 [PangguaiLocation]，
+ * 因为解锁与下单必须带 `orderRiskSign`（风控签名），而风控签名依赖 lat/lng/imei/categoryCode。
+ */
+internal interface PangguaiOrderApi {
+    suspend fun unlockWater(goodsId: String, skuId: String, payType: Int, location: PangguaiLocation): PangguaiResult<PangguaiOrder>
+    suspend fun unlockShower(goodsId: String, skuId: String, payType: Int, location: PangguaiLocation): PangguaiResult<PangguaiOrder>
+    suspend fun previewOrder(goodsId: String, skuId: String, location: PangguaiLocation): PangguaiResult<PangguaiOrder>
+    suspend fun createOrder(goodsId: String, skuId: String, location: PangguaiLocation): PangguaiResult<PangguaiOrder>
+    suspend fun endWater(goodsId: String): PangguaiResult<String>
+    suspend fun endShower(goodsId: String, orderNo: String): PangguaiResult<String>
+    suspend fun msgSync(msgId: String): PangguaiResult<String>
+}
+
+/**
+ * 风控签名所需的设备侧事实。
+ *
+ * 原 App 由定位 SDK 与 OAID 生成；本应用不申请定位权限时传 [NO_LOCATION]，
+ * 服务端在一些机房（`needLocation=false`）接受空坐标，否则会明确拒绝并要求补坐标。
+ */
+data class PangguaiLocation(
+    val imei: String,
+    val lat: String = "",
+    val lng: String = "",
+    val categoryCode: String = "",
+) {
+    val hasCoordinates: Boolean
+        get() = lat.isNotBlank() && lng.isNotBlank()
+
+    companion object {
+        val NO_LOCATION = PangguaiLocation(imei = "")
+
+        /**
+         * 把扫描到的设备标识映射成风控 `imei`：原 App 用 `IMEI`/`SN` 字段，回落到 `goodsId`
+         * （服务端对洗烘设备也接受 goodsId 作为设备指纹）。
+         */
+        fun of(target: PangguaiTarget, goodsId: String, lat: String = "", lng: String = "", categoryCode: String = "") =
+            PangguaiLocation(
+                imei = target.value.ifBlank { goodsId },
+                lat = lat,
+                lng = lng,
+                categoryCode = categoryCode,
+            )
+    }
 }
 
 /** 登录相关请求的取消接口；只有协程取消会终止 Call，不做任何业务失败自动重试。 */
@@ -57,7 +106,7 @@ class PangguaiClient(
     private val brand: String = "OnePlus",
     private val androidRelease: String = "14",
     private val deviceId: String = "",
-) : PangguaiApi, PangguaiAuthApi {
+) : PangguaiApi, PangguaiOrderApi, PangguaiAuthApi {
     // ---------------- 登录 ----------------
 
     fun needCaptcha(phone: String): PangguaiResult<Boolean> =
@@ -132,6 +181,10 @@ class PangguaiClient(
             (data as? JSONObject)?.toLastOrder()
         }
 
+    /** `/goods/normal/skus`：洗烘下单要的 `skuId`（价格、单位、是否可售）。 */
+    fun skus(goodsId: String): PangguaiResult<List<PangguaiSku>> =
+        call("/goods/normal/skus", listOf("goodsId" to goodsId)) { data -> parseSkus(data) }
+
     // ---------------- 可取消的设备只读查询（供页面生命周期使用） ----------------
 
     override suspend fun scanDevice(key: String, value: String): PangguaiResult<PangguaiScan> =
@@ -164,6 +217,73 @@ class PangguaiClient(
             (data as? JSONObject)?.toLastOrder()
         }
 
+    override suspend fun deviceSkus(goodsId: String): PangguaiResult<List<PangguaiSku>> =
+        callAsync("/goods/normal/skus", listOf("goodsId" to goodsId)) { data -> parseSkus(data) }
+
+    override suspend fun unlockWater(
+        goodsId: String,
+        skuId: String,
+        payType: Int,
+        location: PangguaiLocation,
+    ): PangguaiResult<PangguaiOrder> = callAsync(
+        path = WATER_UNLOCK_PATH,
+        fields = listOf("skuId" to skuId, "promotions" to "", "payType" to payType.toString()),
+        risk = location,
+    ) { data -> parseUnlockOrder(data, "water") }
+
+    override suspend fun unlockShower(
+        goodsId: String,
+        skuId: String,
+        payType: Int,
+        location: PangguaiLocation,
+    ): PangguaiResult<PangguaiOrder> = callAsync(
+        path = SHOWER_UNLOCK_PATH,
+        fields = listOf("skuId" to skuId, "promotions" to "", "payType" to payType.toString()),
+        risk = location,
+    ) { data -> parseUnlockOrder(data, "shower") }
+
+    override suspend fun previewOrder(
+        goodsId: String,
+        skuId: String,
+        location: PangguaiLocation,
+    ): PangguaiResult<PangguaiOrder> = callAsync(
+        path = ORDER_PREVIEW_PATH,
+        fields = listOf(
+            "items" to "$goodsId:$skuId",
+            "promotions" to "",
+            "forAutoSelectPromotion" to "true",
+        ),
+        risk = location,
+    ) { data -> parsePreviewOrder(data) }
+
+    override suspend fun createOrder(
+        goodsId: String,
+        skuId: String,
+        location: PangguaiLocation,
+    ): PangguaiResult<PangguaiOrder> = callAsync(
+        path = ORDER_CREATE_PATH,
+        fields = listOf("items" to "$goodsId:$skuId", "promotions" to ""),
+        risk = location,
+    ) { data -> parseCreateOrder(data) }
+
+    override suspend fun endWater(goodsId: String): PangguaiResult<String> =
+        callAsync("/goods/endWater", listOf("goodsId" to goodsId)) { "已提交结束" }
+
+    override suspend fun endShower(goodsId: String, orderNo: String): PangguaiResult<String> =
+        callAsync(
+            "/shower/goods/remoteEnd",
+            listOf("goodsId" to goodsId) + if (orderNo.isNotBlank()) listOf("orderNo" to orderNo) else emptyList(),
+        ) { "已提交结束" }
+
+    override suspend fun msgSync(msgId: String): PangguaiResult<String> =
+        callAsync("/machine/msg/sync", listOf("msgId" to msgId)) { data ->
+            val obj = data as? JSONObject ?: return@callAsync null
+            listOf(obj.text("state"), obj.text("code"), obj.text("msg"))
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+                .ifBlank { "已受理" }
+        }
+
     // ---------------- 签名与传输 ----------------
 
     internal data class SignedRequest(
@@ -176,6 +296,7 @@ class PangguaiClient(
         path: String,
         fields: List<Pair<String, String>>,
         timestamp: Long = clock(),
+        risk: PangguaiLocation? = null,
     ): SignedRequest {
         require(path.startsWith("/")) { "path 必须以 / 开头" }
         val ts = timestamp.toString()
@@ -200,6 +321,16 @@ class PangguaiClient(
                 "Android $androidRelease; userChannel:android_app; version:$APP_VERSION) OkHttp/4.12.0",
             "Content-Type" to FORM_CONTENT_TYPE,
         )
+        // 1.8.2：解锁与下单路径必须再带一套 orderRiskSign（HeadInterceptor 的风控分支）。
+        if (path in RISK_PATHS) {
+            val loc = risk ?: PangguaiLocation.NO_LOCATION
+            headers["imei"] = loc.imei
+            headers["categoryCode"] = loc.categoryCode
+            headers["lat"] = loc.lat
+            headers["lng"] = loc.lng
+            headers["orderRiskTimestamp"] = ts
+            headers["orderRiskSign"] = orderRiskSign(path, ts, loc)
+        }
         return SignedRequest(
             url = baseUrl.trimEnd('/') + path,
             headers = headers,
@@ -211,8 +342,24 @@ class PangguaiClient(
         )
     }
 
-    private fun buildCall(path: String, fields: List<Pair<String, String>>): Call {
-        val signed = signedRequest(path, fields)
+    /**
+     * 风控签名（`pangguai_api.json → signing.orderRisk`）：
+     * `sha256("appSecret=$LOCATION_SECRET&categoryCode=…&channel=android_app&imei=…&lat=…&lng=…&timestamp=…&token=…&version=…&$path")`。
+     * 与普通签名共用同一个 timestamp。
+     */
+    internal fun orderRiskSign(path: String, timestamp: String, location: PangguaiLocation): String =
+        sha256Hex(
+            "appSecret=$LOCATION_SECRET&categoryCode=${location.categoryCode}&channel=android_app" +
+                "&imei=${location.imei}&lat=${location.lat}&lng=${location.lng}" +
+                "&timestamp=$timestamp&token=$token&version=$APP_VERSION&$path",
+        )
+
+    private fun buildCall(
+        path: String,
+        fields: List<Pair<String, String>>,
+        risk: PangguaiLocation? = null,
+    ): Call {
+        val signed = signedRequest(path, fields, risk = risk)
         val builder = Request.Builder().url(signed.url)
         signed.headers.forEach { (name, value) -> builder.header(name, value) }
         val request = builder
@@ -313,10 +460,11 @@ class PangguaiClient(
     private fun <T : Any> call(
         path: String,
         fields: List<Pair<String, String>>,
+        risk: PangguaiLocation? = null,
         parse: (Any?) -> T?,
     ): PangguaiResult<T> {
         return try {
-            buildCall(path, fields).execute().use { response -> parseResponse(response, parse) }
+            buildCall(path, fields, risk).execute().use { response -> parseResponse(response, parse) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -332,10 +480,11 @@ class PangguaiClient(
     private suspend fun <T : Any> callAsync(
         path: String,
         fields: List<Pair<String, String>>,
+        risk: PangguaiLocation? = null,
         parse: (Any?) -> T?,
     ): PangguaiResult<T> = suspendCancellableCoroutine { continuation ->
         val call = try {
-            buildCall(path, fields)
+            buildCall(path, fields, risk)
         } catch (e: CancellationException) {
             continuation.resumeWithException(e)
             return@suspendCancellableCoroutine
@@ -396,6 +545,27 @@ class PangguaiClient(
             }
             return String(out)
         }
+
+        /**
+         * 风控密钥（`signing.orderRisk.secret`，明文 Base64 同一串）。
+         * 只有 [RISK_PATHS] 里的路径才会用到它。
+         */
+        internal val LOCATION_SECRET: String = String(
+            java.util.Base64.getDecoder().decode(SECRET_ENCODED),
+            Charsets.UTF_8,
+        )
+
+        /** 需要 `orderRiskSign` 的三个路径（与原 App HeadInterceptor 完全一致）。 */
+        internal val RISK_PATHS = setOf(
+            "/goods/water/unlock",
+            "/goods/shower/unlock",
+            "/trade/create",
+        )
+
+        internal const val WATER_UNLOCK_PATH = "/goods/water/unlock"
+        internal const val SHOWER_UNLOCK_PATH = "/goods/shower/unlock"
+        internal const val ORDER_PREVIEW_PATH = "/trade/preview/v4"
+        internal const val ORDER_CREATE_PATH = "/trade/create"
 
         internal fun defaultHttp(): OkHttpClient = HttpClients.builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -523,3 +693,112 @@ private fun JSONObject.toLastOrder(): PangguaiLastOrder = PangguaiLastOrder(
     goodsId = text("lastGoodsId"),
     goodsName = text("lastGoodsName"),
 )
+
+// ---------------- 解锁 / 下单解析（1.8.2） ----------------
+
+/**
+ * `/goods/normal/skus`：`data` 是响应壳的时候可能再包一层 `{skus:[…]}` / `{items:[…]}` / `{list:[…]}`。
+ * 没有任何 skuId 的记录直接丢弃：下单必须带 skuId，占位项对外只会制造错误。
+ */
+private fun parseSkus(data: Any?): List<PangguaiSku>? {
+    val arr: JSONArray = when (data) {
+        is JSONArray -> data
+        is JSONObject -> when {
+            data.has("skuId") -> JSONArray().put(data)
+            else -> data.optJSONArray("skus") ?: data.optJSONArray("items")
+                ?: data.optJSONArray("list") ?: data.optJSONArray("records")
+                ?: data.optJSONArray("data") ?: return emptyList()
+        }
+        else -> return null
+    }
+    return buildList {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val skuId = firstText(obj, "skuId", "sku_id", "id", "goodsSkuId")
+            if (skuId.isBlank()) continue
+            add(
+                PangguaiSku(
+                    skuId = skuId,
+                    name = firstText(obj, "name", "skuName", "title", "goodsSkuName"),
+                    categoryName = firstText(obj, "categoryName", "typeName", "functionDescribe"),
+                    price = firstText(obj, "price", "sellPrice", "realPrice", "amount"),
+                    originPrice = firstText(obj, "originPrice", "linePrice", "oldPrice"),
+                    unit = firstText(obj, "unit", "measureUnit", "unitName", "useTime"),
+                    description = firstText(obj, "description", "describe", "tips", "remark"),
+                    canUse = if (obj.has("canUse")) obj.optBoolean("canUse", true) else true,
+                ),
+            )
+        }
+    }
+}
+
+private fun firstText(obj: JSONObject, vararg names: String): String {
+    for (name in names) {
+        val value = obj.text(name)
+        if (value.isNotBlank()) return value
+    }
+    return ""
+}
+
+/**
+ * 解锁回执：`{orderNo, msgId}`（部分版本 `{orderId, msgId}`），洗烘还会带 `cmd`（蓝牙指令）。
+ * 没有任何单号说明服务端没受理，这时让上层按「格式异常」提示检查设备状态。
+ */
+private fun parseUnlockOrder(data: Any?, type: String): PangguaiOrder? {
+    val obj = when (data) {
+        is JSONObject -> data
+        is String -> data.trim().takeIf { it.isNotEmpty() }?.let { runCatching { JSONObject(it) }.getOrNull() }
+        else -> null
+    } ?: return null
+    val orderNo = firstText(obj, "orderNo", "orderNumber", "orderNum", "outTradeNo")
+    val orderId = firstText(obj, "orderId", "id")
+    if (orderNo.isBlank() && orderId.isBlank()) return null
+    return PangguaiOrder(
+        orderNo = orderNo,
+        orderId = orderId,
+        msgId = firstText(obj, "msgId", "messageId"),
+        price = firstText(obj, "price", "realPrice", "amount"),
+        originPrice = firstText(obj, "originPrice", "linePrice"),
+        discountPrice = firstText(obj, "discountPrice", "discount"),
+        startCmd = obj.optJSONObject("cmd") != null || obj.has("bleCmd"),
+        rawType = type,
+    )
+}
+
+/** `/trade/preview/v4`：`{realPrice, discountPrice, originPrice, items[], promotions[]}`。 */
+private fun parsePreviewOrder(data: Any?): PangguaiOrder? {
+    val obj = data as? JSONObject ?: return null
+    val real = firstText(obj, "realPrice", "price", "payPrice", "amount")
+    val origin = firstText(obj, "originPrice", "linePrice")
+    val discount = firstText(obj, "discountPrice", "discount")
+    // 三个金额都没有说明这个版本不返回价格，按「以收银台为准」处理（不是失败）。
+    if (real.isBlank() && origin.isBlank()) return null
+    return PangguaiOrder(
+        orderNo = "",
+        orderId = "",
+        msgId = "",
+        price = real,
+        originPrice = origin,
+        discountPrice = discount,
+        startCmd = false,
+        rawType = "preview",
+    )
+}
+
+/** `/trade/create`：`{orderId, tradeNo, tradeType}`，支付时用 tradeNo。 */
+private fun parseCreateOrder(data: Any?): PangguaiOrder? {
+    val obj = data as? JSONObject ?: return null
+    val tradeNo = firstText(obj, "tradeNo", "orderNo", "orderNumber")
+    val orderId = firstText(obj, "orderId", "id")
+    if (tradeNo.isBlank() && orderId.isBlank()) return null
+    return PangguaiOrder(
+        orderNo = tradeNo,
+        orderId = orderId,
+        msgId = firstText(obj, "msgId"),
+        price = firstText(obj, "realPrice", "price", "payPrice"),
+        originPrice = firstText(obj, "originPrice"),
+        discountPrice = firstText(obj, "discountPrice"),
+        startCmd = false,
+        rawType = firstText(obj, "tradeType"),
+    )
+}

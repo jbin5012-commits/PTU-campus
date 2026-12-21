@@ -117,30 +117,47 @@ object AutoSync {
         return result
     }
 
-    private fun runCx(app: Context, repo: Repository, d: com.ptu.campus.data.AppData): Result {
+    private fun runCx(app: Context, repo: Repository, @Suppress("UNUSED_PARAMETER") dLoaded: com.ptu.campus.data.AppData): Result {
+        // 快照是 runAll 开头读的；登录可能刚好在它之后完成（密码由 KeyStore 加密，此时读不到明文），
+        // 所以这里进锁重读一次，和 Repository.update 共用同一把进程级锁，避免「拿旧快照判未登录」。
+        val d = repo.load()
         if (!d.chaoxingLoggedIn && d.cxUser.isBlank()) return Result("学习通", true, "未登录，跳过")
         val client = ChaoxingClient.open(app)
+        // 代次快照：同步期间若有人重新登录 / 主动退出，本次结果已过时，不允许改登录态。
+        val epoch = client.loginEpoch()
         var outcome = runCatching { client.sync() }.getOrElse {
             ChaoxingClient.SyncOutcome(false, emptyList(), emptyList(), emptyList(), listOf(it.message ?: "网络错误"), System.currentTimeMillis())
         }
+        // 只有服务端**明确**判定会话失效才谈重登；断网 / 超时 / 5xx 直接按可重试失败处理，
+        // 既不去拿网络问题换密码重登，也绝不把本地登录态抹掉。
+        // 以前：任何 ok=false 都会先尝试重登、失败就 chaoxingLoggedIn=false —— 弱网一次即被踢下线。
         if (!outcome.ok) {
-            val pwd = Crypto.decrypt(d.cxPasswordEnc)
-            if (d.cxFid.isNotBlank() && d.cxUser.isNotBlank() && pwd.isNotBlank()) {
-                val relogin = runCatching { client.login(d.cxFid, d.cxUser, pwd) }.getOrElse { ChaoxingClient.LoginOutcome(false, it.message ?: "网络错误") }
-                if (relogin.ok) {
-                    outcome = runCatching { client.sync() }.getOrElse {
-                        ChaoxingClient.SyncOutcome(false, emptyList(), emptyList(), emptyList(), listOf(it.message ?: "网络错误"), System.currentTimeMillis())
+            if (outcome.sessionExpired) {
+                val pwd = Crypto.decrypt(d.cxPasswordEnc)
+                if (d.cxFid.isNotBlank() && d.cxUser.isNotBlank() && pwd.isNotBlank()) {
+                    val relogin = runCatching { client.login(d.cxFid, d.cxUser, pwd) }.getOrElse { ChaoxingClient.LoginOutcome(false, it.message ?: "网络错误") }
+                    if (relogin.ok) {
+                        outcome = runCatching { client.sync() }.getOrElse {
+                            ChaoxingClient.SyncOutcome(false, emptyList(), emptyList(), emptyList(), listOf(it.message ?: "网络错误"), System.currentTimeMillis())
+                        }
+                    } else {
+                        if (client.loginEpoch() == epoch) repo.update { it.copy(chaoxingLoggedIn = false) }
+                        return Result("学习通", false, "重登失败：${relogin.message}")
                     }
-                } else {
-                    repo.update { it.copy(chaoxingLoggedIn = false) }
-                    return Result("学习通", false, "重登失败：${relogin.message}")
                 }
+                if (!outcome.ok) {
+                    // 重登后仍被服务端判失效：确定过期，落库为未登录。
+                    if (client.loginEpoch() == epoch) repo.update { it.copy(chaoxingLoggedIn = false) }
+                    return Result("学习通", false, outcome.errors.firstOrNull() ?: "会话已过期")
+                }
+            } else {
+                // 暂时不可用：保留本地登录态，只回报失败（供同步健康中心退避与提示）。
+                return Result("学习通", false, outcome.errors.firstOrNull() ?: "网络暂时不可用，稍后重试")
             }
         }
-        if (!outcome.ok) {
-            repo.update { it.copy(chaoxingLoggedIn = false) }
-            return Result("学习通", false, outcome.errors.firstOrNull() ?: "同步失败")
-        }
+        if (!outcome.ok) return Result("学习通", false, outcome.errors.firstOrNull() ?: "同步失败")
+        // 期间重新登录 / 导入网页会话 / 退出：这份数据属于旧会话，丢弃（绝不回写）。
+        if (client.loginEpoch() != epoch) return Result("学习通", false, "会话已更新，本次结果丢弃")
         val modelAssignments = outcome.assignments.map {
             Assignment(id = it.id, subject = it.subject, title = it.title, dueAt = it.dueAt, source = "学习通", submitted = it.submitted)
         }

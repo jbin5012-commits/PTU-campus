@@ -14,11 +14,16 @@ import com.ptu.campus.pangguai.PangguaiDeviceSnapshot
 import com.ptu.campus.pangguai.PangguaiFavorite
 import com.ptu.campus.pangguai.PangguaiFavoriteRules
 import com.ptu.campus.pangguai.PangguaiFavoritesStore
+import com.ptu.campus.pangguai.PangguaiLoadStatus
+import com.ptu.campus.pangguai.PangguaiLocation
+import com.ptu.campus.pangguai.PangguaiOrder
 import com.ptu.campus.pangguai.PangguaiQr
 import com.ptu.campus.pangguai.PangguaiResult
+import com.ptu.campus.pangguai.PangguaiSku
 import com.ptu.campus.pangguai.PangguaiSession
 import com.ptu.campus.pangguai.PangguaiSessionLoad
 import com.ptu.campus.pangguai.PangguaiSessionStore
+import com.ptu.campus.pangguai.PangguaiTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,16 +61,48 @@ data class PangguaiUiState(
     val device: PangguaiDeviceSnapshot = PangguaiDeviceSnapshot(),
     val favorites: List<PangguaiFavorite> = emptyList(),
     val favoritesLoading: Boolean = false,
+    /** 解锁 / 下单面板（1.8.2）。 */
+    val order: PangguaiOrderUi = PangguaiOrderUi(),
 )
 
 /**
- * 胖乖生活页面的状态机：短信登录（含阿里云验证码 WebView）与只读设备查询。
- * 不提供解锁、下单、支付等写操作；查询结果只保留在内存中。
+ * 胖乖生活解锁 / 下单面板的状态。
  *
- * 所有协程都运行在传入的 [scope]（AppViewModel 的 viewModelScope）上：
- * 页面销毁 / ViewModel 清理时，登录、验证码、倒计时和设备查询任务都会随之取消，
- * OkHttp 的 enqueue 回调通过 invokeOnCancellation 取消到底层 Call。
+ * 流程：扫码拿到 goodsId → 读规格（`/goods/normal/skus`）→ 选规格 → 解锁（饮水/淋浴，`unlock`）
+ * 或创建待支付订单（洗烘，`/trade/create`）→ 复制单号到官方付款 → 结束（`endWater` / `remoteEnd`）。
+ * 所有写请求都带风控签名，坐标默认留空（`needLocation=false` 的机房可直接用）。
  */
+data class PangguaiOrderUi(
+    val open: Boolean = false,
+    val categoryCode: String = "",
+    val skus: List<PangguaiSku> = emptyList(),
+    val skusStatus: PangguaiLoadStatus = PangguaiLoadStatus.IDLE,
+    val skusError: String = "",
+    val skuId: String = "",
+    /** 1 = 余额，12 = 微信。 */
+    val payType: Int = PAY_TYPE_BALANCE,
+    val lat: String = "",
+    val lng: String = "",
+    val busy: Boolean = false,
+    val busyLabel: String = "",
+    val error: String = "",
+    val message: String = "",
+    val preview: PangguaiOrder? = null,
+    val order: PangguaiOrder? = null,
+    /** 用户已确认（二次确认）后才发写请求；余额/微信解锁都会实扣，必须先确认。 */
+    val confirming: Boolean = false,
+    val lastMsg: String = "",
+) {
+    val selectedSku: PangguaiSku? get() = skus.firstOrNull { it.skuId == skuId }
+    val canAct: Boolean get() = !busy && skuId.isNotBlank()
+    val done: Boolean get() = order != null && order.number.isNotBlank()
+
+    companion object {
+        const val PAY_TYPE_BALANCE = 1
+        const val PAY_TYPE_WECHAT = 12
+    }
+
+}
 class PangguaiController(
     private val app: Application,
     private val scope: CoroutineScope,
@@ -77,6 +114,288 @@ class PangguaiController(
     private val favoritesMutex = Mutex()
 
     private var client: PangguaiClient = newClient("")
+
+    /** 解锁/下单面板的代次：换设备、收起、退出时递增，迟到的规格与写请求回执据此丢弃。 */
+    private var orderToken = 0L
+
+    /** 最近一次打开面板时的风控设备事实（imei / 坐标 / 类别码）。 */
+    private var orderLocation: PangguaiLocation = PangguaiLocation.NO_LOCATION
+
+    /** 写接口统一入口：把请求串到 scope 上，取消时 OkHttp 层也会取消。 */
+    private suspend fun <T> runWrite(block: suspend () -> PangguaiResult<T>): PangguaiResult<T> = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        PangguaiResult.Err(e.message?.takeIf { it.isNotBlank() } ?: "请求未完成，请稍后重试")
+    }
+
+    // ---------------- 解锁 / 下单（1.8.2） ----------------
+
+    /** 打开解锁面板并读取规格；[categoryCode] 来自扫码结果（决定走 unlock 还是 trade/create）。 */
+    fun openOrder(categoryCode: String = ui.device.goods?.categoryCode.orEmpty()) {
+        if (!ui.loggedIn) return
+        val goodsId = ui.device.goods?.goodsId.orEmpty()
+        if (goodsId.isBlank()) {
+            ui = ui.copy(order = ui.order.copy(open = false, error = "先扫码查到设备，再解锁或下单"))
+            return
+        }
+        val control = riskControlFor(goodsId, ui.device.lookupKey, ui.device.lookupValue, categoryCode)
+        ui = ui.copy(
+            order = PangguaiOrderUi(
+                open = true,
+                categoryCode = categoryCode,
+                payType = when {
+                    ui.device.goods?.payTypes?.contains(PangguaiOrderUi.PAY_TYPE_BALANCE) == true ->
+                        PangguaiOrderUi.PAY_TYPE_BALANCE
+                    ui.device.goods?.payTypes?.contains(PangguaiOrderUi.PAY_TYPE_WECHAT) == true ->
+                        PangguaiOrderUi.PAY_TYPE_WECHAT
+                    else -> PangguaiOrderUi.PAY_TYPE_BALANCE
+                },
+                skusStatus = PangguaiLoadStatus.LOADING,
+            ),
+        )
+        orderLocation = control
+        loadSkus(goodsId)
+    }
+
+    /** 只读的规格列表（normal/skus）；失败不影响设备详情展示。 */
+    fun retrySkus() {
+        val goodsId = ui.device.goods?.goodsId.orEmpty()
+        if (goodsId.isBlank() || ui.order.skusStatus == PangguaiLoadStatus.LOADING) return
+        ui = ui.copy(order = ui.order.copy(skusStatus = PangguaiLoadStatus.LOADING, skusError = ""))
+        loadSkus(goodsId)
+    }
+
+    fun closeOrder() {
+        ++orderToken
+        ui = ui.copy(order = PangguaiOrderUi())
+    }
+
+    fun selectSku(skuId: String) {
+        if (ui.order.busy) return
+        ui = ui.copy(order = ui.order.copy(skuId = skuId, error = "", message = "", preview = null, confirming = false))
+    }
+
+    fun selectPayType(payType: Int) {
+        if (ui.order.busy) return
+        if (payType != PangguaiOrderUi.PAY_TYPE_BALANCE && payType != PangguaiOrderUi.PAY_TYPE_WECHAT) return
+        ui = ui.copy(order = ui.order.copy(payType = payType))
+    }
+
+    /** 手填坐标（lat,lng），只有机房校验定位时才需要；传空串清除。 */
+    fun updateCoordinates(raw: String) {
+        val parts = raw.split(',', '，', ' ')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val lat = parts.getOrNull(0).orEmpty()
+        val lng = parts.getOrNull(1).orEmpty()
+        val valid = (lat.isBlank() && lng.isBlank()) || (lat.toDoubleOrNull() != null && lng.toDoubleOrNull() != null)
+        if (!valid) {
+            ui = ui.copy(order = ui.order.copy(error = "坐标格式应为「纬度,经度」，例如 25.4598,119.0105"))
+            return
+        }
+        ui = ui.copy(order = ui.order.copy(lat = lat, lng = lng, error = ""))
+    }
+
+    /**
+     * 第一步：请求二次确认（解锁/下单都会实扣或占用金额，不能点一下就直接发）。
+     * 洗烘先试预览（trade/preview）拿金额；预览失败只是没有金额，不阻断。
+     */
+    fun requestConfirm() {
+        val order = ui.order
+        if (!ui.loggedIn || order.busy) return
+        val sku = order.selectedSku
+        if (sku == null) {
+            ui = ui.copy(order = order.copy(error = "先选择一个规格"))
+            return
+        }
+        val goodsId = ui.device.goods?.goodsId.orEmpty()
+        if (goodsId.isBlank()) return
+        val epoch = accountEpoch
+        val token = orderToken
+        ui = ui.copy(order = order.copy(busy = true, busyLabel = "正在向胖乖确认金额…", error = "", message = ""))
+        scope.launch {
+            val location = orderLocation
+            val isUnlock = isUnlockCategory(order.categoryCode)
+            val result: PangguaiResult<PangguaiOrder>? = if (isUnlock) null else
+                runWrite { client.previewOrder(goodsId, sku.skuId, location) }
+            if (epoch != accountEpoch || token != orderToken) return@launch
+            val preview = (result as? PangguaiResult.Ok)?.value
+            ui = ui.copy(
+                order = ui.order.copy(
+                    busy = false,
+                    busyLabel = "",
+                    preview = preview,
+                    confirming = true,
+                    message = if (preview?.price?.isNotBlank() == true) {
+                        "预计 ¥${preview.price}，确认后提交"
+                    } else {
+                        "金额以胖乖收银台为准，确认后提交"
+                    },
+                ),
+            )
+        }
+    }
+
+    fun cancelConfirm() {
+        if (ui.order.busy) return
+        ui = ui.copy(order = ui.order.copy(confirming = false, message = ""))
+    }
+
+    /** 第二步：确认后才发写请求——饮水/淋浴走 unlock，洗烘走 trade/create。 */
+    fun confirmOrder() {
+        val order = ui.order
+        if (!ui.loggedIn || order.busy || !order.confirming) return
+        val sku = order.selectedSku
+        val goodsId = ui.device.goods?.goodsId.orEmpty()
+        if (sku == null || goodsId.isBlank()) return
+        val epoch = accountEpoch
+        val token = orderToken
+        val location = orderLocation
+        val unlock = isUnlockCategory(order.categoryCode)
+        val payType = order.payType
+        val categoryCode = order.categoryCode
+        val label = if (unlock) "正在提交解锁…" else "正在创建订单…"
+        ui = ui.copy(order = order.copy(busy = true, busyLabel = label, error = "", message = "", confirming = false))
+        scope.launch {
+            val result = runWrite {
+                when {
+                    categoryCode == CATEGORY_WATER -> client.unlockWater(goodsId, sku.skuId, payType, location)
+                    unlock -> client.unlockShower(goodsId, sku.skuId, payType, location)
+                    else -> client.createOrder(goodsId, sku.skuId, location)
+                }
+            }
+            if (epoch != accountEpoch || token != orderToken) return@launch
+            when (result) {
+                is PangguaiResult.Ok -> {
+                    val created = result.value
+                    ui = ui.copy(
+                        order = ui.order.copy(
+                            busy = false,
+                            busyLabel = "",
+                            order = created,
+                            message = buildString {
+                                append(if (unlock) "已解锁" else "订单已创建")
+                                if (created.number.isNotBlank()) append("，单号 ${created.number}")
+                                if (!unlock) append("，请在胖乖生活完成付款")
+                            },
+                        ),
+                    )
+                    if (created.msgId.isNotBlank()) pollMsg(created.msgId)
+                    query.retryDetails()
+                }
+
+                is PangguaiResult.Err -> {
+                    if (result.unauthorized) {
+                        expireSession()
+                    } else {
+                        ui = ui.copy(order = ui.order.copy(busy = false, busyLabel = "", error = result.message))
+                    }
+                }
+            }
+        }
+    }
+
+    /** 结束使用：饮水 endWater，淋浴/洗烘 remoteEnd（有单号就带上）。 */
+    fun endCurrent() {
+        val order = ui.order
+        if (!ui.loggedIn || order.busy) return
+        val goodsId = ui.device.goods?.goodsId.orEmpty()
+        if (goodsId.isBlank()) return
+        val epoch = accountEpoch
+        val token = orderToken
+        val orderNo = order.order?.number.orEmpty()
+        val categoryCode = order.categoryCode.ifBlank { ui.device.goods?.categoryCode.orEmpty() }
+        ui = ui.copy(order = order.copy(busy = true, busyLabel = "正在提交结束…", error = "", message = ""))
+        scope.launch {
+            val result = runWrite {
+                if (categoryCode == CATEGORY_WATER) client.endWater(goodsId) else client.endShower(goodsId, orderNo)
+            }
+            if (epoch != accountEpoch || token != orderToken) return@launch
+            when (result) {
+                is PangguaiResult.Ok -> {
+                    ui = ui.copy(order = ui.order.copy(busy = false, busyLabel = "", message = result.value))
+                    query.retryDetails()
+                    query.retryStatus()
+                }
+
+                is PangguaiResult.Err -> {
+                    if (result.unauthorized) {
+                        expireSession()
+                    } else {
+                        ui = ui.copy(order = ui.order.copy(busy = false, busyLabel = "", error = result.message))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadSkus(goodsId: String) {
+        val epoch = accountEpoch
+        val token = orderToken
+        scope.launch {
+            val result = runWrite { client.deviceSkus(goodsId) }
+            if (epoch != accountEpoch || token != orderToken) return@launch
+            when (result) {
+                is PangguaiResult.Ok -> {
+                    val list = result.value
+                    val keep = list.firstOrNull { it.skuId == ui.order.skuId } ?: list.firstOrNull()
+                    ui = ui.copy(
+                        order = ui.order.copy(
+                            skus = list,
+                            skusStatus = PangguaiLoadStatus.LOADED,
+                            skusError = if (list.isEmpty()) "胖乖没有返回可售规格，请稍后重试" else "",
+                            skuId = keep?.skuId.orEmpty(),
+                        ),
+                    )
+                }
+
+                is PangguaiResult.Err -> {
+                    if (result.unauthorized) {
+                        expireSession()
+                    } else {
+                        ui = ui.copy(
+                            order = ui.order.copy(
+                                skusStatus = PangguaiLoadStatus.ERROR,
+                                skusError = result.message,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 指令回执轮询：machine/msg/sync，最多 6 次、每次 2 秒；取消随控件生命周期。 */
+    private fun pollMsg(msgId: String) {
+        val epoch = accountEpoch
+        val token = orderToken
+        scope.launch {
+            repeat(6) { attempt ->
+                delay(if (attempt == 0) 800L else 2_000L)
+                if (epoch != accountEpoch || token != orderToken) return@launch
+                val state = runWrite { client.msgSync(msgId) }
+                if (epoch != accountEpoch || token != orderToken) return@launch
+                if (state is PangguaiResult.Ok) {
+                    ui = ui.copy(order = ui.order.copy(lastMsg = state.value))
+                    if (state.value.contains("成功") || state.value.contains("完成")) return@launch
+                }
+            }
+        }
+    }
+
+    /** 风控签名用的设备事实：优先扫描时的 IMEI/SN，其次 goodsId；坐标取面板里填的值。 */
+    private fun riskControlFor(goodsId: String, key: String, value: String, categoryCode: String): PangguaiLocation {
+        val target = PangguaiTarget(key = key.ifBlank { "goodsId" }, value = value.ifBlank { goodsId })
+        return PangguaiLocation.of(
+            target = target,
+            goodsId = goodsId,
+            lat = ui.order.lat,
+            lng = ui.order.lng,
+            categoryCode = categoryCode.ifBlank { ui.device.goods?.categoryCode.orEmpty() },
+        )
+    }
 
     /** 供设备查询编排器调用；始终转发到当前登录态的 client，而不是创建时的旧实例。 */
     private val deviceApi: PangguaiApi = object : PangguaiApi {
@@ -706,6 +1025,15 @@ class PangguaiController(
         cancelAuthWork()
         query.reset()
     }
+
+}
+/** 胖乖设备类别：饮水机走 unlock / endWater，淋浴与洗烘走 shower unlock / remoteEnd 与 trade 系列。 */
+internal const val CATEGORY_WATER = "water"
+
+/** 需要「解锁」而不是「下单」的类别：饮水与淋浴。 */
+internal fun isUnlockCategory(categoryCode: String): Boolean {
+    val code = categoryCode.trim().lowercase()
+    return code.isNotEmpty() && (code == CATEGORY_WATER || code.startsWith("shower") || code == "bath")
 }
 
 internal fun normalizePhone(raw: String): String {
@@ -719,3 +1047,6 @@ internal fun isValidPhone(phone: String): Boolean = phone.matches(Regex("^1[3-9]
 
 internal fun maskPhone(phone: String): String =
     if (phone.length == 11) "${phone.take(3)}****${phone.takeLast(4)}" else "已登录"
+
+
+

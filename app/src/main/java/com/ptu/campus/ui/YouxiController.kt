@@ -22,6 +22,7 @@ import com.ptu.campus.youxi.YouxiResult
 import com.ptu.campus.youxi.YouxiSession
 import com.ptu.campus.youxi.YouxiSessionLoad
 import com.ptu.campus.youxi.YouxiSessionStore
+import com.ptu.campus.youxi.YouxiTokenExpiry
 import com.ptu.campus.youxi.YouxiWechatPay
 import com.ptu.campus.youxi.YouxiWechatPayBridge
 import com.ptu.campus.youxi.YouxiWechatPayLauncher
@@ -208,6 +209,15 @@ class YouxiController(
                     )
                     query.refresh(ui.deviceType)
                 }
+
+                is YouxiSessionLoad.Expired -> {
+                    // 令牌确实过期了：保留密文（不删、不清空），只把界面切回登录卡片并说清原因。
+                    ui = YouxiUiState(
+                        sessionLoading = false,
+                        deviceType = ui.deviceType,
+                        error = "本机保存的悠洗令牌已过期（有效期约半年），请重新登录",
+                    )
+                }
             }
         }
     }
@@ -216,6 +226,25 @@ class YouxiController(
     fun retryLoadSession() {
         if (ui.sessionLoading || ui.loggedIn) return
         startSessionLoad()
+    }
+
+    /**
+     * 回到悠洗页时补一次刷新。
+     *
+     * 切后台久了再回来，OkHttp 复用的那条连接多半已经死掉，用户看到的是空的设备列表且永远不会自己恢复；
+     * 之前已经报过「网络请求失败」的，回页时直接重试。这里只处理查询，不碰 legacy 的读盘流程：
+     * [startSessionLoad] 从不覆盖内存里的 [client]，所以重试不会把刚登录的会话盖成旧令牌。
+     */
+    fun onShown() {
+        if (!ui.loggedIn || ui.sessionLoading) return
+        val device = ui.device
+        if (device.isBusy) return
+        val failedByNetwork = device.devicesStatus == YouxiLoadStatus.ERROR &&
+            (device.devicesError.contains("网络") || device.devicesError.contains("超时"))
+        val neverLoaded = device.devicesStatus == YouxiLoadStatus.IDLE &&
+            device.userStatus == YouxiLoadStatus.IDLE
+        if (!failedByNetwork && !neverLoaded) return
+        query.refresh(ui.deviceType)
     }
 
     // ---------------- 令牌登录 ----------------
@@ -369,6 +398,11 @@ class YouxiController(
 
     /** 会话落地：验证令牌可用 → 保存 → 切换到已登录态。短信登录与令牌登录共用。 */
     private suspend fun adoptSession(token: String, savedNotice: String) {
+        // 短信登录刚换来的令牌不可能过期；这里只防时钟异常/服务端下发旧票，免得白跑一次校验再落盘。
+        if (YouxiTokenExpiry.isExpired(token)) {
+            ui = ui.copy(busy = false, busyLabel = "", error = "服务端返回的令牌已过期，请重新登录")
+            return
+        }
         val verifier = YouxiClient(token = token)
         val result = callAsync { verifier.userInfo() }
         when (result) {
@@ -422,6 +456,10 @@ class YouxiController(
         val token = YouxiClient.normalizeToken(ui.tokenInput)
         if (!YouxiClient.looksLikeToken(token)) {
             ui = ui.copy(error = "令牌格式不正确：应为官方 H5 的 authorization 值（三段式 JWT，可带「Bearer 」前缀）")
+            return
+        }
+        if (YouxiTokenExpiry.isExpired(token)) {
+            ui = ui.copy(error = "这条令牌已经过期，请从官方 H5 重新复制一条新的 authorization")
             return
         }
         val generation = ++authGeneration

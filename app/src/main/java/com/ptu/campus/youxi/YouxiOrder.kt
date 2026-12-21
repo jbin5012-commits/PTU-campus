@@ -142,11 +142,40 @@ internal fun JSONObject.doubleOrNull(name: String): Double? {
     return parsed?.takeIf { it.isFinite() }
 }
 
-/** 解析 `/washer/device/info/v1` 的 `data`；没有套餐数组也接受（界面会提示暂无可选套餐）。 */
+/**
+ * 解析 `/washer/device/info/v1` 的 `data`；没有套餐数组也接受（界面会提示暂无可选套餐）。
+ *
+ * 1.8.2：服务端把设备对象包进 `{device:{…}}` / `{info:{…}}` 时先拆壳；
+ * `contractPrice` 若是 JSON 字符串（部分网关把数组二次编码）也解析成数组。
+ */
+internal fun unwrapDeviceOffer(data: Any?): JSONObject? {
+    val obj = when (data) {
+        is JSONObject -> data
+        is String -> runCatching { JSONObject(data.trim()) }.getOrNull()
+        else -> null
+    } ?: return null
+    if (obj.has("contractPrice") || obj.has("workState") || obj.has("imei") || obj.has("deviceName")) return obj
+    for (key in listOf("device", "deviceInfo", "info", "washer")) {
+        val nested = obj.optJSONObject(key)
+        if (nested != null && (nested.has("contractPrice") || nested.has("workState") || nested.has("imei"))) return nested
+    }
+    return obj
+}
+
+internal fun JSONObject.contractPriceArray(): JSONArray? {
+    optJSONArray("contractPrice")?.let { return it }
+    val raw = optString("contractPrice", "").trim()
+    if (raw.startsWith("[")) return runCatching { JSONArray(raw) }.getOrNull()
+    optJSONArray("contractPriceList")?.let { return it }
+    optJSONArray("models")?.let { return it }
+    return null
+}
+
 internal fun JSONObject.toDeviceOffer(imei: String): YouxiDeviceOffer? {
-    if (length() == 0) return null
+    val source = unwrapDeviceOffer(this) ?: return null
+    if (source.length() == 0) return null
     val modes = ArrayList<YouxiRentMode>()
-    val arr: JSONArray? = optJSONArray("contractPrice")
+    val arr: JSONArray? = source.contractPriceArray()
     if (arr != null) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -166,18 +195,18 @@ internal fun JSONObject.toDeviceOffer(imei: String): YouxiDeviceOffer? {
             )
         }
     }
-    val start = optJSONObject("deviceModelTostartMinute")?.let {
+    val start = source.optJSONObject("deviceModelTostartMinute")?.let {
         YouxiStartOption(tostartMinute = it.intOrZero("tostartMinute"), checkState = it.intOrZero("checkState"))
     }
     return YouxiDeviceOffer(
-        imei = string("imei").ifBlank { imei },
-        deviceName = string("deviceName"),
-        areaCode = string("areaCode"),
-        workState = intOrZero("workState"),
-        state = intOrZero("state"),
-        notice = string("notice1"),
-        orderReminder = string("orderReminder"),
-        forbiddenMessage = string("forbiddenMessage"),
+        imei = source.string("imei").ifBlank { imei },
+        deviceName = source.string("deviceName"),
+        areaCode = source.string("areaCode"),
+        workState = source.intOrZero("workState"),
+        state = source.intOrZero("state"),
+        notice = source.string("notice1"),
+        orderReminder = source.string("orderReminder"),
+        forbiddenMessage = source.string("forbiddenMessage"),
         modes = modes,
         startOption = start,
     )
@@ -191,9 +220,22 @@ internal fun parseYouxiPrice(data: Any?): Double? = when (data) {
     else -> null
 }
 
-/** 订单号：H5 直接拿 `data` 当字符串用，这里兼容数字并拒绝空值。 */
+/**
+ * 订单号：H5 直接拿 `data` 当字符串用，这里兼容数字并拒绝空值。
+ *
+ * 2026-12-21 起 `/washer/order/create` 把订单号放进 `data` 对象的下述字段里下发，
+ * 只认标量会把「下单成功」误判成「数据格式异常」（1.8.1 的现象）。
+ */
+internal val ORDER_NUMBER_KEYS = listOf(
+    "orderNumber", "orderNo", "orderNum", "order_number", "order_no",
+    "orderBH", "orderBh", "orderCode", "outTradeNo", "tradeNo", "id",
+)
+
 internal fun parseYouxiOrderNumber(data: Any?): String? = when (data) {
-    is String -> data.trim().takeIf { it.isNotEmpty() }
+    is JSONObject -> ORDER_NUMBER_KEYS.firstNotNullOfOrNull { key ->
+        if (!data.has(key) || data.isNull(key)) null else parseYouxiOrderNumber(data.opt(key))
+    }
+    is String -> data.trim().takeIf { it.isNotEmpty() && it != "0" }
     is Number -> {
         val text = data.toString()
         text.takeIf { it.isNotEmpty() && it != "0" && !it.contains('E') && !it.contains('e') }
@@ -201,15 +243,46 @@ internal fun parseYouxiOrderNumber(data: Any?): String? = when (data) {
     else -> null
 }
 
+/**
+ * `/washer/order/state` 的两种形态：`data` 直接是订单对象，或包一层
+ * `{order: {...}}` / `{orderInfo: {...}}`（小程序改版后出现过）。
+ */
+internal fun unwrapOrderStatus(data: Any?): JSONObject? {
+    val obj = data as? JSONObject ?: return null
+    if (obj.has("payState") || obj.has("orderNumber") || obj.has("orderNo")) return obj
+    for (key in listOf("order", "orderInfo", "orderDetail", "tradeOrder")) {
+        val nested = obj.optJSONObject(key)
+        if (nested != null && (nested.has("payState") || nested.has("orderNumber") || nested.has("orderNo"))) {
+            return nested
+        }
+    }
+    return obj
+}
+
+/**
+ * 订单状态：`payState` 是最直接的支付标志，`state` / `orderStatus` / `payStatus` 是各版本给出的等价字段。
+ * 服务端只给订单对象、没给 `payState` 时，按订单状态码回落判断是否已支付（都为未知时视为未支付）。
+ */
 internal fun JSONObject.toOrderStatus(orderNumber: String): YouxiOrderStatus? {
-    if (!has("payState") || isNull("payState")) return null
+    val source = unwrapOrderStatus(this) ?: return null
+    val hasAnyField = source.has("payState") || source.has("state") || source.has("orderStatus") ||
+        source.has("payStatus") || source.has("orderNumber") || source.has("orderNo")
+    if (!hasAnyField) return null
+    val payState = when {
+        source.has("payState") && !source.isNull("payState") -> source.intOrZero("payState")
+        source.has("payStatus") && !source.isNull("payStatus") -> source.intOrZero("payStatus")
+        // 只给订单状态码时：官方状态 1（待付款）与 0（未支付）算未支付，其余（2 已支付 / 3 使用中 / 4 已完成）都算已付款。
+        else -> if (source.intOrZero("state") in 2..9) YouxiOrderStatus.PAID else 0
+    }
     return YouxiOrderStatus(
-        orderNumber = string("orderNumber").ifBlank { orderNumber },
-        payState = intOrZero("payState"),
-        state = intOrZero("state"),
-        orderStateName = string("orderStateName"),
-        price = doubleOrNull("price"),
-        modelName = string("modelName"),
-        location = string("location"),
+        orderNumber = source.string("orderNumber").ifBlank { source.string("orderNo").ifBlank { orderNumber } },
+        payState = payState,
+        state = source.intOrZero("state"),
+        orderStateName = source.string("orderStateName")
+            .ifBlank { source.string("orderStatusName") }
+            .ifBlank { source.string("stateName") },
+        price = source.doubleOrNull("price"),
+        modelName = source.string("modelName").ifBlank { source.string("model") },
+        location = source.string("location").ifBlank { source.string("cdmc") },
     )
 }

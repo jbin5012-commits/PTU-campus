@@ -40,6 +40,11 @@ data class YouxiWechatPay(
         if (nonceStr.isBlank()) missing.add("nonceStr")
         if (timeStamp.isBlank()) missing.add("timeStamp")
         if (sign.isBlank()) missing.add("sign")
+        // 一个字段都没下发：服务端认为这笔单已经付过/已失效，不重复出支付参。
+        if (missing.size == 5) {
+            return "悠洗没有下发微信支付参数：这笔订单可能已经支付或已关闭。点「刷新支付状态」确认到账，" +
+                "必要时到微信悠洗的订单列表核对"
+        }
         if (missing.isNotEmpty()) {
             return "悠洗返回的微信支付参数不完整（缺少 ${missing.joinToString("、")}），请稍后重试或到微信悠洗完成支付"
         }
@@ -81,14 +86,8 @@ internal fun parseYouxiWechatPay(data: Any?): YouxiWechatPay? {
         is String -> runCatching { JSONObject(data) }.getOrNull() ?: return null
         else -> return null
     }
-    val nested: JSONObject? = outer.opt("payData")?.let { raw ->
-        when (raw) {
-            is JSONObject -> raw
-            is String -> runCatching { JSONObject(raw) }.getOrNull()
-            else -> null
-        }
-    }
-    val obj: JSONObject = nested ?: outer
+    // 1.8.2：参数可能在 `payData`、`payInfo`、`payParams`、`payData.params`，也可能被包进 `{order:{payData}}`。
+    val obj: JSONObject = findPayObject(outer) ?: outer
     val known = listOf(
         "appid", "appId", "app_id",
         "partnerid", "partnerId", "partner_id",
@@ -108,6 +107,34 @@ internal fun parseYouxiWechatPay(data: Any?): YouxiWechatPay? {
         sign = obj.firstText("sign", "paySign"),
         signType = obj.firstText("signType", "sign_type").ifBlank { DEFAULT_SIGN_TYPE },
     )
+}
+
+private val PAY_KNOWN_KEYS = listOf(
+    "appid", "appId", "app_id",
+    "partnerid", "partnerId", "partner_id",
+    "prepayid", "prepayId", "prepay_id",
+    "nonceStr", "noncestr", "nonce_str",
+    "timestamp", "timeStamp", "time_stamp",
+    "sign", "paySign",
+)
+
+private fun JSONObject.looksLikePayParams(): Boolean = PAY_KNOWN_KEYS.any { has(it) && !isNull(it) }
+
+/** 递归（深度 3）查找真正装着支付参数的对象，找不到返回 null。 */
+internal fun findPayObject(root: JSONObject, depth: Int = 0): JSONObject? {
+    if (root.looksLikePayParams()) return root
+    if (depth >= 3) return null
+    for (key in listOf("payData", "payInfo", "payParams", "payParam", "params", "data", "order", "orderInfo", "wxPay")) {
+        if (!root.has(key) || root.isNull(key)) continue
+        val raw = root.opt(key)
+        val candidate = when (raw) {
+            is JSONObject -> raw
+            is String -> runCatching { JSONObject(raw.trim()) }.getOrNull()
+            else -> null
+        } ?: continue
+        findPayObject(candidate, depth + 1)?.let { return it }
+    }
+    return null
 }
 
 private const val DEFAULT_SIGN_TYPE = "MD5"

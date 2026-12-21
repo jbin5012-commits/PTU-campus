@@ -2,6 +2,8 @@ package com.ptu.campus.youxi
 
 import android.content.Context
 import com.ptu.campus.data.Crypto
+import org.json.JSONObject
+import java.util.Base64
 
 /** 悠洗会话：只有 Bearer 令牌；账号昵称与手机号一律从 `/auth/user/info` 现取，不落盘。 */
 data class YouxiSession(val token: String)
@@ -9,11 +11,42 @@ data class YouxiSession(val token: String)
 /**
  * 读取本地会话的结果。
  * 解密失败必须是「暂时读不出来」而不是「没有登录」——否则一次密钥库抖动就会覆盖掉有效凭证。
+ *
+ * [Expired] 与 [Empty] 的区别：密文完好、令牌格式也对，只是 JWT 的 `exp` 已经过了。
+ * 这种情况仍要保留密文（不删、不清空），界面据此显示「登录已过期」并允许重试，
+ * 而不是莫名其妙地回到登录页。
  */
 sealed class YouxiSessionLoad {
     data object Empty : YouxiSessionLoad()
     data class Ready(val session: YouxiSession) : YouxiSessionLoad()
+    data class Expired(val session: YouxiSession) : YouxiSessionLoad()
     data object Unreadable : YouxiSessionLoad()
+}
+
+/**
+ * 从 JWT 载荷里读 `exp`（秒）。读不出来返回 null —— 只有「确认已过期」才当作过期，
+ * 解析不了的一律按可用处理，绝不因为本地解析失败就把用户踢下线。
+ * 悠洗的令牌是 HS384、有效期 180 天，`exp` 一定存在。
+ */
+internal object YouxiTokenExpiry {
+    /** 允许的时钟偏差：本机时间快几分钟也不能把有效令牌判死。 */
+    private const val CLOCK_SKEW_SEC = 5 * 60L
+
+    fun expiresAtMillis(token: String): Long? {
+        val payload = token.split('.').getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+        val json = runCatching {
+            val bytes = Base64.getUrlDecoder().decode(payload)
+            JSONObject(String(bytes, Charsets.UTF_8))
+        }.getOrNull() ?: return null
+        val exp = json.optLong("exp", 0L)
+        return if (exp > 0L) exp * 1000L else null
+    }
+
+    /** nowMs 晚于 exp（允许时钟偏差）才算过期；没有 exp 或解析失败不算。 */
+    fun isExpired(token: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = expiresAtMillis(token) ?: return false
+        return nowMs - CLOCK_SKEW_SEC * 1000L >= exp
+    }
 }
 
 /** 先把密文完整算出来再提交，任何一半为空都拒绝写入，避免半截凭证。 */
@@ -53,6 +86,7 @@ class YouxiSessionStore(
         val cipher = runCatching { prefs.getString(KEY_TOKEN, null) }.getOrNull()
         if (cipher.isNullOrBlank()) return YouxiSessionLoad.Empty
         val session = YouxiSessionCodec.decode(cipher, decrypt) ?: return YouxiSessionLoad.Unreadable
+        if (YouxiTokenExpiry.isExpired(session.token)) return YouxiSessionLoad.Expired(session)
         return YouxiSessionLoad.Ready(session)
     }
 

@@ -192,6 +192,10 @@ fun ChaoxingScreen(vm: AppViewModel, onBack: () -> Unit, onOpenWeb: () -> Unit) 
                             Text("退出登录", fontSize = 13.sp)
                         }
                     }
+                    if (cx.hint.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(cx.hint, fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp)
+                    }
                 }
 
                 val courses = if (cx.courses.isNotEmpty()) cx.courses else emptyList()

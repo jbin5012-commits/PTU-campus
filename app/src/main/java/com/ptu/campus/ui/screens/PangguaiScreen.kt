@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Bluetooth
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -51,11 +52,15 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalLaundryService
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.RadioButtonChecked
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.Star
@@ -69,6 +74,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -87,6 +93,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +116,7 @@ import com.ptu.campus.pangguai.PangguaiScan
 import com.ptu.campus.pangguai.CameraGate
 import com.ptu.campus.pangguai.PangguaiHealth
 import com.ptu.campus.pangguai.PangguaiLastOrder
+import com.ptu.campus.pangguai.PangguaiSku
 import androidx.compose.material.icons.outlined.History
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.ErrorState
@@ -117,6 +125,8 @@ import com.ptu.campus.ui.GlassDivider
 import com.ptu.campus.ui.InfoRow
 import com.ptu.campus.ui.LoadingState
 import com.ptu.campus.ui.PangguaiController
+import com.ptu.campus.ui.PangguaiOrderUi
+import com.ptu.campus.ui.isUnlockCategory
 import com.ptu.campus.ui.PangguaiUiState
 import com.ptu.campus.ui.PillChip
 import com.ptu.campus.ui.PtuCard
@@ -256,7 +266,7 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize()) {
             TopBar("胖乖生活", onBack = onBack) {
                 Box(Modifier.padding(end = t.spacing.sm)) {
-                    PtuStatusBadge("只读查询", tint = p.accent, containerColor = p.accentSoft)
+                    PtuStatusBadge("查询 · 解锁 · 下单", tint = p.accent, containerColor = p.accentSoft)
                 }
             }
             LazyColumn(
@@ -357,7 +367,14 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
                                     goods = device.goods,
                                     error = device.detailsError,
                                     onRetry = controller::retryDetails,
+                                    onOpenOrder = { controller.openOrder() },
+                                    orderOpen = ui.order.open,
                                 )
+                            }
+                            if (ui.order.open) {
+                                item(key = "pangguai_order") {
+                                    PangguaiOrderPanelCard(ui = ui, controller = controller)
+                                }
                             }
                             item(key = "pangguai_status_${device.statusStatus.name}") {
                                 PangguaiStatusSection(
@@ -408,7 +425,8 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
 
                 item(key = "pangguai_footer") {
                     Text(
-                        text = "胖乖生活为独立第三方服务，接口与设备可用性可能随官方版本调整。",
+                        text = "胖乖生活为独立第三方服务，接口与设备可用性可能随官方版本调整。" +
+                            "解锁/下单请求会真实影响设备与账户，提交前请核对规格与支付方式。",
                         fontSize = t.type.caption,
                         lineHeight = 18.sp,
                         color = p.textDim,
@@ -1146,6 +1164,8 @@ private fun PangguaiDetailsSection(
     goods: PangguaiGoods?,
     error: String,
     onRetry: () -> Unit,
+    onOpenOrder: () -> Unit = {},
+    orderOpen: Boolean = false,
 ) {
     if (status == PangguaiLoadStatus.IDLE) return
     val t = PtuTheme.tokens
@@ -1170,6 +1190,18 @@ private fun PangguaiDetailsSection(
                 }
             } else {
                 PangguaiGoodsCard(goods)
+                Spacer(Modifier.height(t.spacing.sm))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    PangguaiOutlineButton(
+                        text = if (orderOpen) "解锁/下单面板已打开" else "解锁 / 下单",
+                        icon = if (orderOpen) Icons.Outlined.CheckCircle else Icons.Outlined.Bolt,
+                        onClick = onOpenOrder,
+                        enabled = !orderOpen && goods.goodsId.isNotBlank(),
+                    )
+                }
                 val announcement = remember(goods.announcementContent) {
                     announcementText(goods.announcementContent)
                 }
@@ -1496,6 +1528,257 @@ private fun PangguaiReserves(items: List<PangguaiReserve>) {
 }
 
 // ---------------- 小组件与工具函数 ----------------
+
+// ---------------- 解锁 / 下单面板（1.8.2） ----------------
+
+/**
+ * 解锁与下单：规格（`/goods/normal/skus`）→ 支付方式 → 二次确认 → 写请求
+ * （饮水 `unlock`、淋浴 `shower unlock`、洗烘 `/trade/create`）→ 复制单号到官方完成付款，
+ * 需要时再「结束使用」。所有写请求都带风控签名，坐标可留空（`needLocation=false` 的机房）。
+ */
+@Composable
+private fun PangguaiOrderPanelCard(ui: PangguaiUiState, controller: PangguaiController) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    val clipboard = LocalClipboardManager.current
+    val order = ui.order
+    val goods = ui.device.goods
+    val unlock = isUnlockCategory(order.categoryCode.ifBlank { goods?.categoryCode.orEmpty() })
+    val payTypes = goods?.payTypes.orEmpty()
+    PtuCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (unlock) "解锁 · ${goods?.name.orEmpty().ifBlank { "设备" }}" else "下单 · ${goods?.name.orEmpty().ifBlank { "设备" }}",
+                    color = p.text,
+                    fontSize = t.type.body,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (order.done) "已提交，单号 ${order.order?.number.orEmpty()}" else "规格 ${order.skus.size} 个",
+                    color = p.textDim,
+                    fontSize = t.type.caption,
+                )
+            }
+            Spacer(Modifier.width(t.spacing.sm))
+            PtuStatusBadge(
+                text = when {
+                    order.busy -> "提交中"
+                    order.done -> "待支付"
+                    order.confirming -> "待确认"
+                    else -> "选择中"
+                },
+                tint = when {
+                    order.done -> p.amber
+                    order.busy || order.confirming -> p.accent
+                    else -> p.textDim
+                },
+                containerColor = when {
+                    order.done -> p.amberSoft
+                    else -> p.accentSoft
+                },
+            )
+        }
+
+        when {
+            order.skusStatus == PangguaiLoadStatus.LOADING -> {
+                Spacer(Modifier.height(t.spacing.sm))
+                LoadingState("正在读取可售规格…")
+            }
+
+            order.skusStatus == PangguaiLoadStatus.ERROR -> {
+                Spacer(Modifier.height(t.spacing.sm))
+                InlineNotice(order.skusError, p.danger, p.dangerSoft, Icons.Outlined.ErrorOutline)
+                Spacer(Modifier.height(t.spacing.sm))
+                GlassButton(text = "重试规格", onClick = controller::retrySkus, height = 40.dp)
+            }
+
+            else -> {
+                if (order.skusError.isNotBlank()) {
+                    Spacer(Modifier.height(t.spacing.sm))
+                    InlineNotice(order.skusError, p.amber, p.amberSoft, Icons.Outlined.WarningAmber)
+                }
+                if (order.skus.isNotEmpty()) {
+                    Spacer(Modifier.height(t.spacing.sm))
+                    Column(verticalArrangement = Arrangement.spacedBy(t.spacing.xs)) {
+                        order.skus.forEach { sku ->
+                            PangguaiSkuRow(
+                                sku = sku,
+                                selected = sku.skuId == order.skuId,
+                                enabled = !order.busy && !order.done,
+                                onClick = { controller.selectSku(sku.skuId) },
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(t.spacing.sm))
+                Text("支付方式", color = p.textDim, fontSize = t.type.caption, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(t.spacing.xs))
+                Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+                    val hasBalance = payTypes.isEmpty() || payTypes.contains(PangguaiOrderUi.PAY_TYPE_BALANCE)
+                    val hasWechat = payTypes.isEmpty() || payTypes.contains(PangguaiOrderUi.PAY_TYPE_WECHAT)
+                    if (hasBalance) {
+                        PillChip(
+                            text = "余额支付",
+                            selected = order.payType == PangguaiOrderUi.PAY_TYPE_BALANCE,
+                            onClick = { controller.selectPayType(PangguaiOrderUi.PAY_TYPE_BALANCE) },
+                        )
+                    }
+                    if (hasWechat) {
+                        PillChip(
+                            text = "微信支付",
+                            selected = order.payType == PangguaiOrderUi.PAY_TYPE_WECHAT,
+                            onClick = { controller.selectPayType(PangguaiOrderUi.PAY_TYPE_WECHAT) },
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(t.spacing.sm))
+                PtuTextField(
+                    value = if (order.lat.isBlank()) "" else "${order.lat},${order.lng}",
+                    onValueChange = { controller.updateCoordinates(it) },
+                    label = "定位坐标（可选，纬度,经度）",
+                    placeholder = "25.4598,119.0105",
+                    enabled = !order.busy && !order.done,
+                )
+
+                val price = order.preview?.price.orEmpty()
+                if (price.isNotBlank()) {
+                    Spacer(Modifier.height(t.spacing.xs))
+                    InfoRow(Icons.Outlined.Payments, "预计金额 ¥$price（以胖乖收银台为准）")
+                }
+
+                if (order.error.isNotBlank()) {
+                    Spacer(Modifier.height(t.spacing.sm))
+                    InlineNotice(order.error, p.danger, p.dangerSoft, Icons.Outlined.ErrorOutline)
+                }
+                if (order.message.isNotBlank()) {
+                    Spacer(Modifier.height(t.spacing.sm))
+                    InlineNotice(order.message, p.accent, p.accentSoft, Icons.Outlined.Info)
+                }
+                if (order.lastMsg.isNotBlank()) {
+                    Spacer(Modifier.height(t.spacing.xs))
+                    InfoRow(Icons.Outlined.Schedule, "设备回执：${order.lastMsg}")
+                }
+
+                if (order.confirming) {
+                    Spacer(Modifier.height(t.spacing.sm))
+                    InlineNotice(
+                        text = "确认提交？" + if (unlock) "解锁会立即开始计费（${if (order.payType == PangguaiOrderUi.PAY_TYPE_BALANCE) "余额" else "微信"}支付）。" else "将生成待支付订单，付款后才开始使用。",
+                        tint = p.danger,
+                        background = p.dangerSoft,
+                        icon = Icons.Outlined.ErrorOutline,
+                    )
+                    Spacer(Modifier.height(t.spacing.xs))
+                    Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+                        GlassButton(
+                            text = if (order.busy) "提交中…" else "确认提交",
+                            onClick = controller::confirmOrder,
+                            enabled = !order.busy,
+                            modifier = Modifier.weight(1f),
+                            height = 42.dp,
+                        )
+                        GlassButton(text = "取消", onClick = controller::cancelConfirm, enabled = !order.busy, height = 42.dp)
+                    }
+                } else {
+                    Spacer(Modifier.height(t.spacing.md))
+                    Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+                        GlassButton(
+                            text = when {
+                                order.busy -> order.busyLabel.ifBlank { "提交中…" }
+                                unlock -> "解锁"
+                                else -> "创建订单"
+                            },
+                            onClick = controller::requestConfirm,
+                            enabled = order.canAct && !order.done,
+                            modifier = Modifier.weight(1f),
+                            height = 42.dp,
+                        )
+                        if (order.done) {
+                            GlassButton(
+                                text = "复制单号",
+                                onClick = { clipboard.setText(AnnotatedString(order.order?.number.orEmpty())) },
+                                height = 42.dp,
+                            )
+                        }
+                        GlassButton(
+                            text = if (order.busy) "结束中…" else "结束",
+                            onClick = controller::endCurrent,
+                            enabled = !order.busy,
+                            height = 42.dp,
+                        )
+                    }
+                }
+
+                if (order.done) {
+                    Spacer(Modifier.height(t.spacing.xs))
+                    Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+                        GlassButton(text = "收起", onClick = controller::closeOrder, enabled = !order.busy, height = 42.dp)
+                        GlassButton(
+                            text = "刷新设备状态",
+                            onClick = controller::retryDetails,
+                            enabled = !order.busy,
+                            modifier = Modifier.weight(1f),
+                            height = 42.dp,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.height(t.spacing.xs))
+                    GlassButton(text = "收起面板", onClick = controller::closeOrder, enabled = !order.busy, height = 42.dp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(t.spacing.sm))
+        InfoRow(
+            Icons.Outlined.Info,
+            "请求都带胖乖风控签名（orderRiskSign）；付款在胖乖生活 App / 小程序完成，本页只负责解锁、生成订单、提交结束。",
+        )
+    }
+}
+
+@Composable
+private fun PangguaiSkuRow(
+    sku: PangguaiSku,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(t.radii.medium),
+        color = if (selected) p.accentSoft else p.surfaceAlt,
+        border = BorderStroke(1.dp, if (selected) p.accent else p.line.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = t.spacing.sm, vertical = t.spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (selected) Icons.Outlined.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked,
+                contentDescription = null,
+                tint = if (selected) p.accent else p.textDim,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(t.spacing.xs))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(sku.displayName, color = p.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                val detail = listOf(sku.categoryName, sku.unit, sku.description).filter { it.isNotBlank() }.joinToString(" · ")
+                if (detail.isNotBlank()) {
+                    Text(detail, color = p.textDim, fontSize = t.type.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (sku.priceText.isNotBlank()) {
+                Text(sku.priceText, color = p.accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
 
 @Composable
 private fun InlineNotice(text: String, tint: Color, background: Color, icon: ImageVector) {

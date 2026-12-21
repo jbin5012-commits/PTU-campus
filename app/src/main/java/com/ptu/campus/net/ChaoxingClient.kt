@@ -78,6 +78,27 @@ class ChaoxingClient private constructor(context: Context) {
 
     data class CxCourse(val courseId: String, val classId: String, val name: String, val teacher: String = "")
 
+    /**
+     * 会话校验的三态。
+     *
+     * 以前只有 Boolean：网络超时、5xx、DNS 失败与「服务端明确说未登录」被一律当成未登录，
+     * 于是断网 / 弱网时同步一次就把本地登录态抹掉（界面自动退回未登录）。
+     * 现在只有 [EXPIRED] 才允许登出，[UNKNOWN] 必须保留本地会话。
+     */
+    enum class SessionCheck(val loggedIn: Boolean?) {
+        /** 服务端确认已登录。 */
+        OK(true),
+
+        /** 服务端明确回到登录页（302 → passport2 登录页）：确定失效。 */
+        EXPIRED(false),
+
+        /** 网络错误 / 超时 / 5xx / 响应不可判定：暂时不可用，保留本地会话。 */
+        UNKNOWN(null),
+        ;
+
+        val isExpired: Boolean get() = this == EXPIRED
+    }
+
     data class CxAssignment(
         val id: String,
         val subject: String,
@@ -111,6 +132,13 @@ class ChaoxingClient private constructor(context: Context) {
         val courses: List<CxCourse>,
         val errors: List<String>,
         val syncedAt: Long,
+        /**
+         * 服务端**明确**判定会话失效（302 → passport2 登录页）。
+         *
+         * 默认 false：网络异常、超时、5xx 甚至解析异常产生的失败都保留本地登录态，
+         * 调用方据此决定「是否登出」，绝不能拿 ok=false 当未登录。
+         */
+        val sessionExpired: Boolean = false,
     )
 
     // ---------------- 会话 ----------------
@@ -146,8 +174,13 @@ class ChaoxingClient private constructor(context: Context) {
             .header("X-Requested-With", "XMLHttpRequest")
             .post(form)
             .build()
-        val text = runCatching { http.newCall(req).execute().use { it.body?.string().orEmpty() } }
-            .getOrElse { return LoginOutcome(false, "网络错误：${it.message ?: it::class.java.simpleName}") }
+        // body.string() 之后显式 close：CookieJar.saveFromResponse 只在 body 关闭时回调，
+        // 不关就等于「登录成功但 Cookie 没进 jar」，下一次请求立刻回到未登录。
+        val text = runCatching {
+            http.newCall(req).execute().use { resp ->
+                try { resp.body?.string().orEmpty() } finally { resp.body?.close() }
+            }
+        }.getOrElse { return LoginOutcome(false, "网络错误：${it.message ?: it::class.java.simpleName}") }
         val obj = runCatching { JSONObject(text) }.getOrNull()
             ?: return LoginOutcome(false, "登录接口返回异常：${text.take(80)}")
         val ok = obj.optBoolean("status", false) || obj.optString("status") == "true" || obj.optInt("status", 0) == 1
@@ -155,37 +188,70 @@ class ChaoxingClient private constructor(context: Context) {
             val msg = obj.optString("msg2").ifBlank { obj.optString("msg") }.ifBlank { "账号或密码错误" }
             return LoginOutcome(false, msg)
         }
-        // ③ 把 passport2 的会话同步到各业务域（部分账号该接口返回“无访问权限”，不阻断登录）。
+        // ③ 登录成功：Cookie 必须以**同步**方式落盘，并让会话代次 +1。
+        //    旧写法 fanyalogin 的响应体读完就 `use{}` 关了，OkHttp 的 CookieJar.saveFromResponse
+        //    要等 body 关闭才回调，merge 又是异步 apply()；随后进入同步时若进程被杀 /
+        //    WebView 刷新 / 另一路同步先读了旧 Cookie，登录就白做了。
+        store.flush()
+        // ④ 把 passport2 的会话同步到各业务域（部分账号该接口返回“无访问权限”，不阻断登录）。
         runCatching { get("$PASSPORT/api/cookies?fid=$fid".toHttpUrl()) }
-        // 确认会话真的可用：拿不到有效会话就明确报错，而不是假装登录成功。
-        if (!sessionValid()) return LoginOutcome(false, "登录响应成功，但会话未生效（学校可能要求验证码或单点登录，请用网页模式）")
+        store.flush()
+        when (checkSession()) {
+            SessionCheck.OK -> Unit
+            // 暂时不可用（断网 / 超时 / 5xx）不能把刚登录的会话否掉：Cookie 已落盘，等网好了直接用。
+            SessionCheck.UNKNOWN -> {}
+            SessionCheck.EXPIRED ->
+                return LoginOutcome(false, "登录响应成功，但会话未生效（学校可能要求验证码或单点登录，请用网页模式）")
+        }
+        // 会话代次 +1：此前发起的同步 / 课程加载看到代次变化就会丢弃自己的旧结果。
+        store.bumpEpoch()
         return LoginOutcome(true, "登录成功")
     }
 
-    fun logout() = store.clear()
+    /** 退出登录：清 Cookie 并让会话代次 +1，正在跑的同步不会把「已退出」改回「已登录」。 */
+    fun logout() {
+        store.clear()
+        store.flush()
+        store.bumpEpoch()
+    }
+
+    /** 登录态代次：每次成功登录 / 退出登录自增，用来判断随后启动的异步任务是否已经过时。 */
+    fun loginEpoch(): Long = store.epoch()
 
     fun clearDeadlineCache() = deadlineCache.clear()
 
     /**
-     * 用 mooc1-api 的受保护页面判断会话是否仍然有效：
+     * 用 mooc1-api 的受保护页面判断会话是否仍然有效（三态）：
      *  - 已登录：200，或 302 到 i.mooc.chaoxing.com/space/index.shtml（实测）。
      *  - 未登录：302 到 passport2.chaoxing.com/login 或 passport2.chaoxing.com/mooc.jsp。
+     *  - HTTP 5xx / 429：服务端暂时不可用，不能据此判未登录。
+     *  - 网络异常（超时、DNS、TLS）：同样只是「暂时不可用」。
      */
-    fun sessionValid(): Boolean = runCatching {
+    fun checkSession(): SessionCheck = try {
         val req = Request.Builder().url("$MOOC_API/mycourse/studentcourse").header("User-Agent", UA).build()
         manualHttp.newCall(req).execute().use { resp ->
             when {
-                resp.code in 200..299 -> true
+                resp.code in 200..299 -> SessionCheck.OK
                 resp.isRedirect -> {
                     val loc = resp.header("Location").orEmpty().lowercase()
                     // 已登录跳到个人空间；未登录跳到 passport2 登录页。注意登录后跳转串的 burl 里也会带 passport2，只看主机部分。
                     val host = runCatching { loc.toHttpUrl().host }.getOrDefault("")
-                    loc.isNotBlank() && host.isNotBlank() && host != "passport2.chaoxing.com"
+                    when {
+                        loc.isBlank() || host.isBlank() -> SessionCheck.UNKNOWN
+                        host == "passport2.chaoxing.com" -> SessionCheck.EXPIRED
+                        else -> SessionCheck.OK
+                    }
                 }
-                else -> false
+                resp.code == 401 || resp.code == 403 -> SessionCheck.EXPIRED
+                else -> SessionCheck.UNKNOWN
             }
         }
-    }.getOrDefault(false)
+    } catch (t: Throwable) {
+        // IOException（超时 / 断网）/ TLS / 取消：本地会话照旧可用，不能据此登出。
+        SessionCheck.UNKNOWN
+    }
+
+    fun sessionValid(): Boolean = checkSession() == SessionCheck.OK
 
     fun hasCookies(): Boolean = store.all().isNotEmpty()
 
@@ -206,6 +272,8 @@ class ChaoxingClient private constructor(context: Context) {
             }.getOrNull()
         }
         store.merge(cookies)
+        store.flush()
+        store.bumpEpoch()
     }
 
     // ---------------- 课程 / 作业 / 考试 ----------------
@@ -222,10 +290,19 @@ class ChaoxingClient private constructor(context: Context) {
     fun sync(maxCourses: Int = 24): SyncOutcome {
         val startedAt = System.currentTimeMillis()
         val errors = mutableListOf<String>()
-        if (!sessionValid()) {
+        val check = checkSession()
+        if (check.isExpired) {
             return SyncOutcome(
                 false, emptyList(), emptyList(), emptyList(),
-                listOf("会话未登录或已过期"), System.currentTimeMillis(),
+                listOf("学习通登录已过期，请重新登录"), System.currentTimeMillis(),
+                sessionExpired = true,
+            )
+        }
+        // 暂时不可用（断网 / 超时 / 5xx）：保留本地会话，只报可重试的错误。
+        if (check == SessionCheck.UNKNOWN) {
+            return SyncOutcome(
+                false, emptyList(), emptyList(), emptyList(),
+                listOf("网络暂时不可用，学习通登录状态已保留，请稍后重试"), System.currentTimeMillis(),
             )
         }
         val courses = runCatching { courses() }.getOrElse {
@@ -344,6 +421,18 @@ class ChaoxingClient private constructor(context: Context) {
         class CookieStore(context: Context) {
             private val prefs = context.getSharedPreferences("ptu_cx_session", Context.MODE_PRIVATE)
 
+            /**
+             * 登录态代次。SharedPreferences 是进程内共享实例，所以进度条 / 实时同步 / 退出登录
+             * 各自 new 出来的客户端看到的是同一个代次，不需要再搞单例。
+             */
+            fun epoch(): Long = prefs.getLong(KEY_EPOCH, 0L)
+
+            fun bumpEpoch(): Long = synchronized(this) {
+                val next = epoch() + 1
+                prefs.edit().putLong(KEY_EPOCH, next).apply()
+                next
+            }
+
             fun all(): List<Cookie> {
                 val raw = prefs.getString(KEY, null) ?: return emptyList()
                 val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
@@ -367,25 +456,32 @@ class ChaoxingClient private constructor(context: Context) {
 
             fun merge(cookies: List<Cookie>) {
                 if (cookies.isEmpty()) return
-                val byKey = LinkedHashMap<String, Cookie>()
-                all().forEach { byKey[it.domain + "|" + it.path + "|" + it.name] = it }
-                cookies.forEach { byKey[it.domain + "|" + it.path + "|" + it.name] = it }
-                val arr = JSONArray()
-                byKey.values.forEach { c ->
-                    arr.put(
-                        JSONObject()
-                            .put("n", c.name).put("v", c.value)
-                            .put("d", c.domain).put("p", c.path)
-                            .put("e", c.expiresAt)
-                    )
+                // 读-改-写必须串行：同步线程池里多路 Set-Cookie 并发时要互相合并且不能丢条。
+                synchronized(this) {
+                    val byKey = LinkedHashMap<String, Cookie>()
+                    all().forEach { byKey[it.domain + "|" + it.path + "|" + it.name] = it }
+                    cookies.forEach { byKey[it.domain + "|" + it.path + "|" + it.name] = it }
+                    val arr = JSONArray()
+                    byKey.values.forEach { c ->
+                        arr.put(
+                            JSONObject()
+                                .put("n", c.name).put("v", c.value)
+                                .put("d", c.domain).put("p", c.path)
+                                .put("e", c.expiresAt)
+                        )
+                    }
+                    prefs.edit().putString(KEY, arr.toString()).apply()
                 }
-                prefs.edit().putString(KEY, arr.toString()).apply()
             }
 
             fun clear() = prefs.edit().remove(KEY).apply()
 
+            /** 立刻把待写的 Cookie 刷到磁盘：登录 / 导入网页会话 / 退出后马上可读，进程被杀也不丢。 */
+            fun flush() = runCatching { prefs.edit().commit() }.isSuccess
+
             companion object {
                 private const val KEY = "cookies_v1"
+                const val KEY_EPOCH = "login_epoch"
             }
         }
 

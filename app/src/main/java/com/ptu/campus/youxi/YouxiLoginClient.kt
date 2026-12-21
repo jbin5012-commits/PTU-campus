@@ -174,9 +174,10 @@ class YouxiLoginClient(
         val envelope = runCatching { JSONObject(text) }.getOrNull()
         if (!response.isSuccessful) {
             return YouxiResult.Err(
-                message = "悠洗服务返回错误（HTTP ${response.code}）",
+                message = if (response.code == 403) "悠洗暂时拒绝了本次请求（风控/限流），请稍后再试" else "悠洗服务返回错误（HTTP ${response.code}）",
                 code = envelope?.optInt("code"),
-                unauthorized = response.code == 401 || response.code == 403,
+                // 1.8.2：403 是风控/限流，不是登录失效；只有 401 才清会话。
+                unauthorized = response.code == 401,
             )
         }
         if (envelope == null) return YouxiResult.Err("悠洗服务返回了无法解析的数据，请稍后重试")
