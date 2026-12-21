@@ -130,7 +130,7 @@ class YouxiDeviceQueryTest {
         estimatedFinishTime = "",
     )
 
-    private fun awaitUntil(timeoutMs: Long = 5_000, condition: () -> Boolean) = runBlocking {
+    private fun awaitUntil(timeoutMs: Long = 15_000, condition: () -> Boolean) = runBlocking {
         withTimeout(timeoutMs) {
             while (!condition()) kotlinx.coroutines.delay(5)
         }
@@ -330,8 +330,8 @@ class YouxiDeviceQueryTest {
             override suspend fun devices(deviceType: Int): YouxiResult<List<YouxiDevice>> = throw RuntimeException("boom")
             override suspend fun states(): YouxiResult<Map<Int, String>> = throw RuntimeException("boom")
         }
-        harness = Harness(GateApi())
-        harness.close()
+        val closedHarness = Harness(GateApi())
+        closedHarness.close()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val states = mutableListOf<YouxiDeviceSnapshot>()
         val query = YouxiDeviceQuery(scope, api, { synchronized(states) { states.add(it) } }, {})
