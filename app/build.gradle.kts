@@ -34,8 +34,8 @@ android {
         // 1.6.1 的 GitHub Actions 正式包是 123（100 + run_number），本地默认值需高于它才能覆盖升级。
         // 已发布的 v1.6.4 由 Actions 以 100 + run_number 构建（v1.6.2 为 125，v1.6.4 为 127），
         // 本地默认值取 129，保证任何本地正式包都能覆盖已发布的 v1.6.4。
-        versionCode = (providers.gradleProperty("versionCode").orNull ?: "168").toInt()
-        versionName = providers.gradleProperty("versionName").orNull ?: "1.8.2"
+    versionCode = (providers.gradleProperty("versionCode").orNull ?: "169").toInt()
+    versionName = providers.gradleProperty("versionName").orNull ?: "1.8.9"
         vectorDrawables { useSupportLibrary = true }
     }
 
