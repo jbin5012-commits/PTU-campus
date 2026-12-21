@@ -412,6 +412,14 @@ data class AppData(
     val examLeadMinutes: Int = 60,
     /** 最近一次成功的首页天气（离线仍显示）。 */
     val weather: WeatherNow? = null,
+    /**
+     * 第二课堂（wx.cezone.cn）快照：学分明细、活动列表、字典与徽标。
+     *
+     * 只存**展示用**数据；Authorization / Cookie 属于凭据，落在
+     * [com.ptu.campus.net.SecondClassSessionStore] 自己的 SharedPreferences 里，
+     * 不进 AppData，避免被「导出备份」带走。
+     */
+    val secondClass: SecondClassData = SecondClassData(),
 ) {
     companion object {
         const val DEFAULT_PORTAL_URL =
@@ -744,6 +752,7 @@ object Codec {
         root.put("assignmentLeadMinutes", d.assignmentLeadMinutes)
         root.put("examLeadMinutes", d.examLeadMinutes)
         d.weather?.let { root.put("weather", weatherToJson(it)) }
+        root.put("secondClass", SecondClassCodec.toJson(d.secondClass))
         val ov = JSONObject()
         d.classroomOverrides.forEach { (k, v) -> ov.put(k, v) }
         root.put("classroomOverrides", ov)
@@ -863,6 +872,7 @@ object Codec {
             assignmentLeadMinutes = root.optInt("assignmentLeadMinutes", 60).coerceIn(0, 7 * 24 * 60),
             examLeadMinutes = root.optInt("examLeadMinutes", 60).coerceIn(0, 7 * 24 * 60),
             weather = root.optJSONObject("weather")?.let { weatherFromJson(it) },
+            secondClass = root.optJSONObject("secondClass")?.let { SecondClassCodec.fromJson(it) } ?: SecondClassData(),
         )
     }
 }

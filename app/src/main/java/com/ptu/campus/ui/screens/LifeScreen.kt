@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DryCleaning
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalLaundryService
@@ -95,6 +96,7 @@ private val CORE_LIFE_ENTRIES = listOf(
 private val PASS_AND_ACADEMIC_ENTRIES = listOf(
     LifeEntry("payment", "付款二维码", "食堂与校园商户快捷支付", Icons.Outlined.QrCode2, Route.Payment),
     LifeEntry("pickup", "平台取件码", "一键直达淘宝、菜鸟、京东与拼多多", Icons.Outlined.QrCodeScanner, Route.PickupCodes),
+    LifeEntry("secondclass", "第二课堂", "学分进度、活动与排行", Icons.Outlined.EmojiEvents, Route.SecondClass, LifeAccent.AMBER),
     LifeEntry("jw", "正方教务系统", "课表同步、考场与成绩查询", Icons.Outlined.School, Route.Jw),
 )
 

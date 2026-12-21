@@ -189,6 +189,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
             "health", "synchealth" -> pages.add(Route.SyncHealth)
             "diagnostics", "diag" -> pages.add(Route.Diagnostics)
             "cpdaily" -> pages.add(Route.Cpdaily)
+            "secondclass", "second-class", "sc" -> pages.add(Route.SecondClass)
                 "portal" -> pages.add(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, externalPortalUrl))
                 else -> when {
                     externalRoute.startsWith("assignment:") -> pages.add(Route.Todo(externalRoute.removePrefix("assignment:")))
@@ -327,6 +328,8 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.Diagnostics -> com.ptu.campus.ui.screens.DiagnosticsScreen(vm, onBack)
         is Route.Widgets -> WidgetsScreen(vm, onBack) { onOpen(Route.WidgetPreview) }
         is Route.PickupCodes -> PickupScreen(onBack)
+        is Route.SecondClass -> com.ptu.campus.ui.screens.SecondClassScreen(vm, onBack) { onOpen(Route.SecondClassLogin) }
+        is Route.SecondClassLogin -> com.ptu.campus.ui.screens.SecondClassLoginScreen(vm, onBack)
         is Route.Cpdaily -> CpdailyScreen(onBack, vm)
         is Route.Express -> Column(Modifier.fillMaxSize()) { com.ptu.campus.ui.TopBar("快递物流", onBack = onBack); ExpressScreen(vm, onOpen = { onOpen(it) }) }
         is Route.WidgetPreview -> WidgetPreviewScreen(onBack)

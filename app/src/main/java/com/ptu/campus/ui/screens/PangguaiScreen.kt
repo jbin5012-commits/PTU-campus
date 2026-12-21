@@ -144,9 +144,7 @@ import kotlinx.coroutines.withContext
 /**
  * 胖乖生活（v1.6.2）：
  * 账号与登录状态 → 相机扫码（主操作）/ 相册识码 / 粘贴链接 / 折叠的手动编码输入 →
- * 本机收藏 → 只读设备查询结果（设备详情、附加项、可预约服务独立加载，可分别重试）。
- *
- * 页面全部复用 PtuTheme 与通用组件；不包含解锁、预约提交、下单或支付。
+ * 本机收藏 → 设备查询 → 规格选择 → 按设备类型解锁或下单。
  */
 @Composable
 fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
@@ -579,7 +577,7 @@ private fun PangguaiHero() {
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "登录后扫描设备二维码，查看设备资料、可选附加项与可预约服务。",
+                    "登录后扫描设备二维码查看设备详情，并按设备类型解锁或下单。",
                     color = p.textDim,
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
@@ -588,7 +586,7 @@ private fun PangguaiHero() {
         }
         Spacer(Modifier.height(t.spacing.md))
         InlineNotice(
-            text = "当前版本仅提供信息查询，不解锁设备、不提交预约、不下单、不支付。",
+            text = "解锁 / 下单已开放。请先扫描设备二维码，再到设备详情卡片下方点击「解锁 / 下单」。",
             tint = p.accent,
             background = p.surfaceAlt,
             icon = Icons.Outlined.Info,

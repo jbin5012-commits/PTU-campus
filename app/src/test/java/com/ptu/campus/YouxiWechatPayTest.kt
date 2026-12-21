@@ -5,6 +5,7 @@ import com.ptu.campus.youxi.YouxiResult
 import com.ptu.campus.youxi.YouxiWechatPay
 import com.ptu.campus.youxi.YouxiWechatPayBridge
 import com.ptu.campus.youxi.YouxiWechatPayResult
+import com.ptu.campus.youxi.YOUXI_OFFICIAL_ORDER_LIST_URL
 import com.ptu.campus.youxi.mapYouxiWechatPayResult
 import com.ptu.campus.youxi.parseYouxiWechatPay
 import kotlinx.coroutines.delay
@@ -23,7 +24,7 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 /**
- * 悠洗微信支付（payWay = 12）的请求契约、参数解析与回调映射。
+ * 悠洗微信支付（payWay = 2）的请求契约、参数解析与回调映射。
  *
  * 这些测试不访问真实悠洗与微信：只校验发往 `/washer/order/pay/v1` 的请求体、
  * 对服务端下发参数（APP 或公众号两套命名）的容错，以及回调 errCode 的分类。
@@ -60,15 +61,28 @@ class YouxiWechatPayTest {
     // ---------------- 请求契约 ----------------
 
     @Test
-    fun `pay request carries orderNo payWay 12 and a null coupon package`() {
+    fun `pay request carries official H5 wechat payWay 2 and a null coupon package`() {
         val body = YouxiClient(baseUrl = "http://127.0.0.1:1/", token = "aaa.bbb.ccc").payOrderBody("YX202612210001")
         assertEquals("YX202612210001", body.getString("orderNo"))
-        assertEquals(12, body.getInt("payWay"))
-        assertEquals(YouxiClient.WECHAT_PAY_WAY, 12)
+        assertEquals(2, body.getInt("payWay"))
+        assertEquals(YouxiClient.WECHAT_PAY_WAY, 2)
         assertTrue(body.has("sellCouponPackageId"))
         assertTrue(body.isNull("sellCouponPackageId"))
         // 只允许这三个字段：不夹带余额、优惠券或会员卡字段。
         assertEquals(setOf("orderNo", "payWay", "sellCouponPackageId"), body.keySet())
+    }
+
+    @Test
+    fun `balance payment uses the official H5 balance payWay 3`() {
+        val body = YouxiClient(baseUrl = "http://127.0.0.1:1/", token = "aaa.bbb.ccc")
+            .payOrderBody("YX202612210001", YouxiClient.BALANCE_PAY_WAY)
+        assertEquals(3, body.getInt("payWay"))
+        assertEquals(YouxiClient.BALANCE_PAY_WAY, 3)
+    }
+
+    @Test
+    fun `official WeChat order page is the H5 router route`() {
+        assertEquals("https://wechat.ulife.group/order", YOUXI_OFFICIAL_ORDER_LIST_URL)
     }
 
     @Test
@@ -97,7 +111,7 @@ class YouxiWechatPayTest {
         assertEquals("Bearer aaa.bbb.ccc", request.getHeader("authorization"))
         val sent = JSONObject(request.body.readUtf8())
         assertEquals("YX202612210001", sent.getString("orderNo"))
-        assertEquals(12, sent.getInt("payWay"))
+        assertEquals(2, sent.getInt("payWay"))
         assertTrue(sent.isNull("sellCouponPackageId"))
     }
 
@@ -166,15 +180,17 @@ class YouxiWechatPayTest {
         assertNotNull(pay)
         assertEquals("wx-app-id", pay!!.appId)
         assertEquals("", pay.partnerId)
+        assertTrue(pay.hasJsapiPayParams)
         val error = pay.validationError()
         assertNotNull(error)
         assertTrue(error!!.contains("partnerId"))
-        assertTrue(error.contains("微信悠洗"))
+        assertTrue(error.contains("悠洗"))
     }
 
     @Test
     fun `missing signature fields are reported by name`() {
         val pay = parseYouxiWechatPay(JSONObject("""{"appid":"wx-app-id","prepayid":"wx123"}"""))!!
+        assertTrue(!pay.hasJsapiPayParams)
         val error = pay.validationError()
         assertNotNull(error)
         assertTrue(error!!.contains("nonceStr"))

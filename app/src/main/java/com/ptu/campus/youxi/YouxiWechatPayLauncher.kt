@@ -1,6 +1,10 @@
 package com.ptu.campus.youxi
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import com.tencent.mm.opensdk.modelpay.PayReq
 import com.tencent.mm.opensdk.openapi.IWXAPI
 import com.tencent.mm.opensdk.openapi.WXAPIFactory
@@ -48,5 +52,21 @@ object YouxiWechatPayLauncher {
             return "未能调起微信支付，请确认已安装并登录微信后重试，或复制订单号到微信悠洗完成支付"
         }
         return null
+    }
+
+    /** 该账号没有当前应用的微信支付 AppID 时，复制订单号并进入微信内的悠洗订单列表。 */
+    fun openOfficialOrderList(context: Context, orderNumber: String): Boolean {
+        val number = orderNumber.trim()
+        if (number.isBlank()) return false
+        return runCatching {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                ?: return false
+            clipboard.setPrimaryClip(ClipData.newPlainText("悠洗订单号", number))
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(YOUXI_OFFICIAL_ORDER_LIST_URL))
+                .setPackage("com.tencent.mm")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 }

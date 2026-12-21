@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -134,6 +135,7 @@ private val ALL_SEARCHABLE_APPS = HOME_QUICK_APPS.dropLast(1) + listOf(
     QuickApp("ykt", "一卡通", "校园卡余额与近期流水", "一卡通 校园卡 余额 消费 流水 ykt", Icons.Outlined.CreditCard, Route.Ykt),
     QuickApp("chaoxing", "学习通", "同步课程作业与考试", "学习通 超星 作业 网课 chaoxing", Icons.Outlined.MenuBook, Route.Chaoxing),
     QuickApp("grades", "成绩查询", "查看各学期成绩与绩点", "成绩 绩点 学分 gpa grades", Icons.Outlined.Assessment, Route.Grades),
+    QuickApp("secondclass", "第二课堂", "学分进度、活动与排行", "第二课堂 学分 活动 素质拓展 排行 secondclass", Icons.Outlined.EmojiEvents, Route.SecondClass),
     QuickApp("todo", "统一待办", "合并展示近期作业与考试", "统一待办 待办 截止 提醒 作业 考试 todo", Icons.Outlined.TaskAlt, Route.Todo()),
     QuickApp("assignments", "全部作业", "查看未交、逾期与历史作业", "作业 未交 逾期 assignments", Icons.Outlined.Assignment, Route.Assignments),
     QuickApp("exams", "考试安排", "查看考场与倒计时", "考试 考场 时间 exams", Icons.Outlined.EventNote, Route.Exams),

@@ -28,13 +28,12 @@ internal interface YouxiOrderApi {
     /**
      * `/washer/order/pay/v1 {orderNo, payWay, sellCouponPackageId:null}`：取微信支付参数。
      *
-     * [payWay] 必须与调起通道一致：App 走 OpenSDK `PayReq` 只能用微信 APP 支付（12）；
-     * 用公众号 JSAPI 的 2 换来的参数没有 partnerId、签名串也不同，微信会回「支付验证签名失败」。
+     * [payWay] 使用悠洗 H5 微信支付（2）。本应用没有独立微信支付 AppID，用户在微信内官方悠洗订单页完成支付。
      */
     suspend fun payOrder(orderNumber: String, payWay: Int = YouxiClient.WECHAT_PAY_WAY): YouxiResult<YouxiWechatPay>
 
     /**
-     * `/washer/order/pay/v1 {orderNo, payWay:1, sellCouponPackageId:null}`：余额支付。
+     * `/washer/order/pay/v1 {orderNo, payWay:3, sellCouponPackageId:null}`：余额支付。
      *
      * 直接扣主余额与赠金，没有收银台确认环节，调用前必须由用户在本机界面明确点确认；
      * `true` 只代表服务端受理，到账仍以 `/washer/order/state` 的 `payState == 1` 复核。

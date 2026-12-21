@@ -36,6 +36,10 @@ sealed class Route {
     object PickupCodes : Route()
     object Cpdaily : Route()
     object Express : Route()
+    /** 第二课堂：学分 / 活动 / 排行只读浏览（wx.cezone.cn）。 */
+    object SecondClass : Route()
+    /** 第二课堂官方 H5 登录（WebView，只用来产出 Authorization 与 Cookie）。 */
+    object SecondClassLogin : Route()
     /** 胖乖生活：短信登录与饮水 / 洗烘设备只读查询。 */
     object Pangguai : Route()
     /** 悠洗：洗衣机 / 烘干机实时状态只读查询。 */

@@ -6,8 +6,8 @@ import org.json.JSONObject
  * 悠洗 `/washer/order/pay/v1` 返回的微信支付参数（`data.payData`）。
  *
  * H5 拿到的 `payData` 是 JSON 字符串：`{appid, timestamp, nonceStr, prepayid, sign, …}`，
- * 直接交给公众号内的 `chooseWXPay`。本应用走微信 OpenSDK 的 [PayReq]，字段一一对应；
- * 原生 APP 支付额外需要商户号 `partnerId`，只有服务端下发了才能调起。
+ * 公众号内的 `chooseWXPay` 使用这些参数。本应用没有自己的微信开放平台支付 AppID，
+ * 因此 JSAPI 参数只在微信内官方悠洗页面处理。完整 APP 参数另需商户号 `partnerId`。
  */
 data class YouxiWechatPay(
     val appId: String,
@@ -28,10 +28,14 @@ data class YouxiWechatPay(
     val looksLikeJsapi: Boolean
         get() = partnerId.isBlank() || packageValue != DEFAULT_PACKAGE
 
+    /** 完整 JSAPI 支付数据。5 个字段齐全时可以安全地转入官方微信订单页。 */
+    val hasJsapiPayParams: Boolean
+        get() = appId.isNotBlank() && prepayId.isNotBlank() && nonceStr.isNotBlank() &&
+            timeStamp.isNotBlank() && sign.isNotBlank()
+
     /**
-     * 返回无法调起支付的原因；`null` 表示参数齐全。
-     *
-     * 公众号 JSAPI 参数天然没有 `partnerid`，这时明确告诉用户原因，而不是把空商户号塞给 SDK。
+     * 返回无法调起 APP 支付的原因；`null` 表示 APP 参数齐全。
+     * 公众号 JSAPI 参数会在有完整参数时转到微信内官方订单列表，不会发给 APP SDK。
      */
     fun validationError(): String? {
         val missing = ArrayList<String>()
@@ -49,20 +53,19 @@ data class YouxiWechatPay(
             return "悠洗返回的微信支付参数不完整（缺少 ${missing.joinToString("、")}），请稍后重试或到微信悠洗完成支付"
         }
         if (partnerId.isBlank()) {
-            return "悠洗返回的是微信公众号支付参数（缺少商户号 partnerId），不是微信 APP 支付参数，无法在本 App 直接调起微信收银台。" +
-                "请复制订单号到微信悠洗完成支付，或稍后点「刷新支付状态」确认到账"
+            return "悠洗返回的是微信内支付参数（缺少商户号 partnerId），需在微信内官方悠洗页面完成付款。"
+        }
+        if (packageValue != DEFAULT_PACKAGE) {
+            return "悠洗返回的是微信内支付参数，需在微信内官方悠洗页面完成付款。"
         }
         return null
     }
 }
 
 /**
- * 微信 App 侧拒绝调起时的补救路径：悠洗只要没给出完整 APP 支付参数，就走官方 H5 支付页（微信公众号内 JSAPI 支付）。
- *
- * `wechat.ulife.group` 就是 H5 用的同源地址，订单号直接拼进支付页，用户在微信内确认付款。
+ * 官方悠洗 H5 支持的订单列表路由。用户在微信内选择待支付订单并完成付款。
  */
-fun youxiWechatPayH5Url(orderNumber: String): String =
-    "https://wechat.ulife.group/#/pages/washer/pay?orderNo=${orderNumber.trim()}"
+const val YOUXI_OFFICIAL_ORDER_LIST_URL = "https://wechat.ulife.group/order"
 
 /** 微信支付结果。只有 [Succeeded] 才继续查单；取消与失败都保持订单待支付。 */
 sealed class YouxiWechatPayResult {

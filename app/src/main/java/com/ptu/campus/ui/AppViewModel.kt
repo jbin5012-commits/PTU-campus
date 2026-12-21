@@ -1600,6 +1600,286 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------- 第二课堂（wx.cezone.cn，只读） ----------------
+
+    /**
+     * 同步编排器按需创建：只有真的打开过第二课堂才会建线程池，
+     * 冷启动不会被这个模块拖慢。
+     */
+    private var scSync: com.ptu.campus.net.SecondClassSync? = null
+
+    private fun secondClassSync(): com.ptu.campus.net.SecondClassSync =
+        scSync ?: com.ptu.campus.net.SecondClassSync(getApplication()).also { scSync = it }
+
+    private val scStore by lazy { com.ptu.campus.net.SecondClassSessionStore(getApplication()) }
+
+    /** 是否正在同步（页面禁用刷新按钮、显示转圈）。 */
+    var scBusy by mutableStateOf(false)
+        private set
+
+    /** 是否已经拿到会话（Authorization 或 Cookie 至少有一个）。 */
+    var scHasSession by mutableStateOf(false)
+        private set
+
+    /** 正在拉详情的活动 id；空串表示没有。 */
+    var scDetailBusy by mutableStateOf("")
+        private set
+
+    /** 最近一次「载入更多」/ 换筛选的失败原因（页面顶部横幅用）。 */
+    var scNotice by mutableStateOf("")
+        private set
+
+    /** 启动时同步一次会话标记，避免首帧误显示「未登录」。 */
+    fun refreshSecondClassSessionFlag() {
+        scHasSession = scStore.hasAuth() || scStore.cookieHeader().isNotBlank()
+    }
+
+    /**
+     * 全量刷新第二课堂。
+     *
+     * @param silent 自动刷新时为 true：失败不弹提示条，只写进快照的 `error`。
+     */
+    fun syncSecondClass(silent: Boolean = false) {
+        if (scBusy) return
+        refreshSecondClassSessionFlag()
+        val sync = secondClassSync()
+        val cached = data.secondClass
+        if (!sync.canSync(cached)) {
+            scBusy = false
+            if (!silent) note("还没有第二课堂会话：请点「登录」在官方页面授权一次")
+            return
+        }
+        scBusy = true
+        scNotice = ""
+        viewModelScope.launch {
+            val merged = withContext(Dispatchers.IO) {
+                runCatching { sync.refresh(cached) }.getOrElse { e ->
+                    cached.copy(error = "同步失败：${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+            scBusy = false
+            set { d -> d.copy(secondClass = merged) }
+            // 会话被服务端明确拒绝：清掉本地凭据，界面立刻变成「需要重新登录」。
+            if (merged.sessionValid == false) {
+                sync.signOut()
+                scHasSession = false
+            }
+            if (!silent) {
+                when {
+                    merged.error.isNotBlank() -> note(merged.error)
+                    merged.synced -> note("第二课堂已刷新")
+                }
+            }
+        }
+    }
+
+    /**
+     * 冷启动 / 进入页面时的「按需刷新」：数据 5 分钟内不重复打接口，
+     * 已经解锁过就直接同步，没解锁就什么都不做（页面自己显示登录引导）。
+     */
+    fun syncSecondClassIfStale() {
+        refreshSecondClassSessionFlag()
+        if (!scHasSession) return
+        val now = System.currentTimeMillis()
+        val fresh = now - data.secondClass.updatedAt in 0L until 5 * 60_000L
+        if (data.secondClass.synced && fresh) return
+        syncSecondClass(silent = data.secondClass.synced)
+    }
+
+    /** 活动列表翻页：追加到已有列表尾部。 */
+    fun secondClassLoadMore(page: Int) {
+        if (scBusy) return
+        val cached = data.secondClass
+        val sync = secondClassSync()
+        scBusy = true
+        scNotice = ""
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                runCatching { sync.loadMore(cached, page) }.getOrElse { cached }
+            }
+            scBusy = false
+            set { d -> d.copy(secondClass = next) }
+            if (!next.error.isNullOrBlank()) scNotice = next.error
+        }
+    }
+
+    /**
+     * 活动列表换筛选条件（学期 / 分类 / 报名状态 / 排序）：重置到第 1 页。
+     * 空串表示「全部」，与官方 H5 一致——不选就不带该参数。
+     */
+    fun secondClassQuery(
+        termId: String = "",
+        bigCateId: String = "",
+        smallCateId: String = "",
+        signUpState: String = "",
+        orderBy: Int = 0,
+        type: Int = -1,
+    ) {
+        if (scBusy) return
+        val cached = data.secondClass
+        val sync = secondClassSync()
+        scBusy = true
+        scNotice = ""
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    sync.activities(
+                        cached,
+                        page = 1,
+                        termId = termId,
+                        bigCateId = bigCateId,
+                        smallCateId = smallCateId,
+                        signUpState = signUpState,
+                        orderBy = orderBy,
+                        type = type,
+                    )
+                }.getOrNull()
+            }
+            scBusy = false
+            if (res == null || !res.ok || res.value == null) {
+                scNotice = res?.message?.ifBlank { null } ?: "查询失败"
+                if (res?.unauthorized == true) {
+                    secondClassSignOut()
+                }
+                return@launch
+            }
+            val (list, hasMore) = res.value
+            set { d ->
+                d.copy(
+                    secondClass = d.secondClass.copy(
+                        activities = list,
+                        hasMore = hasMore,
+                        termId = termId,
+                        schoolYearId = if (termId.isBlank()) d.secondClass.schoolYearId else termId,
+                        error = "",
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 拉一条活动详情并写回列表里对应的那一行。 */
+    fun secondClassDetail(activityId: String) {
+        if (scDetailBusy.isNotBlank() || activityId.isBlank()) return
+        val cached = data.secondClass
+        val sync = secondClassSync()
+        scDetailBusy = activityId
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { sync.detail(cached, activityId) }.getOrNull()
+            }
+            scDetailBusy = ""
+            val act = res?.value
+            if (res?.ok != true || act == null) {
+                scNotice = res?.message?.ifBlank { null } ?: "活动详情加载失败"
+                return@launch
+            }
+            set { d ->
+                d.copy(
+                    secondClass = d.secondClass.copy(
+                        activities = d.secondClass.activities.map { if (it.id == activityId) act else it },
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 换排行分类（`activityCateId` 为空 = 全部）。 */
+    fun secondClassRank(cateId: String) {
+        val cached = data.secondClass
+        val sync = secondClassSync()
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { sync.rank(cached, cateId) }.getOrNull() }
+            val rows = res?.value
+            if (res?.ok != true || rows == null) {
+                scNotice = res?.message?.ifBlank { null } ?: "排行榜加载失败"
+                return@launch
+            }
+            set { d -> d.copy(secondClass = d.secondClass.copy(rank = rows)) }
+        }
+    }
+
+    /** 换学年重算学分分项。 */
+    fun secondClassCreditYear(yearId: String) {
+        val cached = data.secondClass
+        val sync = secondClassSync()
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { sync.creditStats(cached, yearId) }.getOrNull() }
+            val rows = res?.value
+            if (res?.ok != true || rows == null) {
+                scNotice = res?.message?.ifBlank { null } ?: "学分分项加载失败"
+                return@launch
+            }
+            set { d -> d.copy(secondClass = d.secondClass.copy(creditStats = rows, schoolYearId = yearId)) }
+        }
+    }
+
+    /**
+     * WebView 拦到官方请求时回传：Authorization 与 Cookie 都存下来，
+     * 顺手把路径里的学生 id / 学校 id 认出来（省得用户手填）。
+     */
+    fun captureSecondClassSession(authorization: String, cookie: String) {
+        val before = scStore.hasAuth()
+        secondClassSync().captureSession(authorization, cookie)
+        refreshSecondClassSessionFlag()
+        // 第一次拿到凭据：立刻同步一次，用户从登录页返回就能看到数据。
+        if (!before && scHasSession) syncSecondClass(silent = true)
+    }
+
+    /** 从网页 URL / 接口路径里认出学生 id 与学校 id。 */
+    fun captureSecondClassIdentity(studentUserId: String, schoolId: String) {
+        secondClassSync().captureIdentity(studentUserId, schoolId)
+        refreshSecondClassSessionFlag()
+    }
+
+    /** 手动粘贴 Authorization（WebView 拦不到时的兜底通道）。 */
+    fun importSecondClassAuth(raw: String): Boolean {
+        val parts = com.ptu.campus.net.SecondClassAuth.parse(raw) ?: return false
+        scStore.saveAuth(parts)
+        refreshSecondClassSessionFlag()
+        syncSecondClass(silent = true)
+        return true
+    }
+
+    /** 手动填学生 id / 学校 id（官方 H5 的 URL 里能直接看到）。 */
+    fun setSecondClassIdentity(studentUserId: String, schoolId: String) {
+        scStore.saveIdentity(studentUserId, schoolId)
+        refreshSecondClassSessionFlag()
+        val d = data.secondClass
+        set { app ->
+            app.copy(
+                secondClass = d.copy(
+                    profile = d.profile.copy(
+                        studentUserId = studentUserId.ifBlank { d.profile.studentUserId },
+                        schoolId = schoolId.ifBlank { d.profile.schoolId },
+                    ),
+                ),
+            )
+        }
+    }
+
+    fun secondClassUid(): String = scStore.studentUserId()
+    fun secondClassSchoolId(): String =
+        scStore.schoolId().ifBlank { com.ptu.campus.net.SecondClassClient.DEFAULT_SCHOOL_ID }
+    fun secondClassLastSyncAt(): Long = scStore.lastSyncAt()
+
+    /** 退出第二课堂：清凭据与快照数据（学习记录本身留在服务器，重登即可恢复）。 */
+    fun secondClassSignOut() {
+        secondClassSync().signOut()
+        scHasSession = false
+        scNotice = ""
+        set { d ->
+            d.copy(
+                secondClass = com.ptu.campus.data.SecondClassData(
+                    profile = d.secondClass.profile,
+                    error = "",
+                    sessionValid = null,
+                ),
+            )
+        }
+        note("已退出第二课堂")
+    }
+
     // ---------------- 远程更新 / 公告 / 协议状态 ----------------
 
     /** 待展示的新版本信息（有值时 RemoteDialogs 入队更新弹窗）。 */

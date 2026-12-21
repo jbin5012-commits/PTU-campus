@@ -804,7 +804,7 @@ class YouxiController(
      * 对当前待支付订单调起微信支付：向悠洗取参数（`/washer/order/pay/v1`）后交给微信 OpenSDK。
      *
      * 请求在途或等待微信回调期间 [YouxiOrderUi.paying] 为 true，重复点击无效。
-     * 参数缺商户号（公众号 JSAPI 参数）时直接把原因显示在面板里，订单保持待支付，仍可到微信悠洗付款。
+ * 悠洗只返回公众号 JSAPI 参数时自动打开微信内官方订单页，并复制待支付订单号。
      */
     fun payOrderWithWechat() {
         val order = ui.order
@@ -824,20 +824,29 @@ class YouxiController(
             ),
         )
         scope.launch {
-            // 先要微信 APP 支付参数（payWay = 12）。部分版本的服务端只在公众号支付下才下发 payData，
-            // 这时再退一次 JSAPI（payWay = 2）看能不能拿到 partnerId；两条都缺就明确提示走微信悠洗。
-            var result = callAsync { client.payOrder(number, YouxiClient.WECHAT_PAY_WAY) }
-            val first = result as? YouxiResult.Ok
-            if (first != null && first.value.partnerId.isBlank()) {
-                val jsapi = callAsync { client.payOrder(number, YouxiClient.WECHAT_JSAPI_PAY_WAY) }
-                if (jsapi is YouxiResult.Ok && jsapi.value.partnerId.isNotBlank()) result = jsapi
-            }
+            // 官方微信 H5 支付通道是 JSAPI（payWay = 2）。不请求别的支付通道，
+            // JSAPI 参数必须在微信内使用，缺少 APP 商户号时转到官方订单列表。
+            val result = callAsync { client.payOrder(number, YouxiClient.WECHAT_PAY_WAY) }
             if (epoch != accountEpoch || token != orderToken) return@launch
             when (result) {
                 is YouxiResult.Ok -> {
                     val pay = result.value
                     val problem = pay.validationError()
-                    if (problem != null) {
+                    if (pay.hasJsapiPayParams) {
+                        payingOrderNumber = ""
+                        val opened = YouxiWechatPayLauncher.openOfficialOrderList(app, number)
+                        ui = ui.copy(
+                            order = ui.order.copy(
+                                paying = false,
+                                message = if (opened) {
+                                    "已打开微信悠洗订单页，订单号已复制。请在微信内选择这笔待支付订单付款，完成后返回本页刷新支付状态。"
+                                } else {
+                                    "微信订单页未能自动打开。订单号已复制，请手动打开微信悠洗，在订单列表完成付款，再回到本页刷新支付状态。"
+                                },
+                                actionError = "",
+                            ),
+                        )
+                    } else if (problem != null) {
                         payingOrderNumber = ""
                         ui = ui.copy(order = ui.order.copy(paying = false, message = "", actionError = problem))
                     } else {

@@ -39,8 +39,8 @@ internal interface YouxiApi {
  *
  * 查询类接口：账号信息、商城等级、周边洗烘设备、洗涤状态码表。
  * 下单链路（设备详情、查价、创建待支付订单、查支付状态、微信支付参数、提交启动）见 [YouxiOrderApi]；
- * 微信支付只调 `/washer/order/pay/v1`（payWay = 12，微信 APP 支付；H5 的 2 是公众号 JSAPI 参数，见 [WECHAT_PAY_WAY]）；
- * 余额支付同为这条通路（payWay = 1），扣主余额 + 赠金，是否到账仍以 `/washer/order/state` 为准；
+ * 微信支付只调 `/washer/order/pay/v1`（payWay = 2，微信 JSAPI；无微信开放平台 APPID 时转微信内官方订单页）；
+ * 余额支付同为这条通路（payWay = 3），扣主余额 + 赠金，是否到账仍以 `/washer/order/state` 为准；
  * 优惠券、会员卡、其他支付渠道与预约一律不调用。
  */
 class YouxiClient(
@@ -207,11 +207,13 @@ class YouxiClient(
     /**
      * 取微信支付参数：`{orderNo, payWay, sellCouponPackageId:null}`。
      *
-     * [payWay] 默认 12（微信 APP 支付），与 H5 `weChatPay(allPayWay[i].payWay)` 同一参数化写法：
-     * H5 里传 2 拿到的是 `chooseWXPay` 用的 JSAPI 参数（prepay_id 绑 openid、签名字段是 `paySign`），
+     * [payWay] 默认 2（微信公众号 JSAPI，与官方 H5 `weChatPay` 一致）。
+     * 本应用没有独立的微信开放平台支付 AppID，因此该通道在微信内官方悠洗页面完成：
+     *
+     * H5 里传 2 拿到的是 `chooseWXPay` 用的 JSAPI 参数（prepay_id 绑 openid、签名字段是 `sign`），
      * 原生 OpenSDK 的 `PayReq` 需要 APP 支付参数（`partnerId` + 按 `Sign=WXPay` 串签名），
-     * 混用就会在微信侧回落「支付验证签名失败」。未选券包时 H5 的值为 undefined/null，序列化为 null。
-     * 这里只请求参数，不扣余额、不改价；实际支付由用户在微信收银台确认。
+     * 因此支付交给微信内官方悠洗页面完成。未选券包时 H5 的值为 undefined/null，序列化为 null。
+     * 这里只请求参数，不扣余额、不改价。
      */
     internal fun payOrderBody(orderNumber: String, payWay: Int = WECHAT_PAY_WAY): JSONObject = JSONObject()
         .put("orderNo", orderNumber)
@@ -382,23 +384,19 @@ class YouxiClient(
         /** 悠洗以 1 为成功码（与常见 0 成功码相反）。 */
         const val SUCCESS_CODE = 1
         /**
-         * H5 `allPayWay` 中「微信 APP 支付」（ico = wxAppPay）的 payWay。
+         * H5 `allPayWay` 中微信支付（ico = wxMpPay）的 payWay。
          *
-         * 原实现照抄 H5 的「微信公众号支付」= 2，服务端返回的是 `chooseWXPay` 的 JSAPI 参数
-         * （prepay_id 绑定 openid、签名串按 JSAPI 拼），塞进 OpenSDK `PayReq` 必然报「支付验证签名失败」。
+         * 服务端为本应用令牌对应的订单返回 H5 `chooseWXPay` 参数，需在微信内调用官方支付页。
          */
-        const val WECHAT_PAY_WAY = 12
-
-        /** H5 的「微信公众号支付」；仅用于关闭 openid 场景的降级说明。 */
-        const val WECHAT_JSAPI_PAY_WAY = 2
+        const val WECHAT_PAY_WAY = 2
 
         /**
-         * 余额支付（H5 `allPayWay` 里 ico = `yePay` 的那一项）。
+         * 余额支付（H5 `allPayWay` 里 ico = `balance` 的那一项）。
          *
          * 与微信支付共用 `/washer/order/pay/v1`，只换 `payWay`；服务端直接扣主余额 + 赠金，
          * `data` 不再是 `payData` 而是成功标记，所以解析走 [YouxiClient.payOrderWithBalance]。
          */
-        const val BALANCE_PAY_WAY = 1
+        const val BALANCE_PAY_WAY = 3
 
         private const val ORIGIN = "https://wechat.ulife.group"
         private const val JSON_CONTENT_TYPE = "application/json;charset=UTF-8"
