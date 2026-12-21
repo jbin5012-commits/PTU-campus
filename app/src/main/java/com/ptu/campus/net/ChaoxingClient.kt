@@ -260,27 +260,26 @@ class ChaoxingClient private constructor(context: Context) {
             val workText = runCatching { workFs[idx].second.get(40, TimeUnit.SECONDS) }.getOrDefault("")
             c to if (workText.isNotBlank()) ChaoxingParser.parseAssignments(workText, c.name) else emptyList()
         }
-        var fetched = 0
         var cached = 0
         val assignments = mutableListOf<CxAssignment>()
         val detailFs = ArrayList<Triple<Int, Int, java.util.concurrent.Future<Long>>>()
         parsedPerCourse.forEach { (c, parsed) ->
             var perCourse = 0
-            parsed.forEach { a ->
+            parsed.forEach assignmentLoop@{ a ->
                 if (a.submitted || a.detailPath.isBlank()) {
                     assignments += a
-                    return@forEach
+                    return@assignmentLoop
                 }
                 val key = c.courseId + "|" + a.detailPath
                 val hit = deadlineCache.get(key)
                 if (hit > 0L) {
                     cached++
                     assignments += a.copy(dueAt = hit)
-                    return@forEach
+                    return@assignmentLoop
                 }
                 if (perCourse >= MAX_DETAIL_FETCH) {
                     assignments += a
-                    return@forEach
+                    return@assignmentLoop
                 }
                 perCourse++
                 val slot = assignments.size
@@ -301,7 +300,7 @@ class ChaoxingClient private constructor(context: Context) {
             val dl = runCatching { f.get(30, TimeUnit.SECONDS) }.getOrDefault(0L)
             if (dl > 0L) assignments[slot] = assignments[slot].copy(dueAt = dl)
         }
-        fetched = detailFs.size
+        val fetched = detailFs.size
         val exams = mutableListOf<CxExam>()
         targets.forEachIndexed { idx, c ->
             val examText = runCatching { examFs[idx].second.get(40, TimeUnit.SECONDS) }.getOrDefault("")

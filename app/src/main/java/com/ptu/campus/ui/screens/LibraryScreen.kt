@@ -260,7 +260,7 @@ private fun LoginPrompt(ctl: LibraryController, onOpenLogin: () -> Unit, message
         Text("登录后查询与预约", fontSize = t.type.section, fontWeight = FontWeight.SemiBold, color = p.text)
         Spacer(Modifier.height(t.spacing.xs))
         Text(
-            "通过智慧莆院统一认证进入图书馆系统，可查询静音舱、研讨室的空闲时段并提交预约、查看或取消自己的预约。账号密码只在校方官方页面输入，本应用不保存。",
+            "用智慧莆院学号与密码登录图书馆系统，可查询静音舱、研讨室的空闲时段并提交预约、查看或取消自己的预约。密码只用于向学校统一认证提交一次，不保存在本机；滑块验证码在本页内拖动完成。",
             fontSize = t.type.body, color = p.textDim, lineHeight = t.type.body * 1.5,
         )
         if (message.isNotBlank()) {
@@ -272,7 +272,7 @@ private fun LoginPrompt(ctl: LibraryController, onOpenLogin: () -> Unit, message
             onClick = onOpenLogin,
             colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
             modifier = Modifier.fillMaxWidth().heightIn(min = t.spacing.touch),
-        ) { Text("通过智慧莆院统一认证登录") }
+        ) { Text("登录图书馆") }
     }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,6 +70,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -701,10 +703,22 @@ private fun TimetableGrid(
     }
     val timeColW: Dp = if (fontScale > 1.2f) 48.dp else 44.dp
     val rows = periodTable.size.coerceAtLeast(1)
+    // 固定整周 7 列后，窄屏单列只剩 40dp 左右，冲突课并排时文字被挤成竖条。
+    // 表头与网格放进同一个横向滚动容器，整块一起滑，日期和课程块不会错位。
+    val hScroll = rememberScrollState()
+    val density = LocalDensity.current
+    val screenW = LocalConfiguration.current.screenWidthDp
+    val padPx = with(density) { t.spacing.sm.roundToPx() }
+    val timePx = with(density) { timeColW.roundToPx() }
+    // 每列至少 48dp：手机上放得下「周X + 两位日期」和冲突课的两行字。
+    val minCol = with(density) { 48.dp.roundToPx() }
+    val available = with(density) { screenW.dp.roundToPx() } - timePx - padPx * 2
+    val dayColW = with(density) { maxOf(minCol, available / 7).coerceAtMost(72.dp.roundToPx()).toDp() }
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = t.spacing.sm)) {
+    // 横向不通栏：否则滚动内容中线对齐会把整张表居中，压缩后两侧留白又错位。
+    Column(Modifier.horizontalScroll(hScroll).padding(horizontal = t.spacing.sm)) {
         // 星期 + 日期表头
-        Row(Modifier.fillMaxWidth().padding(bottom = t.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(bottom = t.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(timeColW), contentAlignment = Alignment.Center) {
                 Text(
                     "${monday.monthValue}月",
@@ -720,7 +734,7 @@ private fun TimetableGrid(
                 val isToday = date == today
                 Column(
                     modifier = Modifier
-                        .weight(1f)
+                        .width(dayColW)
                         .clip(RoundedCornerShape(t.radii.small))
                         .background(if (isToday) p.accentSoft else Color.Transparent)
                         .padding(vertical = t.spacing.xs),
@@ -756,7 +770,7 @@ private fun TimetableGrid(
         }
 
         // 周视图主体：左侧节次 + 起止时间，右侧七天课程块
-        Row(Modifier.fillMaxWidth().height(rowH * rows)) {
+        Row(Modifier.height(rowH * rows)) {
             // 时间列
             Column(Modifier.width(timeColW)) {
                 for (i in 1..rows) {
@@ -808,7 +822,7 @@ private fun TimetableGrid(
                 val columnShape = RoundedCornerShape(t.radii.small)
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .width(dayColW)
                         .fillMaxHeight()
                         .padding(horizontal = 1.5.dp)
                         .clip(columnShape)

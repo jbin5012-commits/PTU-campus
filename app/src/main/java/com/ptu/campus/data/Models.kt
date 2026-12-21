@@ -100,7 +100,12 @@ data class Parcel(
 }
 
 data class NetConfig(
-    val portalUrl: String = "http://192.168.115.8/a79.htm?wlanacname=PTXY-Core&wlanuserip=10.31.219.65",
+    /**
+     * 认证页地址。**故意不带 `wlanuserip`**：那个参数必须填本机在校园网里的地址，
+     * 写死成抓包里的 `10.31.219.65` 会让 AC 判成「IP 被占用」而拒绝认证。
+     * 提交前由 [com.ptu.campus.net.CampusNetPortal.rewriteWlanUserIp] 换成本机真实地址。
+     */
+    val portalUrl: String = "http://192.168.115.8/a79.htm?wlanacname=PTXY-Core",
     val gateway: String = "",
     val account: String = "",
     val passwordEnc: String = "",
@@ -109,6 +114,11 @@ data class NetConfig(
     val checkIntervalSec: Int = 30,
     /** 校园 Wi-Fi 名称关键字；SSID 命中才自动认证，避免在宿舍/热点上误提交账号。 */
     val ssidKeyword: String = "PTU",
+    /**
+     * 运营商后缀：`telecom` / `cmcc` / `unicom` / `campus`。
+     * Dr.COM 门户把「服务类型」编进 `user_account=,0,<学号>@<运营商>`，选错会报账号不存在。
+     */
+    val carrier: String = "telecom",
 )
 
 data class WaterBill(
@@ -397,6 +407,9 @@ data class AppData(
 ) {
     companion object {
         const val DEFAULT_PORTAL_URL =
+            "http://192.168.115.8/a79.htm?wlanacname=PTXY-Core"
+        /** 旧版默认认证页：把抓包里的 `wlanuserip` 写死了，载入时替换掉。 */
+        const val LEGACY_PORTAL_URL =
             "http://192.168.115.8/a79.htm?wlanacname=PTXY-Core&wlanuserip=10.31.219.65"
         const val CHAOXING_HOME = "https://i.chaoxing.com"
         const val WANXIAO_SITE = "https://www.17wanxiao.com"
@@ -672,6 +685,7 @@ object Codec {
             put("passwordEnc", d.net.passwordEnc); put("autoLogin", d.net.autoLogin)
             put("backgroundGuard", d.net.backgroundGuard); put("checkIntervalSec", d.net.checkIntervalSec)
             put("ssidKeyword", d.net.ssidKeyword)
+            put("carrier", d.net.carrier)
         })
         root.put("hotWater", JSONObject().apply {
             put("balance", d.hotWater.balance); put("room", d.hotWater.room); put("updatedAt", d.hotWater.updatedAt)
@@ -739,10 +753,16 @@ object Codec {
         val parcels = objs("parcels").map { parcelFromJson(it) }
         val net = root.optJSONObject("net")?.let { o ->
             NetConfig(
-                portalUrl = o.str("portalUrl"), gateway = o.str("gateway"), account = o.str("account"),
+                // 旧版把抓包里的 wlanuserip 写进了默认认证页，读盘时换成不带 IP 的新默认值：
+                // 拿别人的 IP 去认证必然被 AC 拒，用户也不会自己去改这一栏。
+                portalUrl = o.str("portalUrl").let { u ->
+                    if (u.isBlank() || u == AppData.LEGACY_PORTAL_URL) AppData.DEFAULT_PORTAL_URL else u
+                },
+                gateway = o.str("gateway"), account = o.str("account"),
                 passwordEnc = o.str("passwordEnc"), autoLogin = o.optBoolean("autoLogin", false),
-                backgroundGuard = o.optBoolean("backgroundGuard", false), checkIntervalSec = o.optInt("checkIntervalSec", 30),
-                ssidKeyword = o.str("ssidKeyword").ifBlank { "PTU" },
+        backgroundGuard = o.optBoolean("backgroundGuard", false), checkIntervalSec = o.optInt("checkIntervalSec", 30),
+        ssidKeyword = o.str("ssidKeyword").ifBlank { "PTU" },
+        carrier = o.str("carrier").ifBlank { "telecom" },
             )
         } ?: NetConfig()
         val hw = root.optJSONObject("hotWater")?.let { o ->

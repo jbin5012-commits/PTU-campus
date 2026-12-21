@@ -3,6 +3,8 @@ package com.ptu.campus.ui
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -235,11 +237,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 接口结论落地：valid+active/expiring 保存记录；其它情况撤掉本地记录并给出原因。 */
     private fun applyVerified(input: String, response: Activation.Response, silent: Boolean) {
+        var activated = false
         if (response.valid && response.reason.activatable) {
             val record = Activation.recordFrom(input, response, nowSec())
             activationStore.save(record)
             activationRecord = record
             activationMessageOk = true
+            activated = true
             if (!silent) {
                 activationMessage = Activation.messageFor(response)
             } else if (response.reason == Activation.Reason.EXPIRING) {
@@ -254,7 +258,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 activationRecord = null
             }
         }
+        activationResultSeq += 1
+        activationResultActivated = activated
     }
+
+    // ==== 今日校园解锁 ====
+
+    /**
+     * 今日校园「完整模式」是否已解锁：激活码有效期内为 true，离页不重算。
+     * 激活码只负责解锁今日校园模块，其它页面不受影响。
+     */
+    val cpdailyUnlocked: Boolean
+        get() = activationRecord?.activeAt(nowSec()) == true
+
+    /** 每次校验结束自增：对话框据此只消费一次「成功 / 失败」结论，不会被重组反复触发。 */
+    var activationResultSeq by mutableIntStateOf(0)
+        private set
+
+    var activationResultActivated by mutableStateOf(false)
+        private set
 
     /** 最近一次导入成功、等待用户确认的字体（用于解析后预览）。 */
     var fontPreview by mutableStateOf<UserFont?>(null)
@@ -266,6 +288,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 胖乖生活：短信登录与设备资料只读查询，会话 token 独立加密保存。 */
     val pangguai = PangguaiController(app, viewModelScope)
 
+    /** 悠洗：洗衣机 / 烘干机实时状态只读查询，会话令牌独立加密保存。 */
+    val youxi = YouxiController(app, viewModelScope)
+
     val lib get() = library.library
     val opac get() = library.opac
 
@@ -273,7 +298,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var captcha by mutableStateOf<JwClient.CaptchaChallenge?>(null)
         private set
     /** 每次后台同步结束自增，界面（「我的」自动同步卡片）据此重读 SyncState。 */
-    var syncStamp by mutableStateOf(0L)
+    var syncStamp by mutableLongStateOf(0L)
         private set
     private var manualCaptcha: JwClient.ManualCaptcha? = null
 
@@ -865,6 +890,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         pangguai.onCleared()
+        youxi.onCleared()
         library.onCleared()
         RealtimeState.removeListener(realtimeListener)
         super.onCleared()

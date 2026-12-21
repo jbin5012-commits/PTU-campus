@@ -27,6 +27,8 @@
 -keep class * extends android.appwidget.AppWidgetProvider { <init>(); }
 -keep class * extends android.service.quicksettings.TileService { <init>(); }
 -keep class * extends android.app.Application { <init>(); }
+# 微信支付回调页由微信按固定类名拉起。
+-keep class com.ptu.campus.wxapi.WXPayEntryActivity { *; }
 
 # ---------- BouncyCastle (SM2) ----------
 # 教务登录用 org.bouncycastle 的轻量 API 做国密 SM2 加密：

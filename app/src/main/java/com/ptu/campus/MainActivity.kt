@@ -67,7 +67,6 @@ import com.ptu.campus.pickup.PickupDestination
 import com.ptu.campus.pickup.PickupLauncher
 import com.ptu.campus.ui.AgreementFullScreen
 import com.ptu.campus.ui.AppViewModel
-import com.ptu.campus.ui.ActivationGate
 import com.ptu.campus.ui.MainTab
 import com.ptu.campus.ui.OnboardingOverlay
 import com.ptu.campus.ui.PtuTheme
@@ -94,6 +93,7 @@ import com.ptu.campus.ui.screens.LifeScreen
 import com.ptu.campus.ui.screens.MeScreen
 import com.ptu.campus.ui.screens.NfcScreen
 import com.ptu.campus.ui.screens.PangguaiScreen
+import com.ptu.campus.ui.screens.YouxiScreen
 import com.ptu.campus.ui.screens.PerfectCampusScreen
 import com.ptu.campus.ui.screens.PickupScreen
 import com.ptu.campus.ui.screens.StudyScreen
@@ -119,13 +119,9 @@ class MainActivity : ComponentActivity() {
             val data = vm.data
             PtuTheme(data.themeMode, data.uiStyle, data.fontStyle, data.userFonts) {
                 RemoteDialogs(vm) {
-                    // 激活码门禁（v1.7.0）：本地没有记录或已过有效期时先拦住，激活后自动放行。
-                    LaunchedEffect(Unit) { vm.refreshActivation() }
-                    if (vm.activationRequired) {
-                        ActivationGate(vm)
-                    } else {
-                        AppRoot(vm, routeState, portalUrlState) { routeState = null; portalUrlState = "" }
-                    }
+                    // 激活码是「今日校园」功能专用的校验凭证，与其余功能无关：
+                    // 主界面不再被激活页拦截，激活入口收在「我的 → 个性化设置 → 今日校园激活」里。
+                    AppRoot(vm, routeState, portalUrlState) { routeState = null; portalUrlState = "" }
                 }
             }
         }
@@ -175,6 +171,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "assignments" -> pages.add(Route.Assignments)
                 "exams" -> pages.add(Route.Exams)
                 "timetable", "schedule", "courses" -> pages.add(Route.Timetable)
+                "timetable-v1" -> pages.add(Route.TimetableV1)
                 "todo", "todos" -> pages.add(Route.Todo())
                 "classrooms" -> pages.add(Route.Rooms)
                 "chaoxing" -> pages.add(Route.Chaoxing)
@@ -185,6 +182,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "nfc" -> pages.add(Route.Nfc)
                 "wanxiao", "perfectcampus" -> pages.add(Route.PerfectCampus)
                 "pangguai" -> pages.add(Route.Pangguai)
+                "youxi", "ulife" -> pages.add(Route.Youxi)
                 "express", "parcels" -> pages.add(Route.Express)
                 "identity" -> pages.add(Route.Identity)
                 "payment", "paycode" -> pages.add(Route.Payment)
@@ -193,7 +191,6 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
             "diagnostics", "diag" -> pages.add(Route.Diagnostics)
             "cpdaily" -> pages.add(Route.Cpdaily)
                 "portal" -> pages.add(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, externalPortalUrl))
-                "timetable", "schedule" -> tab = MainTab.TIMETABLE
                 else -> when {
                     externalRoute.startsWith("assignment:") -> pages.add(Route.Todo(externalRoute.removePrefix("assignment:")))
                     externalRoute.startsWith("exam:") -> pages.add(Route.Todo(externalRoute.removePrefix("exam:")))
@@ -232,13 +229,16 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
             label = "page_switch",
         ) { route ->
             if (route == null) {
-                HomeScaffold(
-                    selectedTab,
-                    onSelect = { tab = it.takeIf { index -> index in TABS.indices } ?: 0 },
-                    vm = vm,
-                    onOpen = ::open,
-                    savedTabs = savedTabs,
-                )
+                // V2 主壳（今天 / 日程 / 待办 / 服务 / 我的 + 悬浮玻璃底栏）。
+                com.ptu.campus.ui.v2.V2MainFrame(vm = vm, onOpen = ::open) {
+                    com.ptu.campus.ui.v2.V2Shell(
+                        tab = selectedTab,
+                        onSelect = { tab = it.takeIf { index -> index in TABS.indices } ?: 0 },
+                        vm = vm,
+                        onOpen = ::open,
+                        savedTabs = savedTabs,
+                    )
+                }
             } else {
                 PageHost(route, vm = vm, onBack = ::back, onOpen = ::open)
             }
@@ -249,7 +249,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 delay(2400)
                 vm.clearNote()
             }
-            val bottomOffset = if (pages.isEmpty()) 88.dp else t.spacing.lg
+            val bottomOffset = if (pages.isEmpty()) 100.dp else t.spacing.lg
             Snackbar(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -293,107 +293,6 @@ private val TABS = listOf(
 )
 
 @Composable
-private fun HomeScaffold(
-    tab: Int,
-    onSelect: (Int) -> Unit,
-    vm: AppViewModel,
-    onOpen: (Route) -> Unit,
-    savedTabs: androidx.compose.runtime.saveable.SaveableStateHolder,
-) {
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            Crossfade(
-                targetState = tab,
-                animationSpec = tween(durationMillis = PtuTheme.tokens.motion.normalMs),
-                label = "tab_switch",
-            ) { selectedTab ->
-                savedTabs.SaveableStateProvider(selectedTab) {
-                    when (selectedTab) {
-                        MainTab.HOME -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
-                        MainTab.TIMETABLE -> TimetableScreen(vm, onOpen)
-                        MainTab.STUDY -> StudyScreen(vm, onOpen)
-                        MainTab.LIFE -> LifeScreen(vm, onOpen)
-                        MainTab.ME -> MeScreen(vm, onOpen)
-                        else -> com.ptu.campus.ui.screens.HomeScreen(vm, onOpen, onSelectTab = onSelect)
-                    }
-                }
-            }
-        }
-        BottomBar(
-            tab = tab,
-            onSelect = onSelect,
-        )
-    }
-}
-
-@Composable
-private fun BottomBar(tab: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val p = PtuTheme.palette
-    val tokens = PtuTheme.tokens
-    val shape = RoundedCornerShape(tokens.radii.sheet)
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = tokens.spacing.md, vertical = tokens.spacing.xs),
-        shape = shape,
-        color = p.surface,
-        border = BorderStroke(1.dp, p.line),
-        shadowElevation = if (p.dark) tokens.spacing.xxs else tokens.spacing.xs,
-        tonalElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = tokens.spacing.xs, vertical = tokens.spacing.xs),
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.xxs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TABS.forEachIndexed { i, spec ->
-                val sel = i == tab
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = tokens.spacing.touch)
-                        .clip(RoundedCornerShape(tokens.radii.medium))
-                        .background(if (sel) p.accentSoft else Color.Transparent)
-                        .selectable(
-                            selected = sel,
-                            onClick = { onSelect(i) },
-                            role = Role.Tab,
-                        )
-                        .semantics {
-                            contentDescription = "${spec.label}，底部导航"
-                            stateDescription = if (sel) "已选中" else "未选中"
-                        }
-                        .padding(horizontal = tokens.spacing.xxs, vertical = tokens.spacing.xs),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = if (sel) spec.selectedIcon else spec.icon,
-                        contentDescription = null,
-                        tint = if (sel) p.accent else p.textDim,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.height(tokens.spacing.xxs))
-                    Text(
-                        spec.label,
-                        fontSize = tokens.type.eyebrow,
-                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (sel) p.accent else p.textDim,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen: (Route) -> Unit) {
     when (route) {
         is Route.Rooms -> ClassroomScreen(vm, onBack) { onOpen(Route.Jw) }
@@ -404,7 +303,9 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.Library -> LibraryScreen(vm, onBack, onOpenLogin = { onOpen(Route.LibraryLogin) })
         is Route.LibraryLogin -> LibraryLoginScreen(vm, onBack)
         is Route.Pangguai -> PangguaiScreen(vm, onBack)
+        is Route.Youxi -> YouxiScreen(vm, onBack)
         is Route.Timetable -> TimetableScreen(vm, onOpen, onBack = onBack)
+        is Route.TimetableV1 -> TimetableScreen(vm, onOpen, onBack = onBack)
         is Route.Grades -> GradesScreen(vm, onBack)
         is Route.Ykt -> YktScreen(vm, onBack)
         is Route.Nfc -> NfcScreen(vm, onBack, onOpenIdentity = { onOpen(Route.Identity) })
@@ -427,10 +328,12 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.Diagnostics -> com.ptu.campus.ui.screens.DiagnosticsScreen(vm, onBack)
         is Route.Widgets -> WidgetsScreen(vm, onBack) { onOpen(Route.WidgetPreview) }
         is Route.PickupCodes -> PickupScreen(onBack)
-        is Route.Cpdaily -> CpdailyScreen(onBack)
+        is Route.Cpdaily -> CpdailyScreen(onBack, vm)
         is Route.Express -> Column(Modifier.fillMaxSize()) { com.ptu.campus.ui.TopBar("快递物流", onBack = onBack); ExpressScreen(vm, onOpen = { onOpen(it) }) }
         is Route.WidgetPreview -> WidgetPreviewScreen(onBack)
         is Route.About -> AboutScreen(vm, onBack, onOpenLicenses = { onOpen(Route.Licenses) })
+        is Route.Author -> com.ptu.campus.ui.screens.AuthorScreen(onBack, onSponsor = { onOpen(Route.Sponsor) })
+        is Route.Sponsor -> com.ptu.campus.ui.screens.SponsorScreen(onBack)
         is Route.Agreement -> AgreementFullScreen(com.ptu.campus.ui.Agreement.ASSET_AGREEMENT, "用户协议", onBack)
         is Route.Privacy -> AgreementFullScreen(com.ptu.campus.ui.Agreement.ASSET_PRIVACY, "隐私政策", onBack)
         // 智慧树有独立落地页（账号状态 + 已同步待办 + 退出），网页只作为它内部的一步打开。

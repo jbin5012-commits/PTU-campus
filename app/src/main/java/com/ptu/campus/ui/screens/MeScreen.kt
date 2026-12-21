@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MenuBook
@@ -482,6 +483,20 @@ fun MeScreen(vm: AppViewModel, onOpen: (Route) -> Unit) {
                         title = "关于 PTU",
                         leadingIcon = Icons.Outlined.Info,
                         onClick = { onOpen(Route.About) },
+                    )
+                    GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+                    PtuListRow(
+                        title = "关于作者",
+                        subtitle = "项目介绍与交流群信息",
+                        leadingIcon = Icons.Outlined.Info,
+                        onClick = { onOpen(Route.Author) },
+                    )
+                    GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+                    PtuListRow(
+                        title = "赞助作者",
+                        subtitle = "自愿支持项目维护",
+                        leadingIcon = Icons.Outlined.FavoriteBorder,
+                        onClick = { onOpen(Route.Sponsor) },
                     )
                     GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
                     PtuListRow(

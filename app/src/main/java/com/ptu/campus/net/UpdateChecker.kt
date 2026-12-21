@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -137,7 +138,9 @@ object UpdateChecker {
                 version = version,
                 tagName = tagName.trim(),
                 notes = notes,
-                apkUrl = apk.optString("browser_download_url").ifBlank { return null },
+                apkUrl = apk.optString("browser_download_url").trim().also {
+                    if (!isOfficialReleaseAsset(it)) return null
+                },
                 apkSize = apk.optLong("size", 0L),
                 raw = json,
             )
@@ -151,6 +154,16 @@ object UpdateChecker {
             if (name.endsWith(".apk")) return a
         }
         return null
+    }
+
+    /** Only follow APK links that point to this repository's GitHub release assets. */
+    private fun isOfficialReleaseAsset(raw: String): Boolean {
+        val url = raw.toHttpUrlOrNull() ?: return false
+        if (!url.isHttps || url.host != "github.com" || url.username.isNotEmpty() || url.password.isNotEmpty()) {
+            return false
+        }
+        val expected = listOf("jbin5012-commits", "ptu-campus", "releases", "download")
+        return url.pathSegments.size >= 6 && url.pathSegments.take(4).map { it.lowercase() } == expected
     }
 
     // ---------------- 节奏与跳过 ----------------

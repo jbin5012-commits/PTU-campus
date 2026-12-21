@@ -117,6 +117,8 @@ dependencies {
     implementation("androidx.camera:camera-view:1.3.4")
     // 手机端 L2 加密身份认证（与校园网登录页同方法）。
     implementation("org.bouncycastle:bcprov-jdk18on:1.77")
+    // 悠洗订单的微信支付：官方 OpenSDK（本地 AAR，来自 Maven Central com.tencent.mm.opensdk:wechat-sdk-android:6.8.44）。
+    implementation(files("libs/wechat-sdk-android-6.8.44.aar"))
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

@@ -118,6 +118,14 @@
             </intent-filter>
         </activity>
 
+        <!-- 微信 OpenSDK 支付回调：类名必须是 <applicationId>.wxapi.WXPayEntryActivity，由微信拉起。 -->
+        <activity
+            android:name=".wxapi.WXPayEntryActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity="${applicationId}"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <receiver
             android:name=".widget.WidgetTodayProvider"
             android:exported="true"
@@ -186,6 +194,18 @@
             android:name=".net.CampusNetService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 开机 / 更新 / 解锁后恢复校园网守护：Application.onCreate 在用户点开 App 前不会跑。 -->
+        <receiver
+            android:name=".net.CampusNetBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".pickup.PickupReceiver"

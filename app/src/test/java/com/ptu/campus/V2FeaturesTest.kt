@@ -32,6 +32,12 @@ class V2FeaturesTest {
     // ---------- 精确周次 + 备份兼容 ----------
 
     @Test
+    fun currentWeekToleratesInvalidSemesterLength() {
+        assertEquals(1, TimeUtils.currentWeek(AppData(totalWeeks = 0)))
+        assertEquals(1, TimeUtils.currentWeek(AppData(totalWeeks = -3)))
+    }
+
+    @Test
     fun sparseLabWeeksAndMetadataSurviveCodecRoundTrip() {
         val lab = Course(
             id = "i1", name = "大学物理实验", teacher = "林老师", room = "实验楼A214", weekday = 2,

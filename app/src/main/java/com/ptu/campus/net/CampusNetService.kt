@@ -25,6 +25,7 @@ import com.ptu.campus.data.NetConfig
 import com.ptu.campus.data.Repository
 import com.ptu.campus.notify.NotifTheme
 import com.ptu.campus.util.CampusNetClient
+import com.ptu.campus.net.CampusNetPortal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,19 +114,40 @@ class CampusNetService : Service() {
     }
 
     private suspend fun runLoop() {
+        // 连续失败计数：只开「自动认证」时不再无限等网络事件，而是按 5/15/30/60 秒退避重试。
+        // 旧实现失败一次就 `withTimeoutOrNull(Long.MAX_VALUE)` 死等，热点抖动、DHCP 慢、
+        // 认证页偶发 502 都会让守护整晚不再尝试——这是「校园网不会自动连」的第二号原因。
+        var failStreak = 0
+        // 本轮是否刚刚认证成功：下一轮开头催系统复检一次联网状态。
+        var justAuthenticated = false
         while (currentCoroutineContext().isActive) {
             val cfg = Repository(this).load().net
             if (!cfg.autoLogin && !cfg.backgroundGuard) break
             refreshIfThemeChanged()
-            val caps = cm?.let { c -> c.getNetworkCapabilities(c.activeNetwork) }
+            // 必须看「Wi-Fi 这张网」而不是 activeNetwork：开着移动数据时 activeNetwork 常常是蜂窝，
+            // 旧写法据此判成「未连接 Wi-Fi」，校园网根本没被认证过——这是「不会自动连」的第三号原因。
+            val wifiNet = cm?.let { c ->
+                val active = c.activeNetwork
+                if (c.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                    active
+                } else {
+                    @Suppress("DEPRECATION")
+                    c.allNetworks.firstOrNull { n ->
+                        c.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                    }
+                }
+            }
+            val caps = wifiNet?.let { n -> cm?.getNetworkCapabilities(n) }
             val onWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
             val now = System.currentTimeMillis()
 
             if (!onWifi) {
                 update("未连接 Wi-Fi，等待接入校园网", now)
+                failStreak = 0
             } else if (validated) {
                 update("Wi-Fi 已认证，网络正常", now)
+                failStreak = 0
                 if (CampusNetRuntime.portalUrl.isNotBlank()) {
                     CampusNetRuntime.portalUrl = ""
                     notifyPortal("", "", clear = true)
@@ -136,6 +158,7 @@ class CampusNetService : Service() {
                 // 联网后被强制门户（Captive Portal）劫持：访问联网校验地址看是否被 302 到认证页，拿到真实认证页地址。
                 val captive = withContext(Dispatchers.IO) { CampusNetClient.detectCaptivePortal(this@CampusNetService, cfg) }
                 val detected = captive.portalUrl.trim()
+                val previousPortal = CampusNetRuntime.portalUrl
                 CampusNetRuntime.portalUrl = detected
                 CampusNetRuntime.portalVia = captive.via
                 val portalReachable = if (captive.captive && detected.isNotBlank()) true else if (!ssidHit) {
@@ -144,8 +167,10 @@ class CampusNetService : Service() {
                 if (!captive.captive && !ssidHit && !portalReachable) {
                     update("Wi-Fi「${ssid ?: "未知"}」不是校园网（关键字 ${cfg.ssidKeyword}），跳过自动认证", now)
                 } else if (!captive.captive && !portalReachable) {
-                    // 已连 Wi-Fi 但未通过联网校验，也探测不到强制门户：可能刚连上还在 DHCP/系统校验中，等下一次网络事件。
-                    update("Wi-Fi 已连接但尚未通过联网校验，未探测到强制认证页（${captive.via}），稍后重试", now)
+                    // 已连 Wi-Fi 但未通过联网校验，也探测不到强制门户：多半是刚连上还在 DHCP / 系统校验中。
+                    // 计入失败退避，5/15/30/60 秒后再探，而不是死等网络事件。
+                    failStreak++
+                    update("Wi-Fi 已连接但尚未通过联网校验，未探测到强制认证页（${captive.via}），${CampusNetPortal.backoffMs(failStreak) / 1000}s 后重试", now)
                 } else {
                     // 优先用探测到的认证页地址提交；探测不到才用配置里的固定地址。
                     val effective = if (detected.isNotBlank()) cfg.copy(portalUrl = detected) else cfg
@@ -163,27 +188,42 @@ class CampusNetService : Service() {
                         CampusNetRuntime.attemptCount++
                         if (res.ok) {
                             CampusNetRuntime.successCount++
+                            failStreak = 0
+                            justAuthenticated = true
                             CampusNetRuntime.portalUrl = ""
                             notifyPortal("", "", clear = true)
                         } else {
+                            failStreak++
                             // 自动提交失败：发通知引导用户在 WebView 里完成认证页（可能带滑块/短信/二次确认）
-                            notifyPortal(detected.ifBlank { effective.portalUrl }, "自动认证未通过，点此打开认证页完成登录")
+                            // 只在首次失败或换了认证页时提醒，避免每分钟一条。
+                            if (failStreak == 1 || previousPortal != detected) {
+                                notifyPortal(detected.ifBlank { effective.portalUrl }, "自动认证未通过，点此打开认证页完成登录")
+                            }
                         }
                         val at = System.currentTimeMillis()
                         update(res.title + " · " + res.detail, at)
-                        if (!res.ok && !cfg.backgroundGuard) {
-                            // 仅开启「自动认证」：失败后等下一次网络事件，不空转重试
-                            update(res.title + "（等待下次网络变化）", at)
-                            withTimeoutOrNull(Long.MAX_VALUE) { wake.receive() }
-                            continue
-                        }
+                        // 失败后一律走退避重试（即使只开了「自动认证」）：网络事件可能不再来。
+                        // 成功则回到「等网络事件」的安静状态。
                     }
                 }
             }
 
             val intervalMs = cfg.checkIntervalSec.coerceIn(10, 300) * 1000L
-            val waitMs = if (cfg.backgroundGuard) intervalMs else Long.MAX_VALUE
+            val waitMs = when {
+                cfg.backgroundGuard -> intervalMs
+                failStreak > 0 -> CampusNetPortal.backoffMs(failStreak)
+                // 刚认证成功：3 秒后再看一次，确认 VALIDATED 真的补上了。
+                justAuthenticated -> 3_000L
+                else -> Long.MAX_VALUE
+            }
             withTimeoutOrNull(waitMs) { wake.receive() }
+
+            // 上一轮刚认证成功：本轮要求系统立即复检联网状态。VALIDATED 由系统异步刷新，
+            // 不催一次的话通知栏会一直停在「未认证」，用户以为没连上又去点一次。
+            if (justAuthenticated) {
+                justAuthenticated = false
+                wifiNet?.let { n -> runCatching { cm?.reportNetworkConnectivity(n, true) } }
+            }
         }
         stopSelf()
     }

@@ -2,13 +2,16 @@ package com.ptu.campus.util
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import com.ptu.campus.data.NetConfig
+import com.ptu.campus.net.CampusNetPortal
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.Inet4Address
 import java.util.concurrent.TimeUnit
 
 /**
@@ -22,14 +25,6 @@ object CampusNetClient {
 
     /** 强制门户（Captive Portal）探测结果：captive=true 且 portalUrl 非空表示联网后被劫持到了认证页。 */
     data class Captive(val captive: Boolean, val portalUrl: String = "", val via: String = "")
-
-    /** 不跟随重定向的探测客户端：看 204 还是 302 Location。 */
-    private val noRedirect = HttpClients.builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .build()
 
     /** 各平台联网校验地址，按顺序试，返回第一个给出明确结果的。 */
     private val CHECK_URLS = listOf(
@@ -49,10 +44,16 @@ object CampusNetClient {
      */
     fun detectCaptivePortal(context: Context, cfg: NetConfig): Captive {
         var lastError = ""
+        // 探测同样必须走 Wi-Fi：默认路由是移动数据时，联网校验地址会从蜂窝出去并返回 204，
+        // 于是「已连校园网但被劫持」被误判成「网络正常」，守护再也不会去认证。
+        val http = wifiClient(context).newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
         for (url in CHECK_URLS) {
             try {
                 val req = Request.Builder().url(url).header("User-Agent", UA).header("Cache-Control", "no-cache").get().build()
-                noRedirect.newCall(req).execute().use { resp ->
+                http.newCall(req).execute().use { resp ->
                     val code = resp.code
                     val loc = resp.header("Location").orEmpty()
                     val type = resp.header("Content-Type").orEmpty()
@@ -92,6 +93,59 @@ object CampusNetClient {
         .readTimeout(8, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    /**
+     * 绑定到 Wi-Fi 的客户端：认证页只在内网可达，而默认路由可能是移动数据。
+     * 不绑定的后果是请求从蜂窝网络发出，要么超时、要么拿到运营商的重定向页，
+     * 于是「明明连着校园网却认证失败」。这里用 [android.net.Network.getSocketFactory]
+     * 与 `getAllByName` 把 DNS 和 TCP 都钉在 Wi-Fi 上，且**不复用**共享连接池，
+     * 避免把蜂窝上建立的连接拿来发内网请求。
+     */
+    private fun wifiClient(context: Context): OkHttpClient {
+        val net = wifiNetwork(context) ?: return client
+        val factory = runCatching { net.socketFactory }.getOrNull() ?: return client
+        return OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .socketFactory(factory)
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> =
+                    runCatching { net.getAllByName(hostname).toList() }.getOrDefault(emptyList())
+            })
+            .build()
+    }
+
+    /** 当前承载流量的 Wi-Fi 网络；没有 Wi-Fi 时返回 null。 */
+    fun wifiNetwork(context: Context): android.net.Network? {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+        val active = cm.activeNetwork
+        val caps = active?.let { cm.getNetworkCapabilities(it) }
+        if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) return active
+        @Suppress("DEPRECATION")
+        return cm.allNetworks.firstOrNull { n ->
+            cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+    }
+
+    /**
+     * 本机在校园网里的 IPv4 地址。
+     *
+     * 认证接口的 `wlan_user_ip` / `wlanuserip` 必须是**本机当前地址**：写死成别人抓包里的
+     * `10.31.219.65` 会被 AC 判成「IP 被占用」或直接拒绝，这是自动认证失败最常见的原因。
+     * 读不到时返回空串，调用方沿用配置里的地址。
+     */
+    fun localIp(context: Context): String {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return ""
+        val net = wifiNetwork(context)
+        val lp: LinkProperties? = net?.let { runCatching { cm.getLinkProperties(it) }.getOrNull() }
+            ?: runCatching { cm.activeNetwork?.let { cm.getLinkProperties(it) } }.getOrNull()
+        val addr = lp?.linkAddresses?.firstOrNull { la ->
+            val a = la.address
+            a is Inet4Address && !a.isLoopbackAddress && !a.isLinkLocalAddress
+        }?.address as? Inet4Address
+        return addr?.hostAddress.orEmpty()
+    }
 
     fun wifiName(context: Context): String {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -134,23 +188,106 @@ object CampusNetClient {
         if (cfg.portalUrl.isBlank()) {
             return Probe(false, "未配置认证页", "$base · 认证页地址为空")
         }
+        val ip = localIp(context)
+        val url = CampusNetPortal.rewriteWlanUserIp(cfg.portalUrl.trim(), ip)
+        val http = wifiClient(context)
         return try {
-            val req = Request.Builder().url(cfg.portalUrl.trim()).header("User-Agent", UA).build()
-            client.newCall(req).execute().use { resp ->
-                Probe(true, "认证页可达（HTTP ${resp.code}）", base)
+            val req = Request.Builder().url(url).header("User-Agent", UA).build()
+            http.newCall(req).execute().use { resp ->
+                Probe(true, "认证页可达（HTTP ${resp.code}）", "$base · 本机 IP ${ip.ifBlank { "未知" }}")
             }
         } catch (e: Exception) {
             Probe(false, "认证页不可达（是否连着莆田学院校园网？）", "$base · ${e.javaClass.simpleName}")
         }
     }
 
-    /** 自动认证：解析认证页表单并提交。 */
+    /**
+     * 自动认证。
+     *
+     * 顺序：
+     * 1. Dr.COM eportal JSONP 接口（`c=Portal&a=login`）——明文参数、结构化返回，
+     *    与页面结构无关，学校升级认证页也不影响；先对每个候选 origin 试一遍。
+     * 2. 传统 a79 表单提交（解析 `<form>`）——JSONP 全不通时的兜底。
+     *
+     * 两条路径都先把 `wlanuserip` 换成本机真实地址（[localIp]），否则 AC 会以
+     * 「IP 被占用 / 账号不匹配」拒绝。
+     */
     fun login(context: Context, cfg: NetConfig, password: String): Probe {
         val portal = cfg.portalUrl.trim()
         if (portal.isBlank()) return Probe(false, "未配置认证页", "认证页地址为空")
         if (cfg.account.isBlank() || password.isBlank()) return Probe(false, "账号或密码为空", "先填写校园网账号与密码")
+
+        val ip = localIp(context)
+        val http = wifiClient(context)
+        val acName = CampusNetPortal.acName(portal)
+        val origins = CampusNetPortal.origins(portal)
+        if (origins.isEmpty()) return Probe(false, "认证页地址无法解析", portal.take(80))
+        val notes = mutableListOf<String>()
+
+        // ---- 1) eportal JSONP ----
+        for (origin in origins) {
+            val url = CampusNetPortal.eportalUrl(
+                origin = origin,
+                account = cfg.account,
+                password = password,
+                clientIp = ip,
+                acName = acName,
+                carrier = cfg.carrier,
+            )
+            val res = runCatching {
+                http.newCall(
+                    Request.Builder().url(url)
+                        .header("User-Agent", UA)
+                        .header("Referer", "$origin/")
+                        .header("Accept", "*/*")
+                        .get().build(),
+                ).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    CampusNetPortal.classify(body, origin)
+                }
+            }.getOrElse { e -> CampusNetPortal.Eportal(false, false, "${e.javaClass.simpleName}: ${e.message.orEmpty().take(50)}", endpoint = origin) }
+
+            if (res.ok && !res.already) {
+                return Probe(true, "认证成功", "eportal · ${res.message} · 本机 IP ${ip.ifBlank { "未知" }} · $origin")
+            }
+            if (res.ok && res.already) {
+                // 已在线：先注销再登录一次，拿到属于本机 IP 的会话
+                runCatching {
+                    http.newCall(
+                        Request.Builder().url(CampusNetPortal.eportalLogoutUrl(origin, ip))
+                            .header("User-Agent", UA).header("Referer", "$origin/").build(),
+                    ).execute().close()
+                }
+                val again = runCatching {
+                    http.newCall(
+                        Request.Builder().url(url)
+                            .header("User-Agent", UA).header("Referer", "$origin/").build(),
+                    ).execute().use { resp -> CampusNetPortal.classify(resp.body?.string().orEmpty(), origin) }
+                }.getOrNull()
+                if (again?.ok == true && !again.already) {
+                    return Probe(true, "认证成功（已重置上次会话）", "eportal · ${again.message} · $origin")
+                }
+                return Probe(true, "该账号已在线", "eportal · ${res.message} · 若仍无法上网，先在自助服务里下线再重试")
+            }
+            notes.add("$origin → ${res.message}")
+        }
+
+        // ---- 2) a79 表单兜底 ----
+        val formProbe = loginByForm(cfg, password, ip, http)
+        if (formProbe.ok) return formProbe
+        notes.add(formProbe.detail)
+        return Probe(
+            false,
+            "认证未通过",
+            notes.joinToString(" ｜ ").take(300),
+        )
+    }
+
+    /** 解析 a79 表单并提交（兜底路径）。 */
+    private fun loginByForm(cfg: NetConfig, password: String, ip: String, http: OkHttpClient): Probe {
+        val portal = CampusNetPortal.rewriteWlanUserIp(cfg.portalUrl.trim(), ip)
         return try {
-            val page = client.newCall(Request.Builder().url(portal).header("User-Agent", UA).build())
+            val page = http.newCall(Request.Builder().url(portal).header("User-Agent", UA).build())
                 .execute().use { resp ->
                     if (!resp.isSuccessful) return Probe(false, "认证页返回 HTTP ${resp.code}", resp.message)
                     resp.body?.string().orEmpty()
@@ -164,14 +301,15 @@ object CampusNetClient {
             val req = Request.Builder().url(form.action).header("User-Agent", UA)
                 .header("Referer", portal).header("Origin", portal.substringBefore("/a79").trimEnd('/'))
                 .post(body).build()
-            client.newCall(req).execute().use { resp ->
+            http.newCall(req).execute().use { resp ->
                 val html = resp.body?.string().orEmpty()
                 val finalUrl = resp.request.url.toString()
-                val success = isSuccess(html) || isSuccess(finalUrl)
+                val cls = CampusNetPortal.classify(html, form.action)
+                val success = cls.ok || isSuccess(html) || isSuccess(finalUrl)
                 if (success) {
                     Probe(true, "认证成功（HTTP ${resp.code}）", "已向 ${form.action} 提交 ${filled.size} 个字段")
                 } else {
-                    val msg = extractMessage(html) ?: "服务端未返回成功标记"
+                    val msg = extractMessage(html) ?: cls.message
                     Probe(false, "认证未通过（HTTP ${resp.code}）", "$msg · 提交到 ${form.action}")
                 }
             }

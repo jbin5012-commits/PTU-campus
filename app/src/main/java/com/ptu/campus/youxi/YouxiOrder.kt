@@ -1,0 +1,202 @@
+package com.ptu.campus.youxi
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+/**
+ * 悠洗下单链路用到的接口（生成待支付订单、查价、查支付状态、调起微信支付、启动设备）。
+ *
+ * 单独成接口，避免改动已有的只读 [YouxiApi]（查询编排器的测试替身只实现那四个方法）。
+ * 支付只走微信（`/washer/order/pay/v1`，payWay = 2，与 H5 `weChatPay` 一致）；
+ * 余额扣款、优惠券、会员卡、其他支付渠道与预约一律不在其中。
+ * 服务端下发的支付参数原样交给微信 SDK，签名由服务端生成，本模块不接触商户密钥。
+ */
+internal interface YouxiOrderApi {
+    /** `/washer/device/info/v1 {imei}`：设备详情，含可选套餐（contractPrice）与启动方式。 */
+    suspend fun deviceOffer(imei: String): YouxiResult<YouxiDeviceOffer>
+
+    /** `/washer/order/price/v1 {imei, couponId:"", model}`：当前套餐的应付金额（元）。 */
+    suspend fun orderPrice(imei: String, model: String): YouxiResult<Double>
+
+    /** `/washer/order/create`：生成待支付订单，返回订单号。 */
+    suspend fun createOrder(imei: String, model: String, orderMinutes: Int?): YouxiResult<String>
+
+    /** `/washer/order/state {orderNo}`：查询支付状态。 */
+    suspend fun orderState(orderNumber: String): YouxiResult<YouxiOrderStatus>
+
+    /** `/washer/order/pay/v1 {orderNo, payWay:2, sellCouponPackageId:null}`：取微信支付参数。 */
+    suspend fun payOrder(orderNumber: String): YouxiResult<YouxiWechatPay>
+
+    /** `/washer/operate/start {imei, orderNumber, type, pageFrom}`：对已支付订单提交启动。 */
+    suspend fun startDevice(imei: String, orderNumber: String, type: Int): YouxiResult<Boolean>
+}
+
+/** `/washer/device/info/v1` 返回的 `contractPrice` 中的一档洗涤套餐。 */
+data class YouxiRentMode(
+    /** 下单时提交的 `model` 值。 */
+    val modelCode: String,
+    val modelName: String,
+    val modelType: Int,
+    /** 套餐原价（元），H5 用作 `oldPrice`。 */
+    val price: Double,
+    /** 活动价（元），可能缺省。 */
+    val activityPrice: Double?,
+    val isDefault: Boolean,
+    /** 该套餐当前不可选（例如不适用于这台设备）。 */
+    val isForbidden: Boolean,
+    val modelTips: String,
+) {
+    val displayName: String
+        get() = modelName.ifBlank { modelCode }
+}
+
+/**
+ * `deviceModelTostartMinute`：设备是否支持「支付后立即启动」。
+ *
+ * H5 仅在 `checkState == 0` 时默认勾选「支付后设备立即启动」，此时下单传 `orderMinutes: 0`；
+ * 否则不预约，传空字符串。
+ */
+data class YouxiStartOption(
+    val tostartMinute: Int,
+    val checkState: Int,
+)
+
+/** 设备详情页（下单面板）需要的字段。 */
+data class YouxiDeviceOffer(
+    val imei: String,
+    val deviceName: String,
+    val areaCode: String,
+    /** H5 的 `isWork`：只有 0（空闲）或 14 才允许下单。 */
+    val workState: Int,
+    /** 设备状态码；2 表示报修中，仅作展示。 */
+    val state: Int,
+    val notice: String,
+    val orderReminder: String,
+    val forbiddenMessage: String,
+    val modes: List<YouxiRentMode>,
+    val startOption: YouxiStartOption?,
+) {
+    /** 与 H5 `isWork(){ return 0===workState||14===workState }` 一致。 */
+    val canOrder: Boolean
+        get() = workState == WORK_STATE_IDLE || workState == WORK_STATE_IDLE_ALT
+
+    /** 可下单的套餐：跳过被禁用或缺少套餐码的档位，优先官方标记的默认档。 */
+    val selectableModes: List<YouxiRentMode>
+        get() = modes.filter { !it.isForbidden && it.modelCode.isNotBlank() }
+
+    val defaultMode: YouxiRentMode?
+        get() = selectableModes.firstOrNull { it.isDefault } ?: selectableModes.firstOrNull()
+
+    /** 只有设备允许立即启动时才传 `orderMinutes = 0`；其余情况不预约。 */
+    val immediateStart: Boolean
+        get() = startOption != null && startOption.checkState == 0
+
+    fun mode(code: String): YouxiRentMode? = selectableModes.firstOrNull { it.modelCode == code }
+
+    companion object {
+        const val WORK_STATE_IDLE = 0
+        const val WORK_STATE_IDLE_ALT = 14
+    }
+}
+
+/** `/washer/order/state` 返回的订单支付状态（只取展示需要的字段）。 */
+data class YouxiOrderStatus(
+    val orderNumber: String,
+    /** 1 = 已支付（H5 以 `Number(payState) === 1` 判定）；其余值一律视为未支付。 */
+    val payState: Int,
+    val state: Int,
+    val orderStateName: String,
+    val price: Double?,
+    val modelName: String,
+    val location: String,
+) {
+    val paid: Boolean
+        get() = payState == PAID
+
+    companion object {
+        const val PAID = 1
+    }
+}
+
+/** 金额统一显示为两位小数（与 H5 `toFixed(2)` 一致），不随系统区域变成逗号小数点。 */
+internal fun formatYouxiYuan(value: Double): String = String.format(Locale.US, "%.2f", value)
+
+internal fun JSONObject.doubleOrNull(name: String): Double? {
+    if (!has(name) || isNull(name)) return null
+    val raw = optString(name, "").trim()
+    val parsed = raw.toDoubleOrNull() ?: optDouble(name, Double.NaN).takeIf { !it.isNaN() }
+    return parsed?.takeIf { it.isFinite() }
+}
+
+/** 解析 `/washer/device/info/v1` 的 `data`；没有套餐数组也接受（界面会提示暂无可选套餐）。 */
+internal fun JSONObject.toDeviceOffer(imei: String): YouxiDeviceOffer? {
+    if (length() == 0) return null
+    val modes = ArrayList<YouxiRentMode>()
+    val arr: JSONArray? = optJSONArray("contractPrice")
+    if (arr != null) {
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val code = o.string("modelCode")
+            if (code.isBlank()) continue
+            modes.add(
+                YouxiRentMode(
+                    modelCode = code,
+                    modelName = o.string("modelName"),
+                    modelType = o.intOrZero("modelType"),
+                    price = o.doubleOrNull("price") ?: 0.0,
+                    activityPrice = o.doubleOrNull("activityPrice"),
+                    isDefault = o.boolOrFalse("isDefault"),
+                    isForbidden = o.boolOrFalse("isForbidden"),
+                    modelTips = o.string("modelTips"),
+                ),
+            )
+        }
+    }
+    val start = optJSONObject("deviceModelTostartMinute")?.let {
+        YouxiStartOption(tostartMinute = it.intOrZero("tostartMinute"), checkState = it.intOrZero("checkState"))
+    }
+    return YouxiDeviceOffer(
+        imei = string("imei").ifBlank { imei },
+        deviceName = string("deviceName"),
+        areaCode = string("areaCode"),
+        workState = intOrZero("workState"),
+        state = intOrZero("state"),
+        notice = string("notice1"),
+        orderReminder = string("orderReminder"),
+        forbiddenMessage = string("forbiddenMessage"),
+        modes = modes,
+        startOption = start,
+    )
+}
+
+/** 应付金额：H5 把 `data` 为假值（null / 0）显示为 0.00，这里同样接受 null 为 0 元。 */
+internal fun parseYouxiPrice(data: Any?): Double? = when (data) {
+    null, JSONObject.NULL -> 0.0
+    is Number -> data.toDouble().takeIf { it.isFinite() && it >= 0.0 }
+    is String -> data.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+    else -> null
+}
+
+/** 订单号：H5 直接拿 `data` 当字符串用，这里兼容数字并拒绝空值。 */
+internal fun parseYouxiOrderNumber(data: Any?): String? = when (data) {
+    is String -> data.trim().takeIf { it.isNotEmpty() }
+    is Number -> {
+        val text = data.toString()
+        text.takeIf { it.isNotEmpty() && it != "0" && !it.contains('E') && !it.contains('e') }
+    }
+    else -> null
+}
+
+internal fun JSONObject.toOrderStatus(orderNumber: String): YouxiOrderStatus? {
+    if (!has("payState") || isNull("payState")) return null
+    return YouxiOrderStatus(
+        orderNumber = string("orderNumber").ifBlank { orderNumber },
+        payState = intOrZero("payState"),
+        state = intOrZero("state"),
+        orderStateName = string("orderStateName"),
+        price = doubleOrNull("price"),
+        modelName = string("modelName"),
+        location = string("location"),
+    )
+}

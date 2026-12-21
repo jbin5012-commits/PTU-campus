@@ -270,10 +270,10 @@ object ChangeDetector {
                 )
             }
             // 时间段没变，但教室 / 座位 / 周次变了
-            (b.keys intersect c.keys).sorted().forEach { slot ->
+            (b.keys intersect c.keys).sorted().forEach slotLoop@{ slot ->
                 val before = b.getValue(slot)
                 val after = c.getValue(slot)
-                if (before == after) return@forEach
+                if (before == after) return@slotLoop
                 out.add(
                     ChangeEvent(
                         id = "${kind.key}|change|$group|$slot|$after",

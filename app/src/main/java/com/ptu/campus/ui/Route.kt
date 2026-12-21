@@ -15,6 +15,8 @@ sealed class Route {
     /** 图书馆统一认证 WebView 登录页。 */
     object LibraryLogin : Route()
     object Timetable : Route()
+    /** 旧版（V1）课表页只做自查入口，不出现在任何菜单里。 */
+    object TimetableV1 : Route()
     object Grades : Route()
     object Nfc : Route()
     object Identity : Route()
@@ -36,9 +38,13 @@ sealed class Route {
     object Express : Route()
     /** 胖乖生活：短信登录与饮水 / 洗烘设备只读查询。 */
     object Pangguai : Route()
+    /** 悠洗：洗衣机 / 烘干机实时状态只读查询。 */
+    object Youxi : Route()
     object Widgets : Route()
     object WidgetPreview : Route()
     object About : Route()
+    object Author : Route()
+    object Sponsor : Route()
     /** 用户协议全文 / 隐私政策全文。 */
     object Agreement : Route()
     object Privacy : Route()

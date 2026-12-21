@@ -46,6 +46,18 @@ class LibtopClient(
                 ?: LibtopResult.Err("未获取到图书馆登录信息")
         }
 
+    /**
+     * 兜底：WebView 里没能读到前端写入的 authorization 时，用 CAS 回跳带来的 ticket
+     * 直接换会话（与站点前端路由 /login?ticket= 完全同一条接口）。
+     */
+    fun exchangeRedirect(url: String): LibtopResult<LibSession> {
+        val ticket = runCatching {
+            android.net.Uri.parse(url).getQueryParameter("ticket")
+        }.getOrNull().orEmpty()
+        if (ticket.isBlank()) return LibtopResult.Err("链接里没有 ticket")
+        return exchangeTicket(ticket)
+    }
+
     // ---------------- 查询 ----------------
 
     /** 空间列表：静音舱 / 研讨室 / 朗读亭…。 */
@@ -206,12 +218,23 @@ class LibtopClient(
     }
 
     companion object {
-        /** 智慧莆院统一认证登录页：固定跳转到图书馆空间预约站点。 */
-        const val CLIENT_ID = "116db095-51ea-4a1a-ac40-323ec22ce5a1"
-        const val REDIRECT_URI = "https://mptu.ic.libtop.com/mine"
+        /**
+         * 智慧莆院统一认证 → 图书馆的入口。
+         * 2026-12 起图书馆前端（https://mptu.ic.libtop.com）自己的登录按钮就是这条链接：
+         * CAS 登录成功后回到站点根路径，SPA 再用 ?ticket= 换 /auth/login/code 拿 token。
+         * 以前的 clientId 116db095… / redirectUri …/mine 是老入口，登录后落地空白页，已废弃。
+         */
+        const val CLIENT_ID = "bf6af588-a489-4559-a41f-74826323135a"
+        const val REDIRECT_URI = "https://mptu.ic.libtop.com/"
         const val CAS_LOGIN = "https://oss.ptu.edu.cn/api/auth/cas/login?clientId=$CLIENT_ID&redirectUri=$REDIRECT_URI"
+
         const val BASE = "https://mptu.ic.libtop.com"
-        const val UA = "PTU-Campus/1.0"
+
+        /**
+         * 智慧莆院会按 User-Agent 决定返回移动版还是桌面版：带非浏览器后缀（如 "PTU-Campus/1.0"）时
+         * 可能只下发骨架、不自适应，真机上就是一片空白。这里用完整的移动端 Chrome UA。
+         */
+        const val UA = "Mozilla/5.0 (Linux; Android 14; PTU) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         private const val PREFS_NAME = "ptu_library"
         private const val KEY_TOKEN = "authorization"
         private const val KEY_USER = "user_name"

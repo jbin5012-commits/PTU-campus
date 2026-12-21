@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DryCleaning
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalLaundryService
@@ -86,6 +87,7 @@ private val CORE_LIFE_ENTRIES = listOf(
     LifeEntry("cpdaily", "今日校园", "查寝时段提醒与考勤记录", Icons.Outlined.FactCheck, Route.Cpdaily, LifeAccent.PINK),
     LifeEntry("perfectcampus", "完美校园", "宿舍水电与热水账单", Icons.Outlined.WaterDrop, Route.PerfectCampus, LifeAccent.AMBER),
     LifeEntry("pangguai", "胖乖生活", "扫码查看饮水与洗烘设备", Icons.Outlined.LocalLaundryService, Route.Pangguai, LifeAccent.TEAL),
+    LifeEntry("youxi", "悠洗洗衣", "周边洗衣机烘干机实时状态", Icons.Outlined.DryCleaning, Route.Youxi, LifeAccent.BLUE),
     LifeEntry("identity", "校园身份码", "门禁通行与校园身份凭证", Icons.Outlined.Badge, Route.Identity, LifeAccent.TEAL),
 )
 

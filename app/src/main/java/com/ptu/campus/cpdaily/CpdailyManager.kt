@@ -1,4 +1,4 @@
-﻿package com.ptu.campus.cpdaily
+package com.ptu.campus.cpdaily
 
 import android.content.Context
 import android.net.Uri
@@ -653,23 +653,30 @@ object CpdailyManager {
 
     private fun addHistory(
         kind: String, wid: String, ok: Boolean, msg: String, taskName: String, dedupMs: Long = 0,
-    ) {
+    ): Boolean {
         val now = System.currentTimeMillis()
+        var added = false
         val st = store.updateState { s ->
             if (dedupMs > 0) {
                 val last = s.history.lastOrNull()
                 if (last != null && last.kind == kind && last.wid == wid && now - last.at < dedupMs) return@updateState s
             }
+            added = true
             s.copy(history = (s.history + CpdailyHistoryEntry(now, taskName.take(80), wid, ok, msg.take(300), kind)).takeLast(CpdailyState.MAX_HISTORY))
         }
         _ui.update { it.copy(history = st.history.reversed()) }
+        if (added) Log.i(TAG, "记录[$kind] ok=$ok 任务=${taskName.ifBlank { wid }}：$msg")
+        return added
     }
 
-    private fun markSigned(wid: String, taskName: String, msg: String) {
+    private fun isAlreadySigned(wid: String): Boolean = store.state().signed.containsKey(wid)
+
+    private fun markSigned(wid: String, taskName: String, msg: String, kind: String = "sign") {
         val now = System.currentTimeMillis()
+        val first = store.state().signed[wid] == null
         store.updateState { s ->
             s.copy(
-                signed = s.signed + (wid to CpdailySignedRecord(now, msg.take(120), taskName.take(80))),
+                signed = s.signed + (wid to (s.signed[wid] ?: CpdailySignedRecord(now, msg.take(120), taskName.take(80)))),
                 attempts = s.attempts - wid,
             )
         }
@@ -677,6 +684,13 @@ object CpdailyManager {
             s.copy(tasks = s.tasks.map {
                 if (it.wid == wid) it.copy(signed = true, signStatus = it.signStatus.ifBlank { "1" }) else it
             })
+        }
+        if (first) {
+            // 签到成功必须在记录里留痕：本地轮次提交成功、以及服务端回包显示已签到时都记一次。
+            Log.i(TAG, "签到完成 $wid ${taskName.ifBlank { "（无任务名）" }}：$msg")
+            addHistory(kind, wid, true, msg, taskName, dedupMs = 20_000L)
+        } else {
+            Log.i(TAG, "签到状态已存在 $wid，不重复记录（$msg）")
         }
     }
 
@@ -747,6 +761,8 @@ object CpdailyManager {
 
     /** 面板「刷新任务」：只读，不提交。 */
     suspend fun refreshTasks(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val startedAt = System.currentTimeMillis()
+        Log.i(TAG, "刷新任务：开始")
         ensure()
         val cfg = store.config()
         if (cfg.cookie.isBlank() && cfg.username.isBlank()) {
@@ -779,6 +795,9 @@ object CpdailyManager {
             false to msg
         } finally {
             _ui.update { it.copy(busy = false) }
+            val elapsed = System.currentTimeMillis() - startedAt
+            if (elapsed > 1500) Log.w(TAG, "刷新任务耗时 ${elapsed}ms（超过 1.5s，主线程可能被IO拖慢）")
+            else Log.i(TAG, "刷新任务：结束，耗时 ${elapsed}ms")
         }
     }
 
@@ -811,7 +830,7 @@ object CpdailyManager {
         val datas = detailObj.optJSONObject("datas") ?: JSONObject()
         val name = CpdailyProtocol.firstString(datas, "taskName").ifBlank { t.taskName.ifBlank { wid } }
         if (CpdailyProtocol.isDetailSigned(datas)) {
-            markSigned(wid, name, "已签到")
+            markSigned(wid, name, "服务端显示已签到")
             return CpdailySignResult(true, "已签到", "already", name, CpdailyProtocol.firstString(datas, "signStatus"))
         }
         val now = System.currentTimeMillis()
@@ -877,7 +896,6 @@ object CpdailyManager {
         if (res.ok) {
             val msg = res.msg.ifBlank { "提交成功" }
             markSigned(wid, name, msg)
-            addHistory("sign", wid, true, msg, name)
             _ui.update { it.copy(statusText = "查寝签到成功：$name", message = "查寝签到成功：$name · $msg") }
             CpdailyNotifier.result(app, "查寝签到成功", "$name\n$msg")
             Log.i(TAG, "签到成功 $wid $name $msg")
@@ -904,6 +922,8 @@ object CpdailyManager {
         onlyWid: String? = null,
         skipDelay: Boolean = false,
     ): CpdailyCycleResult = cycleMutex.withLock {
+        val startedAt = System.currentTimeMillis()
+        Log.i(TAG, "签到轮次：开始（force=$force onlyWid=$onlyWid skipDelay=$skipDelay）")
         ensure()
         val cfg0 = store.config()
         if (cfg0.cookie.isBlank() && cfg0.passwordEnc.isBlank()) {
@@ -950,7 +970,7 @@ object CpdailyManager {
             val cfg = store.config()
             for (t in targets) {
                 if (t.signed == true) {
-                    if (store.state().signed[t.wid] == null) markSigned(t.wid, t.taskName, "已签到")
+                    if (store.state().signed[t.wid] == null) markSigned(t.wid, t.taskName, "拉取任务时已是签到状态")
                     done += 1
                     continue
                 }
@@ -973,12 +993,13 @@ object CpdailyManager {
             CpdailyCycleResult(null, 0, 0, msg)
         } finally {
             if (force) _ui.update { it.copy(busy = false) }
+            Log.i(TAG, "签到轮次：结束，总耗时 ${System.currentTimeMillis() - startedAt}ms")
         }
     }
 
-    /** 面板「立即签到」：绕过时段与退避（仍只提交一次，失败不写退避）。 */
+    /** 面板「立即签到」：绕过时段、退避与真人等待，手动点击后立刻提交。 */
     suspend fun manualSign(wid: String): CpdailyCycleResult =
-        runCycle(force = true, onlyWid = wid, skipDelay = false)
+        runCycle(force = true, onlyWid = wid, skipDelay = true)
 
     // ------------------------------------------------------------------ 自动调度（前台服务每 tick 调一次）
     private fun dayDone(snap: CpdailySnapshot?): Boolean {

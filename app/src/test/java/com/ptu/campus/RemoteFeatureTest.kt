@@ -83,13 +83,25 @@ class RemoteFeatureTest {
 
     @Test
     fun parseRelease_picksFirstApkAsset() {
-        val info = UpdateChecker.parseRelease(releaseJson("1.1.1", "v1.1.1", "https://github.com/a.apk", 12345L))
+        val officialUrl = "https://github.com/jbin5012-commits/PTU-campus/releases/download/v1.1.1/PTU-Campus-v1.1.1.apk"
+        val info = UpdateChecker.parseRelease(releaseJson("1.1.1", "v1.1.1", officialUrl, 12345L))
         assertNotNull(info)
         assertEquals("1.1.1", info?.version)
         assertEquals("v1.1.1", info?.tagName)
-        assertEquals("https://github.com/a.apk", info?.apkUrl)
+        assertEquals(officialUrl, info?.apkUrl)
         assertEquals("12345", info?.apkSize?.toString())
         assertEquals("12.1 KB", info?.sizeText())
+    }
+
+    @Test
+    fun parseRelease_rejectsApkLinksOutsideOfficialReleasePath() {
+        val urls = listOf(
+            "http://github.com/jbin5012-commits/PTU-campus/releases/download/v1.1.1/app.apk",
+            "https://example.com/jbin5012-commits/PTU-campus/releases/download/v1.1.1/app.apk",
+            "https://github.com/attacker/PTU-campus/releases/download/v1.1.1/app.apk",
+            "https://github.com/jbin5012-commits/PTU-campus/releases/latest/app.apk",
+        )
+        urls.forEach { assertNull(UpdateChecker.parseRelease(releaseJson("1.1.1", "v1.1.1", it, 123L))) }
     }
 
     @Test

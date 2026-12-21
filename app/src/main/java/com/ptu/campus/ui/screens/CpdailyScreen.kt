@@ -1,4 +1,4 @@
-﻿package com.ptu.campus.ui.screens
+package com.ptu.campus.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -75,10 +76,13 @@ import com.ptu.campus.cpdaily.CpdailySmsSession
 import com.ptu.campus.cpdaily.CpdailyTaskRow
 import com.ptu.campus.cpdaily.CpdailyUiState
 import com.ptu.campus.ui.CpdailyViewModel
+import com.ptu.campus.data.Activation
+import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.SectionLabel
 import com.ptu.campus.ui.TopBar
+import com.ptu.campus.ui.activationStatusText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -91,20 +95,30 @@ import java.util.Locale
  * 今日校园。
  *
  * 默认视图只做「提醒签到」：看时段、看倒计时、发本地提醒，不需要登录，也不涉及任何提交。
- * 需要签到能力时，在页面底部输入解锁码进入完整模块——进入后才有账号登录、自动签到与照片池。
+ * 需要签到能力时点页面上的「输入激活码」解锁完整模块——解锁不等于启用：
+ * 账号登录、自动签到调度、照片池与记录都必须在本页手动配置后才产生任何请求。
  * 两层分开是为了让这个入口看起来就是个查寝提醒工具：平时打开看到的就是提醒本身。
+ *
+ * 激活码统一走激活码服务器（[AppViewModel.submitActivationCode]），本地不判断码是否正确；
+ * 有效期内的记录同时表示「今日校园已解锁」（[AppViewModel.cpdailyUnlocked]）。
  */
 @Composable
-fun CpdailyScreen(onBack: () -> Unit) {
+fun CpdailyScreen(onBack: () -> Unit, vm: AppViewModel = viewModel()) {
     val p = PtuTheme.palette
     val ctx = LocalContext.current
     val cvm: CpdailyViewModel = viewModel()
     val ui by cvm.ui.collectAsState()
     val cfg = ui.config
 
-    // 解锁态不落盘：离开页面即失效，避免下次打开直接暴露签到能力。
-    var unlocked by rememberSaveable { mutableStateOf(false) }
+    // 解锁态来自激活码有效期的本地记录：有效期内默认解锁，可手动「退出完整模式」临时收回。
+    var unlocked by rememberSaveable(vm.activationRecord?.code) {
+        mutableStateOf(vm.cpdailyUnlocked)
+    }
     var unlockDialog by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (vm.activationRecord != null) vm.refreshActivation()
+    }
 
     LaunchedEffect(Unit) {
         if (cfg.cookie.isNotBlank() && ui.alive == null && !ui.busy) cvm.refresh()
@@ -144,7 +158,8 @@ fun CpdailyScreen(onBack: () -> Unit) {
             item(key = "intro") {
                 Text(
                     if (unlocked) {
-                        "完整模块：短信验证码登录后自动保存 Cookie，再自动发现当天任务、取围栏坐标、上传照片并提交 first_v4 加密表单；Cookie 由 CAS 续签自动写回。"
+                        "完整模块：先登录（短信验证码或统一身份认证），随后才会发现当天任务；" +
+                            "自动签到默认关闭，打开开关后才会在时段内轮询、取围栏坐标、上传照片并提交。所有步骤都会写进下方「记录」——包括失败、会话失效与漏签。"
                     } else {
                         "莆田学院 · 查寝提醒。查寝一般在 22:00 后发布，在窗口内主动提醒你，其余时间不看、不发请求。"
                     },
@@ -168,7 +183,13 @@ fun CpdailyScreen(onBack: () -> Unit) {
                 }
             } else {
                 item(key = "reminder") { CpdailyReminderCard(ui, onRemind = { cvm.remindSignWindow() }) }
-                item(key = "lock") { CpdailyLockCard(onUnlock = { unlockDialog = true }) }
+                item(key = "lock") {
+                    CpdailyLockCard(
+                        status = activationStatusText(vm.activationRecord),
+                        expired = vm.activationRecord != null && !vm.cpdailyUnlocked,
+                        onUnlock = { unlockDialog = true },
+                    )
+                }
             }
 
             item(key = "tasks-title") { SectionLabel("今日查寝任务") }
@@ -188,10 +209,10 @@ fun CpdailyScreen(onBack: () -> Unit) {
 
             if (unlocked) {
                 item(key = "photos") { PhotoPoolCard(ui, cvm, onPick = { pickPhoto.launch(arrayOf("image/*")) }) }
-                item(key = "history") { HistoryCard(ui) }
+                item(key = "history") { HistoryCard(ui, onRefresh = { cvm.refreshTasks() }) }
                 item(key = "relock") {
                     OutlinedButton(
-                        onClick = { unlocked = false; cvm.note("已退出完整模式") },
+                        onClick = { unlocked = false; cvm.note("已退出完整模式（激活码仍然有效，重新输码即可恢复）") },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("退出完整模式", fontSize = 13.sp) }
                 }
@@ -208,6 +229,7 @@ fun CpdailyScreen(onBack: () -> Unit) {
 
     if (unlockDialog) {
         CpdailyUnlockDialog(
+            vm = vm,
             onDismiss = { unlockDialog = false },
             onUnlocked = {
                 unlockDialog = false
@@ -234,14 +256,6 @@ private fun EmptyTasksCard(noLogin: Boolean, locked: Boolean) {
 }
 
 // ---------------- 提醒模式 ----------------
-
-/**
- * 解锁码。
- *
- * 固定写死在代码里，只当「别让人随手点到」的软门槛，不是加密：反编译就能看到。
- * 要改直接改这里。注意它只保护签到能力，不保护任何已存数据。
- */
-private const val CDAILY_UNLOCK_CODE = "2024"
 
 /**
  * 提醒模式主卡：只回答「什么时候该去查寝」。
@@ -303,63 +317,105 @@ private fun CpdailyReminderCard(ui: CpdailyUiState, onRemind: () -> Unit) {
     }
 }
 
-/** 提醒模式底部的锁：说明完整模式里有什么，点了要输码。 */
+/** 提醒模式底部的锁：说明完整模式里有什么，点了要输激活码；已核实则显示有效期。 */
 @Composable
-private fun CpdailyLockCard(onUnlock: () -> Unit) {
+private fun CpdailyLockCard(status: String, expired: Boolean, onUnlock: () -> Unit) {
     val p = PtuTheme.palette
     PtuCard(Modifier.fillMaxWidth()) {
         Text("更多功能", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
         Spacer(Modifier.height(2.dp))
         Text(
-            "签到、自动调度与照片管理收在下面，需要解锁码。",
+            if (expired) {
+                "激活码已到期，签到、自动调度与照片管理暂时锁定，重新输入即可恢复。"
+            } else {
+                "签到、自动调度与照片管理收在下面，需要活动发放的激活码。"
+            },
             fontSize = 11.5.sp, color = p.textDim, lineHeight = 17.sp,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "激活码状态：$status",
+            fontSize = 11.5.sp,
+            color = if (expired) p.danger else p.textDim,
+            lineHeight = 17.sp,
         )
         Spacer(Modifier.height(10.dp))
         OutlinedButton(onClick = onUnlock, shape = RoundedCornerShape(12.dp)) {
-            Text("输入解锁码", fontSize = 13.sp)
+            Text(if (expired) "重新输入激活码" else "输入激活码", fontSize = 13.sp)
         }
     }
 }
 
-/** 解锁码输入框；输错只提示，不锁定、不计数，避免把误触变成麻烦。 */
+/**
+ * 激活码输入框：交给激活码服务器校验（[AppViewModel.submitActivationCode]），
+ * 本地不存也不判断码是否正确；校验成功后带有效期落盘，下次打开仍在有效期内就直接解锁。
+ */
 @Composable
-private fun CpdailyUnlockDialog(onDismiss: () -> Unit, onUnlocked: () -> Unit) {
+private fun CpdailyUnlockDialog(vm: AppViewModel, onDismiss: () -> Unit, onUnlocked: () -> Unit) {
     val p = PtuTheme.palette
-    var code by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf("") }
+    val busy = vm.activationBusy
     val submit = {
-        if (code == CDAILY_UNLOCK_CODE) {
-            error = ""
-            onUnlocked()
-        } else {
-            error = "解锁码不对"
-            code = ""
+        if (!busy && input.isNotBlank()) vm.submitActivationCode(input)
+    }
+    // 只消费新产生的校验结果，重组不会反复触发；成功后关窗并解锁。
+    var seenSeq by remember { mutableIntStateOf(vm.activationResultSeq) }
+    LaunchedEffect(vm.activationResultSeq) {
+        if (vm.activationResultSeq != seenSeq) {
+            seenSeq = vm.activationResultSeq
+            if (vm.activationResultActivated) {
+                input = ""
+                onUnlocked()
+            }
         }
     }
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("输入解锁码") },
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("输入激活码") },
         text = {
             Column {
                 OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it.filter(Char::isDigit).take(8); error = "" },
+                    value = input,
+                    onValueChange = { raw ->
+                        if (busy) return@OutlinedTextField
+                        // 输入过程中不改写字符，16 位打齐（或整段粘贴）后才补齐横线，避免光标乱跳。
+                        val compact = raw.uppercase().filter { it.isLetterOrDigit() }.removePrefix("PTU")
+                        input = if (compact.length == 16) Activation.formatForDisplay(compact) else raw.uppercase()
+                    },
                     singleLine = true,
-                    label = { Text("解锁码") },
-                    isError = error.isNotBlank(),
+                    enabled = !busy,
+                    label = { Text("激活码") },
+                    placeholder = { Text("PTU-XXXX-XXXX-XXXX-XXXX") },
+                    isError = vm.activationMessage.isNotEmpty() && !vm.activationMessageOk,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (error.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    activationStatusText(vm.activationRecord),
+                    fontSize = 12.sp,
+                    color = p.textDim,
+                    lineHeight = 17.sp,
+                )
+                if (vm.activationMessage.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
-                    Text(error, fontSize = 12.sp, color = p.danger)
+                    Text(
+                        vm.activationMessage,
+                        fontSize = 12.sp,
+                        color = if (vm.activationMessageOk) p.green else p.danger,
+                        lineHeight = 17.sp,
+                    )
                 }
             }
         },
-        confirmButton = { TextButton(onClick = submit) { Text("解锁") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = {
+            TextButton(onClick = submit, enabled = !busy && input.isNotBlank()) {
+                Text(if (busy) "校验中…" else "激活")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } },
     )
 }
 
@@ -866,15 +922,28 @@ private fun decodeThumb(path: String, maxSide: Int): ImageBitmap? {
 }
 
 @Composable
-private fun HistoryCard(ui: CpdailyUiState) {
+private fun HistoryCard(ui: CpdailyUiState, onRefresh: () -> Unit) {
     val p = PtuTheme.palette
     PtuCard(Modifier.fillMaxWidth()) {
-        Text("最近记录", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("记录", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f))
+            Text(
+                "刷新任务",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = p.accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !ui.busy) { onRefresh() }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
         Spacer(Modifier.height(6.dp))
         if (ui.history.isEmpty()) {
             Text("还没有记录。签到成功、失败、会话失效与漏签都会留痕。", fontSize = 12.sp, color = p.textDim)
         } else {
-            ui.history.take(14).forEachIndexed { idx, h ->
+            // 每次提交/失败都会立即入列，这里始终是最新一次的结果在最上面。
+            ui.history.take(20).forEachIndexed { idx, h ->
                 if (idx > 0) Spacer(Modifier.height(8.dp))
                 HistoryRow(h)
             }

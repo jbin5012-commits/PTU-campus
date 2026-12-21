@@ -213,8 +213,8 @@ private fun ActivationForm(vm: AppViewModel, onSuccess: () -> Unit = {}) {
     }
 }
 
-/** 「我的」里的一行说明：有效期 / 永久 / 未激活。 */
-private fun activationStatusText(record: Activation.Record?): String {
+/** 有效期说明：永久 / 有效期至 x（剩 n 天）/ 未激活 / 已到期。今日校园解锁弹窗也用它。 */
+internal fun activationStatusText(record: Activation.Record?): String {
     if (record == null) return "未激活，点击输入激活码"
     val now = System.currentTimeMillis() / 1_000L
     if (!record.activeAt(now)) return "激活码已到期，点击重新激活"

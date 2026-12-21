@@ -64,7 +64,9 @@ object TimeUtils {
         start != null && end != null && start < end && time < end
     }
 
-    fun currentWeek(data: AppData): Int = weekOf(data).coerceIn(1, data.totalWeeks)
+    // Imported or damaged snapshots can contain zero/negative weeks. Keep the timetable
+    // usable and avoid coerceIn(1, 0), which throws during composition.
+    fun currentWeek(data: AppData): Int = weekOf(data).coerceIn(1, data.totalWeeks.coerceAtLeast(1))
 
     fun mondayOfWeek(data: AppData, week: Int): LocalDate =
         semesterStart(data).plusDays(((week - 1) * 7).toLong())

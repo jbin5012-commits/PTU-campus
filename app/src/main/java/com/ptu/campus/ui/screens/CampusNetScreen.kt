@@ -76,6 +76,7 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
     var autoLogin by remember(cfg.autoLogin) { mutableStateOf(cfg.autoLogin) }
     var guard by remember(cfg.backgroundGuard) { mutableStateOf(cfg.backgroundGuard) }
     var ssidKeyword by remember(cfg.ssidKeyword) { mutableStateOf(cfg.ssidKeyword) }
+    var carrier by remember(cfg.carrier) { mutableStateOf(cfg.carrier) }
     var probeText by remember { mutableStateOf("点击下方按钮检测当前网络") }
     var probeResult by remember { mutableStateOf<CampusNetClient.Probe?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -115,7 +116,11 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
             busy = true
             try {
                 val res = withContext(Dispatchers.IO) {
-                    CampusNetClient.login(ctx, cfg.copy(portalUrl = portalUrl.trim(), account = account.trim()), password)
+                    CampusNetClient.login(
+                        ctx,
+                        cfg.copy(portalUrl = portalUrl.trim(), account = account.trim(), carrier = carrier),
+                        password,
+                    )
                 }
                 probeResult = res
                 probeText = res.title + " · " + res.detail
@@ -325,6 +330,34 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
                 )
                 Spacer(Modifier.height(t.spacing.xs))
                 Text("自动认证只在名称含关键字的 Wi-Fi 上提交，宿舍/手机热点不会误发账号密码。", fontSize = t.type.caption, color = p.textDim)
+                Spacer(Modifier.height(t.spacing.md))
+                Text("运营商（Dr.COM 服务类型）", fontSize = t.type.caption, color = p.textDim)
+                Spacer(Modifier.height(t.spacing.xs))
+                Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.xs)) {
+                    listOf(
+                        "telecom" to "电信",
+                        "cmcc" to "移动",
+                        "unicom" to "联通",
+                        "campus" to "校园网",
+                    ).forEach { (value, label) ->
+                        val on = carrier == value
+                        OutlinedButton(
+                            onClick = { carrier = value },
+                            modifier = Modifier.weight(1f).heightIn(min = t.spacing.touch),
+                            shape = RoundedCornerShape(t.radii.medium),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (on) p.accent else androidx.compose.ui.graphics.Color.Transparent,
+                                contentColor = if (on) p.onAccent else p.text,
+                            ),
+                        ) { Text(label, fontSize = t.type.caption) }
+                    }
+                }
+                Spacer(Modifier.height(t.spacing.xs))
+                Text(
+                    "选错会报「账号不存在」：门户把服务类型编进账号后缀（,0,学号@telecom）。宿舍宽带选「校园网」。",
+                    fontSize = t.type.caption,
+                    color = p.textDim,
+                )
             }
 
             Spacer(Modifier.height(t.spacing.lg))
@@ -339,6 +372,7 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
                             autoLogin = autoLogin,
                             backgroundGuard = guard,
                             ssidKeyword = ssidKeyword.trim().ifBlank { "PTU" },
+                            carrier = carrier,
                         )
                     )
                     vm.note("校园网配置已保存")

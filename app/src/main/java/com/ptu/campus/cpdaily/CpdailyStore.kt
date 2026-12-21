@@ -41,20 +41,37 @@ class CpdailyStore(context: Context) {
         next
     }
 
+    // 签到记录很小但写得很频繁：主线程每次读到都会重新解析 JSON，
+    // 这里缓存「已解析 + 原始串」，只有串变了才重解析，避免面板卡顿。
+    private var cachedRaw: String? = null
+    private var cachedState: CpdailyState? = null
+
     fun state(): CpdailyState = synchronized(lock) {
         val raw = prefs.getString(KEY_STATE, null)
-        if (raw == null) CpdailyState()
-        else runCatching { CpdailyState.fromJson(JSONObject(raw)) }.getOrElse { CpdailyState() }
+        if (raw == null) {
+            cachedRaw = null
+            cachedState = CpdailyState()
+        } else if (raw !== cachedRaw) {
+            cachedState = runCatching { CpdailyState.fromJson(JSONObject(raw)) }.getOrElse { CpdailyState() }
+            cachedRaw = raw
+        }
+        cachedState ?: CpdailyState()
     }
 
     fun saveState(st: CpdailyState): CpdailyState = synchronized(lock) {
-        prefs.edit().putString(KEY_STATE, st.toJson().toString()).apply()
+        val raw = st.toJson().toString()
+        prefs.edit().putString(KEY_STATE, raw).apply()
+        cachedRaw = raw
+        cachedState = st
         st
     }
 
     fun updateState(transform: (CpdailyState) -> CpdailyState): CpdailyState = synchronized(lock) {
         val next = transform(state())
-        prefs.edit().putString(KEY_STATE, next.toJson().toString()).apply()
+        val raw = next.toJson().toString()
+        prefs.edit().putString(KEY_STATE, raw).apply()
+        cachedRaw = raw
+        cachedState = next
         next
     }
 
