@@ -626,6 +626,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setAvatarUri(uri: String) = set { it.copy(avatarUri = uri) }
     fun setWallpaperUri(uri: String) = set { it.copy(wallpaperUri = uri) }
     fun setWallpaperPreset(id: String) = set { it.copy(wallpaperPreset = id) }
+    /** 壁纸薄纱强度：-1f 回到按皮肤/暗色自动计算的默认值，0f..1f 为手动覆盖。 */
+    fun setWallpaperScrim(v: Float) = set { it.copy(wallpaperScrim = if (v < 0f) -1f else v.coerceIn(0f, 1f)) }
+
+    /** 身份卡背景图（相册图片 URI，空则恢复内置波浪图）。 */
+    fun setIdCardImageUri(uri: String) = set { it.copy(idCardImageUri = uri) }
+    /** 身份卡压暗强度 0f..1f：越高白字越清楚，越低越能看清背景图。 */
+    fun setIdCardScrim(v: Float) = set { it.copy(idCardScrim = v.coerceIn(0f, 1f)) }
+    /** 身份卡背景图显示方式：crop 铺满 / fit 完整显示。 */
+    fun setIdCardFit(fit: String) = set { it.copy(idCardFit = if (fit == "fit") "fit" else "crop") }
 
     // ---------------- 正方教务（智慧莆院 SSO + WebVPN） ----------------
 

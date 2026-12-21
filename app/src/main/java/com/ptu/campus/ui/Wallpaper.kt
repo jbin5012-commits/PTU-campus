@@ -414,6 +414,18 @@ fun effectiveWallpaperStyle(data: AppData): String = when (data.wallpaperPreset)
     else -> normalizedStyleId(data.wallpaperPreset)
 }
 
+/** 壁纸当前状态的一句中文描述，供「我的」列表行与深度设置页共用。 */
+fun wallpaperSummary(data: AppData): String = when {
+    data.wallpaperUri.isNotBlank() -> "自定义相册图片"
+    data.wallpaperPreset == "plain" -> "纯色背景"
+    data.wallpaperPreset.isBlank() || data.wallpaperPreset == "auto" -> "跟随皮肤 · ${uiStyleOf(data.uiStyle).name}"
+    else -> "内置插画 · ${uiStyleOf(data.wallpaperPreset).name}"
+}
+
+/** 身份卡当前背景的一句中文描述。 */
+fun idCardBackgroundSummary(data: AppData): String =
+    if (data.idCardImageUri.isNotBlank()) "自定义图片（${if (data.idCardFit == "fit") "完整显示" else "铺满卡面"}）" else "默认波浪图"
+
 /** 全屏壁纸背景：优先用户自定义图片，其次内置插画，最后纯色。 */
 @Composable
 fun WallpaperBackdrop(
@@ -455,8 +467,10 @@ fun WallpaperBackdrop(
         }
         // 可读性蒙层：玻璃卡片在壁纸上仍有对比度
         if (bitmap != null) {
-            // 自定义照片千差万别：叠一层主题底色薄纱，保证卡片文字始终可读
-            Box(Modifier.fillMaxSize().background(p.bg.copy(alpha = if (dark) 0.62f else 0.52f)))
+            // 自定义照片千差万别：叠一层主题底色薄纱，保证卡片文字始终可读。
+            // 用户在「页面壁纸」里调过强度时用手动值覆盖（0f..1f），否则按暗色给默认值。
+            val scrim = if (data.wallpaperScrim in 0f..1f) data.wallpaperScrim else if (dark) 0.62f else 0.52f
+            Box(Modifier.fillMaxSize().background(p.bg.copy(alpha = scrim)))
         }
         if (shown != null) {
             Box(

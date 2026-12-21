@@ -30,10 +30,12 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Sync
@@ -77,7 +79,7 @@ import java.util.Locale
 /**
  * 我的（V2）：大标题 + 通知 + 身份码；个人资料卡（真实昵称 / 头像 / 绑定状态）；
  * 关联账号真实状态 + 立即同步，点行进入账号页保留登录 / 重新授权 / 退出；
- * 数据与偏好三行；更多入口保留同步健康、诊断、关于；
+ * 数据与偏好三行；更多入口保留同步健康、诊断、关于、关于作者、赞助作者；
  * 参考稿里没有独立的「外观」小节，外观三段（浅色 / 深色 / 自动）与其余设置一起收进个性化对话框。
  */
 @Composable
@@ -316,6 +318,22 @@ fun V2MePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
                         iconColor = p.secondary,
                         onClick = { onOpen(Route.About) },
                     )
+                    V2RowDivider()
+                    V2ListRow(
+                        title = "关于作者",
+                        subtitle = "作者简介、项目地址与交流群",
+                        icon = Icons.Rounded.Person,
+                        iconColor = p.indigo,
+                        onClick = { onOpen(Route.Author) },
+                    )
+                    V2RowDivider()
+                    V2ListRow(
+                        title = "赞助作者",
+                        subtitle = "自愿支持项目维护",
+                        icon = Icons.Rounded.FavoriteBorder,
+                        iconColor = p.pink,
+                        onClick = { onOpen(Route.Sponsor) },
+                    )
                 }
             }
         }
@@ -532,6 +550,7 @@ private fun PersonalizeDialog(vm: AppViewModel, onOpen: (Route) -> Unit, onDismi
                 onSelect = { vm.setTheme(listOf("light", "dark", "system")[it]) },
                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
             )
+            SettingsActionRow("页面壁纸", "内置插画 / 纯色 / 相册图片", onClick = { onDismiss(); onOpen(Route.FontPicker) })
             SettingsActionRow("字体与界面", "字体包、字号与界面风格", onClick = { onDismiss(); onOpen(Route.FontPicker) })
             SettingsActionRow("桌面小组件", "课表与取件快捷桌面卡片", onClick = { onDismiss(); onOpen(Route.Widgets) })
             SettingsActionRow("导出备份", "生成 JSON 备份并复制到剪贴板", onClick = {

@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +72,8 @@ fun AuthorScreen(onBack: () -> Unit, onSponsor: () -> Unit) {
         }.onSuccess { Toast.makeText(context, "$label 已复制", Toast.LENGTH_SHORT).show() }
             .onFailure { Toast.makeText(context, "复制失败", Toast.LENGTH_SHORT).show() }
     }
+    // 赞助码直接摊在作者简介页上：不必再点一层「赞助作者」才看得到图。
+    val sponsorCode = rememberSponsorCodeBitmap()
 
     Column(Modifier.fillMaxSize()) {
         TopBar("关于作者", onBack)
@@ -99,6 +102,10 @@ fun AuthorScreen(onBack: () -> Unit, onSponsor: () -> Unit) {
                 CopyRow("QQ 交流群", AuthorSupportConfig.QQ_GROUP, Icons.Outlined.Groups) { copy("QQ 群号", AuthorSupportConfig.QQ_GROUP) }
             }
 
+            if (sponsorCode != null) {
+                SponsorCodeCard(bitmap = sponsorCode) { onSponsor() }
+            }
+
             OutlinedButton(
                 onClick = onSponsor,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -120,21 +127,8 @@ fun SponsorScreen(onBack: () -> Unit) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     val context = LocalContext.current
-    val qrId = AuthorSupportConfig.SPONSOR_CODE_DRAWABLE
     val sponsorUrl = AuthorSupportConfig.SPONSOR_URL.trim()
-    val qrBitmap = remember(qrId) {
-        if (qrId == 0) null else runCatching {
-            val drawable = context.getDrawable(qrId) ?: return@runCatching null
-            if (drawable is BitmapDrawable) drawable.bitmap else {
-                val width = (drawable.intrinsicWidth.takeIf { it > 0 } ?: 480).coerceAtMost(1200)
-                val height = (drawable.intrinsicHeight.takeIf { it > 0 } ?: 480).coerceAtMost(1200)
-                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
-                    drawable.setBounds(0, 0, width, height)
-                    drawable.draw(Canvas(bitmap))
-                }
-            }
-        }.getOrNull()
-    }
+    val qrBitmap = rememberSponsorCodeBitmap()
     val qrAvailable = qrBitmap != null
     val saveQr = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
         if (uri != null) {
@@ -224,6 +218,73 @@ fun SponsorScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+/**
+ * 把 [AuthorSupportConfig.SPONSOR_CODE_DRAWABLE] 读成位图。
+ * 作者简介页与赞助页共用，避免两处重复解码。
+ */
+@Composable
+private fun rememberSponsorCodeBitmap(): Bitmap? {
+    val context = LocalContext.current
+    val qrId = AuthorSupportConfig.SPONSOR_CODE_DRAWABLE
+    return remember(qrId) {
+        if (qrId == 0) null else runCatching {
+            val drawable = context.getDrawable(qrId) ?: return@runCatching null
+            if (drawable is BitmapDrawable) drawable.bitmap else {
+                val width = (drawable.intrinsicWidth.takeIf { it > 0 } ?: 480).coerceAtMost(1200)
+                val height = (drawable.intrinsicHeight.takeIf { it > 0 } ?: 480).coerceAtMost(1200)
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
+                    drawable.setBounds(0, 0, width, height)
+                    drawable.draw(Canvas(bitmap))
+                }
+            }
+        }.getOrNull()
+    }
+}
+
+/** 作者简介页里的赞助码卡片：整张图可见，点一下进赞助页（长按可保存）。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SponsorCodeCard(bitmap: Bitmap, onOpen: () -> Unit) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    val context = LocalContext.current
+    val saveCode = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
+                } ?: error("无法写入图片")
+            }.isSuccess
+            Toast.makeText(context, if (ok) "赞助码已保存" else "赞助码保存失败", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(t.spacing.lg)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = p.accent, modifier = Modifier.size(21.dp))
+            Spacer(Modifier.width(t.spacing.sm))
+            Text("赞助码", color = p.text, fontSize = t.type.section, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(t.spacing.md))
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = "赞助码，点击查看大图，长按保存",
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(t.radii.card))
+                .combinedClickable(onClick = onOpen, onLongClick = { saveCode.launch("ptu-campus-sponsor.png") }),
+            contentScale = ContentScale.Fit,
+        )
+        Spacer(Modifier.height(t.spacing.sm))
+        Text(
+            "扫码即可支持 · 长按图片保存",
+            color = p.textDim,
+            fontSize = t.type.caption,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

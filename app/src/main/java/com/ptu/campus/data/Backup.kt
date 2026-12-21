@@ -101,6 +101,7 @@ object Backup {
         // 相册授权 URI 换机后指向不存在的文件，恢复时会渲染失败，直接在备份层去掉
         avatarUri = "",
         wallpaperUri = "",
+        idCardImageUri = "",
         weather = null,
     )
 }

@@ -2,9 +2,11 @@ package com.ptu.campus.ui.v2
 
 import android.content.Context
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,8 +33,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
@@ -63,34 +66,13 @@ import androidx.compose.ui.unit.sp
 import com.ptu.campus.R
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.Route
-import com.ptu.campus.ui.UserAvatar
+import com.ptu.campus.ui.cardScrimBrush
+import com.ptu.campus.ui.rememberImagePicker
+import com.ptu.campus.ui.rememberUriImage
 
-private const val V2_PREFS = "ptu_v2_prefs"
-private const val KEY_PINNED = "pinned_services"
-private const val MAX_PINNED = 8
-
-private fun loadPinned(ctx: Context): List<String> {
-    val raw = ctx.getSharedPreferences(V2_PREFS, Context.MODE_PRIVATE).getString(KEY_PINNED, null)
-        ?: return V2Catalog.primary.map { it.id }
-    val ids = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-    val known = ids.mapNotNull { V2Catalog.byId(it) }.distinctBy { it.id }
-    // 悠洗是后加的入口：盘上还有胖乖那一格、且从没有悠洗时，用悠洗顶替胖乖（胖乖仍在更多服务里）。
-    // 不比对整串默认值——旧版存的是 perfectcampus / campusnet，与早期默认串的大小写和 id 并不一致，
-    // 比对整串会让老用户的网格永远停在胖乖那一格。
-    val ids2 = known.map { it.id }
-    val migrated = if ("pangguai" in ids2 && "youxi" !in ids2) {
-        ids2.map { if (it == "pangguai") "youxi" else it }
-    } else {
-        ids2
-    }
-    // 参考稿「全部服务」是两行四列：多出来的入口退回「··· → 更多服务」，
-    // 但保留用户已选的先后顺序，编辑对话框里重新勾选就会被读回。
-    return migrated.take(MAX_PINNED).ifEmpty { V2Catalog.primary.map { it.id } }
-}
-
-private fun savePinned(ctx: Context, ids: List<String>) {
-    ctx.getSharedPreferences(V2_PREFS, Context.MODE_PRIVATE).edit().putString(KEY_PINNED, ids.joinToString(",")).apply()
-}
+// 固定清单的存取与拖拽逻辑在 V2ServicePinning.kt（loadPinnedIds / savePinnedIds /
+// loadQuickIds / saveQuickIds），读的是同一个 ptu_v2_prefs 与同一个 pinned_services 键，
+// 老用户已排好的顺序不会丢；保存时按用户实际顺序落盘，不再被目录顺序重排。
 
 /**
  * 服务（V2）：深色身份卡（真实昵称 / 脱敏学号，点眼睛切换）+ 身份码 / 付款码两个玻璃按钮；
@@ -107,9 +89,21 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var moreOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+    // 编辑面板打开时默认停在哪个页签：0=全部服务，1=快捷查询。
+    var editTab by remember { mutableStateOf(0) }
     var reveal by rememberSaveable { mutableStateOf(false) }
-    var pinnedIds by remember { mutableStateOf(loadPinned(ctx)) }
+    // 网格与快捷查询的清单都按「用户保存的顺序」渲染，改完立刻重排并落盘。
+    var pinnedIds by remember { mutableStateOf(loadPinnedIds(ctx)) }
+    var quickIds by remember { mutableStateOf(loadQuickIds(ctx)) }
     val pinned = pinnedIds.mapNotNull { V2Catalog.byId(it) }
+    // 快捷查询的候选池含目录外的补充入口，所以用池子按 id 取，而不是只查 V2Catalog.byId。
+    val quickPoolIds = remember { quickPool().associateBy { it.id } }
+    val quick = quickIds.mapNotNull { quickPoolIds[it] }
+    // 身份卡换背景：卡面上的小按钮直接打开相册，选完立即回写并提示；恢复默认走同一套 vm 方法。
+    val pickIdCard = rememberImagePicker { uri ->
+        vm.setIdCardImageUri(uri)
+        vm.note("身份卡背景已更新为自定义图片")
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().statusBarsPadding(),
@@ -196,6 +190,14 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
                     avatarUri = data.avatarUri,
                     campus = data.campus,
                     reveal = reveal,
+                    backgroundUri = data.idCardImageUri,
+                    scrim = data.idCardScrim,
+                    fit = data.idCardFit,
+                    onPickBackground = pickIdCard,
+                    onResetBackground = {
+                        vm.setIdCardImageUri("")
+                        vm.note("身份卡背景已恢复默认波浪图")
+                    },
                     onToggleReveal = { reveal = !reveal },
                     onIdentity = { onOpen(Route.Identity) },
                     onPayment = { onOpen(Route.Payment) },
@@ -206,7 +208,7 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 V2SectionHeader(
                     title = "全部服务",
                     action = "编辑",
-                    onAction = { editing = true },
+                    onAction = { editTab = 0; editing = true },
                     trailingIcon = false,
                     modifier = Modifier.padding(bottom = 6.dp),
                 )
@@ -229,7 +231,7 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
                                 title = "还没有固定服务",
                                 message = "点右上角「编辑」选择常用服务，或点「···」查看全部入口。",
                                 actionText = "编辑全部服务",
-                                onAction = { editing = true },
+                                onAction = { editTab = 0; editing = true },
                             )
                         }
                     }
@@ -237,17 +239,34 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
             }
             item(key = "svc_quick") {
                 Column(Modifier.padding(top = 4.dp)) {
-                    V2SectionHeader(title = "快捷查询", modifier = Modifier.padding(bottom = 6.dp))
+                    // 快捷查询也能编辑：入口固定在标题右侧，点开直接停在「快捷查询」页签。
+                    V2SectionHeader(
+                        title = "快捷查询",
+                        action = "编辑",
+                        onAction = { editTab = 1; editing = true },
+                        trailingIcon = false,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
                     V2Card(padding = PaddingValues(vertical = 2.dp)) {
-                        V2Catalog.quick.forEachIndexed { i, svc ->
-                            if (i > 0) V2RowDivider()
-                            V2ListRow(
-                                title = svc.label,
-                                subtitle = svc.subtitle,
-                                icon = svc.icon,
-                                iconColor = svc.color,
-                                onClick = { onOpen(svc.route) },
+                        if (quick.isEmpty()) {
+                            V2EmptyState(
+                                icon = Icons.Rounded.AddCircleOutline,
+                                title = "快捷查询是空的",
+                                message = "点标题右侧「编辑」挑几项常查的入口，服务页会按你排的顺序显示。",
+                                actionText = "编辑快捷查询",
+                                onAction = { editTab = 1; editing = true },
                             )
+                        } else {
+                            quick.forEachIndexed { i, svc ->
+                                if (i > 0) V2RowDivider()
+                                V2ListRow(
+                                    title = svc.label,
+                                    subtitle = svc.subtitle,
+                                    icon = svc.icon,
+                                    iconColor = svc.color,
+                                    onClick = { onOpen(svc.route) },
+                                )
+                            }
                         }
                     }
                 }
@@ -275,29 +294,39 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
     }
 
     if (editing) {
-        PinnedServicesDialog(
-            current = pinnedIds,
+        V2ServiceEditSheet(
+            pinned = pinnedIds,
+            quick = quickIds,
+            initialTab = editTab,
             onDismiss = { editing = false },
-            onSave = { ids ->
-                pinnedIds = ids
-                savePinned(ctx, ids)
+            onSave = { p2, q2 ->
+                pinnedIds = p2
+                quickIds = q2
+                savePinnedIds(ctx, p2)
+                saveQuickIds(ctx, q2)
                 editing = false
             },
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IdentityCard(
     nickname: String,
     studentNo: String,
-    avatarUri: String,
+    @Suppress("UNUSED_PARAMETER") avatarUri: String,
     campus: String,
     reveal: Boolean,
+    onPickBackground: () -> Unit,
+    onResetBackground: () -> Unit,
     onToggleReveal: () -> Unit,
     onIdentity: () -> Unit,
     onPayment: () -> Unit,
     modifier: Modifier = Modifier,
+    backgroundUri: String = "",
+    scrim: Float = 0.6f,
+    fit: String = "crop",
 ) {
     // 与 iOS 参考稿一致的版式：更薄的卡面、头像与昵称同一行、学号在下方、两枚胶囊在卡底。
     val masked = remember(studentNo) {
@@ -309,6 +338,8 @@ private fun IdentityCard(
         }
     }
     val shown = if (reveal) studentNo.ifBlank { "学号未绑定" } else masked
+    // 自定义背景图按 720px 采样解码（卡面约 390x162dp，2x 屏足够清晰且省内存）。
+    val customBg = rememberUriImage(backgroundUri, 720)
     Column(modifier.fillMaxWidth()) {
     // 参考稿：卡面约 2.4:1，深蓝波浪；卡内只有「身份卡 + 二维码角标」、昵称与学号，
     // 两枚胶囊是独立的白色卡片，浮在深色卡下方而不是压在卡内。
@@ -318,21 +349,27 @@ private fun IdentityCard(
             .aspectRatio(390f / 162f)
             .clip(RoundedCornerShape(22.dp)),
     ) {
-        Image(
-            painter = painterResource(R.drawable.card_wave),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize(),
-        )
+        // 底图：用户自定义图片优先，没有则用内置波浪图。
+        if (customBg != null) {
+            if (fit == "fit") Box(Modifier.matchParentSize().background(Color(0xFF0B1526)))
+            Image(
+                bitmap = customBg,
+                contentDescription = "身份卡背景",
+                contentScale = if (fit == "fit") ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+        } else {
+            Image(
+                painter = painterResource(R.drawable.card_wave),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         // 左上压暗渐变，保证白色文字在波浪图上可读；右下保持原图的高光。
+        // 强度随「身份卡背景」里的压暗滑杆变化，scrim=0 时仍保留极轻挡光。
         Box(
-            Modifier.matchParentSize().background(
-                Brush.linearGradient(
-                    0f to Color(0xE6050F24),
-                    0.62f to Color(0x8A050F24),
-                    1f to Color(0x14050F24),
-                ),
-            ),
+            Modifier.matchParentSize().background(cardScrimBrush(fit, scrim)),
         )
         Column(Modifier.matchParentSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -340,6 +377,27 @@ private fun IdentityCard(
                 Spacer(Modifier.width(7.dp))
                 Text("身份卡", fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
                 Spacer(Modifier.weight(1f))
+                // 换背景图：半透明圆钮贴在二维码角标左侧；已有自定义图时长按恢复默认波浪图。
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .combinedClickable(
+                            onClick = onPickBackground,
+                            onLongClick = { if (backgroundUri.isNotBlank()) onResetBackground() else onPickBackground() },
+                        )
+                        .semantics { contentDescription = "更换身份卡背景图" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (backgroundUri.isNotBlank()) Icons.Rounded.PhotoCamera else Icons.Rounded.AddPhotoAlternate,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(Modifier.width(2.dp))
                 // 参考稿右上角是二维码角标（点击进身份码），校区不再压在卡面上。
                 Box(
                     modifier = Modifier
@@ -442,74 +500,5 @@ private fun ServiceGridItem(svc: V2Service, modifier: Modifier = Modifier, onCli
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-@Composable
-private fun PinnedServicesDialog(
-    current: List<String>,
-    onDismiss: () -> Unit,
-    onSave: (List<String>) -> Unit,
-) {
-    val p = v2Palette()
-    var selected by remember { mutableStateOf(current.toSet()) }
-    V2DialogSurface(onDismiss = onDismiss, title = "编辑全部服务") {
-        Column {
-            Text(
-                "勾选要固定在服务页网格里的入口，最多 $MAX_PINNED 项（已选 ${selected.size} 项）。其余入口仍可从「···」更多服务与搜索进入。",
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-                color = p.secondary,
-                modifier = Modifier.padding(bottom = 6.dp),
-            )
-            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                V2Catalog.all().forEach { svc ->
-                    val on = svc.id in selected
-                    val full = !on && selected.size >= MAX_PINNED
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .then(
-                                if (full) {
-                                    Modifier
-                                } else {
-                                    Modifier.clickable { selected = if (on) selected - svc.id else selected + svc.id }
-                                },
-                            )
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        V2IconTile(icon = svc.icon, color = svc.color, size = 32.dp, iconSize = 18.dp, radius = 9.dp)
-                        Text(
-                            svc.label,
-                            fontSize = 15.sp,
-                            color = if (full && !on) p.tertiary else p.text,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            if (on) Icons.Rounded.CheckCircle else Icons.Rounded.AddCircleOutline,
-                            contentDescription = if (on) "已固定" else "未固定",
-                            tint = if (on) p.accent else p.tertiary.copy(alpha = if (full) 0.4f else 1f),
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                V2PillButtonOutline("恢复默认", onClick = { selected = V2Catalog.primary.map { it.id }.toSet() }, modifier = Modifier.weight(1f))
-                V2PillButton(
-                    "保存",
-                    onClick = { onSave(V2Catalog.all().map { it.id }.filter { it in selected }.take(MAX_PINNED)) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
     }
 }

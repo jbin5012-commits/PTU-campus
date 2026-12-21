@@ -56,6 +56,8 @@ import com.ptu.campus.ui.QrCodeView
 import com.ptu.campus.ui.SectionLabel
 import com.ptu.campus.ui.Segmented
 import com.ptu.campus.ui.TopBar
+import com.ptu.campus.ui.IdCardBackgroundCard
+import com.ptu.campus.ui.rememberImagePicker
 import com.ptu.campus.wanxiao.WanxiaoDestination
 import com.ptu.campus.wanxiao.WanxiaoLauncher
 import com.ptu.campus.wanxiao.capture.OfficialCampusCodeStore
@@ -106,6 +108,12 @@ fun IdentityBody(
     val campusCode = id.campusCode
     val payCode = id.paymentCode
     val hasOfficial = id.loggedIn && campusCode.isNotBlank()
+    // 身份卡背景：与 V2 服务页顶部那张卡共用同一份 AppData 字段。
+    val data = vm.data
+    val pickIdCardBg = rememberImagePicker { uri ->
+        vm.setIdCardImageUri(uri)
+        vm.note("身份卡背景已更新为自定义图片")
+    }
 
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -171,6 +179,20 @@ fun IdentityBody(
                     Spacer(Modifier.height(8.dp))
                     OfficialLinkButton("打开莆田学院官网", "https://www.ptu.edu.cn/")
                 }
+            }
+            Spacer(Modifier.height(10.dp))
+            // 两个分支之后都挂同一张设置卡：无论是否绑定码，都能把身份卡换成自己的图片。
+            PtuCard(Modifier.fillMaxWidth()) {
+                IdCardBackgroundCard(
+                    data = data,
+                    onPickImage = pickIdCardBg,
+                    onReset = {
+                        vm.setIdCardImageUri("")
+                        vm.note("身份卡背景已恢复默认波浪图")
+                    },
+                    onScrim = vm::setIdCardScrim,
+                    onFit = vm::setIdCardFit,
+                )
             }
         } else {
             OfficialCampusCodeCard(

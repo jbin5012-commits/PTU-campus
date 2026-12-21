@@ -10,22 +10,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.BuildConfig
-import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.DemoNote
+import com.ptu.campus.ui.GlassDivider
 import com.ptu.campus.ui.OfficialLinkButton
 import com.ptu.campus.ui.PageHeader
 import com.ptu.campus.ui.PtuCard
+import com.ptu.campus.ui.PtuListRow
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.SectionLabel
 
 @Composable
-fun AboutScreen(vm: AppViewModel, onBack: () -> Unit, onOpenLicenses: () -> Unit = {}) {
+fun AboutScreen(
+    @Suppress("UNUSED_PARAMETER") vm: Any,
+    onBack: () -> Unit,
+    onOpenLicenses: () -> Unit = {},
+    onOpenAuthor: () -> Unit = {},
+    onOpenSponsor: () -> Unit = {},
+) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
 
@@ -102,6 +112,24 @@ fun AboutScreen(vm: AppViewModel, onBack: () -> Unit, onOpenLicenses: () -> Unit
                 Text(
                     "本应用不再内置第三方字体（v1.7.0 起移除全部随包字体），界面默认跟随系统字体；需要其它字体可自行导入，授权由你自行确认。点此查看许可说明。",
                     fontSize = t.type.caption, color = p.textDim, lineHeight = 20.sp,
+                )
+            }
+
+            Spacer(Modifier.height(t.spacing.lg))
+            SectionLabel("作者与支持")
+            PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
+                PtuListRow(
+                    title = "关于作者",
+                    subtitle = "作者简介、项目地址与 QQ 交流群",
+                    leadingIcon = Icons.Outlined.Person,
+                    onClick = onOpenAuthor,
+                )
+                GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+                PtuListRow(
+                    title = "赞助作者",
+                    subtitle = "赞助完全自愿，不解锁任何功能",
+                    leadingIcon = Icons.Outlined.FavoriteBorder,
+                    onClick = onOpenSponsor,
                 )
             }
 

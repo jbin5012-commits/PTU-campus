@@ -90,7 +90,6 @@ import com.ptu.campus.ui.screens.LibraryLoginScreen
 import com.ptu.campus.ui.screens.LibraryScreen
 import com.ptu.campus.ui.screens.LicensesScreen
 import com.ptu.campus.ui.screens.LifeScreen
-import com.ptu.campus.ui.screens.MeScreen
 import com.ptu.campus.ui.screens.NfcScreen
 import com.ptu.campus.ui.screens.PangguaiScreen
 import com.ptu.campus.ui.screens.YouxiScreen

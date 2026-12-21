@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DryCleaning
 import androidx.compose.material.icons.rounded.EventNote
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LocalLaundryService
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Nfc
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.School
@@ -112,6 +114,8 @@ object V2Catalog {
         V2Service("import", "导入课表 / 考试", "从教务或文件导入", Icons.Rounded.Inventory2, Route.Import, Color(0xFF18A5C4), "导入 课表 考试"),
         V2Service("fonts", "字体与个性化", "字体、壁纸与界面风格", Icons.Rounded.Tune, Route.FontPicker, Color(0xFF5A5FF0), "字体 个性化 壁纸 风格"),
         V2Service("about", "关于 PTU", "版本说明、开源许可与项目信息", Icons.Rounded.Info, Route.About, Color(0xFF8E8E93), "关于 版本 许可"),
+        V2Service("author", "关于作者", "作者简介、项目地址与交流群", Icons.Rounded.Person, Route.Author, Color(0xFF6D7CFF), "作者 简介 交流群 qq github 关于作者"),
+        V2Service("sponsor", "赞助作者", "自愿支持项目维护与开发成本", Icons.Rounded.FavoriteBorder, Route.Sponsor, Color(0xFFFF4FA3), "赞助 打赏 支持 donate sponsor 赞助码"),
     )
 
     fun all(): List<V2Service> = primary + more

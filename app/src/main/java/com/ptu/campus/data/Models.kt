@@ -356,6 +356,14 @@ data class AppData(
     val wallpaperUri: String = "",
     /** 内置壁纸：auto 跟随皮肤 / plain 纯色 / 或某套皮肤的插画名 */
     val wallpaperPreset: String = "auto",
+    /** 壁纸薄纱强度（0f..1f）；负数表示沿用按皮肤/暗色自动计算的默认值 */
+    val wallpaperScrim: Float = -1f,
+    /** 身份卡背景图：相册图片 URI，空则用内置波浪图 */
+    val idCardImageUri: String = "",
+    /** 身份卡压暗强度（0f..1f），保证卡面白字可读 */
+    val idCardScrim: Float = 0.6f,
+    /** 身份卡背景图显示方式：crop 铺满 / fit 完整显示 */
+    val idCardFit: String = "crop",
     val courses: List<Course> = emptyList(),
     val exams: List<Exam> = emptyList(),
     val assignments: List<Assignment> = emptyList(),
@@ -674,6 +682,10 @@ object Codec {
         root.put("avatarUri", d.avatarUri)
         root.put("wallpaperUri", d.wallpaperUri)
         root.put("wallpaperPreset", d.wallpaperPreset)
+        root.put("wallpaperScrim", d.wallpaperScrim.toDouble())
+        root.put("idCardImageUri", d.idCardImageUri)
+        root.put("idCardScrim", d.idCardScrim.toDouble())
+        root.put("idCardFit", d.idCardFit)
         root.put("campus", d.campus)
         root.put("seededAt", d.seededAt)
         root.put("courses", JSONArray().apply { d.courses.forEach { put(courseToJson(it)) } })
@@ -805,6 +817,10 @@ object Codec {
             avatarUri = root.str("avatarUri", ""),
             wallpaperUri = root.str("wallpaperUri", ""),
             wallpaperPreset = root.str("wallpaperPreset", "auto").ifBlank { "auto" },
+            wallpaperScrim = root.optDouble("wallpaperScrim", -1.0).toFloat().let { if (it.isNaN()) -1f else it },
+            idCardImageUri = root.str("idCardImageUri", ""),
+            idCardScrim = root.optDouble("idCardScrim", 0.6).toFloat().let { if (it.isNaN()) 0.6f else it.coerceIn(0f, 1f) },
+            idCardFit = root.str("idCardFit", "crop").let { if (it == "fit") "fit" else "crop" },
             courses = courses, exams = exams, assignments = assignments, parcels = parcels,
             net = net, hotWater = hw, identity = identity,
             campus = root.str("campus", "紫霄校区"),
