@@ -146,8 +146,13 @@ import kotlinx.coroutines.withContext
  * 账号与登录状态 → 相机扫码（主操作）/ 相册识码 / 粘贴链接 / 折叠的手动编码输入 →
  * 本机收藏 → 设备查询 → 规格选择 → 按设备类型解锁或下单。
  */
+/**
+ * 胖乖生活页。
+ *
+ * [showHeader] 为 false 时跳过自己的标题栏，供「洗衣房」把它与悠洗合到同一页时复用。
+ */
 @Composable
-fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit, showHeader: Boolean = true) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     val controller = vm.pangguai
@@ -262,9 +267,11 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            TopBar("胖乖生活", onBack = onBack) {
-                Box(Modifier.padding(end = t.spacing.sm)) {
-                    PtuStatusBadge("查询 · 解锁 · 下单", tint = p.accent, containerColor = p.accentSoft)
+            if (showHeader) {
+                TopBar("胖乖生活", onBack = onBack) {
+                    Box(Modifier.padding(end = t.spacing.sm)) {
+                        PtuStatusBadge("查询 · 解锁 · 下单", tint = p.accent, containerColor = p.accentSoft)
+                    }
                 }
             }
             LazyColumn(
@@ -1699,6 +1706,14 @@ private fun PangguaiOrderPanelCard(ui: PangguaiUiState, controller: PangguaiCont
                                 onClick = { clipboard.setText(AnnotatedString(order.order?.number.orEmpty())) },
                                 height = 42.dp,
                             )
+                            // 选了微信付款才给「去微信付款」：余额支付当场扣款，没有后续付款步骤。
+                            if (order.payType == PangguaiOrderUi.PAY_TYPE_WECHAT) {
+                                GlassButton(
+                                    text = "去微信付款",
+                                    onClick = controller::openWechatToPay,
+                                    height = 42.dp,
+                                )
+                            }
                         }
                         GlassButton(
                             text = if (order.busy) "结束中…" else "结束",

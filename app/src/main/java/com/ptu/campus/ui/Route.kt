@@ -44,6 +44,10 @@ sealed class Route {
     object Pangguai : Route()
     /** 悠洗：洗衣机 / 烘干机实时状态只读查询。 */
     object Youxi : Route()
+    /** 洗衣房：悠洗与胖乖合并后的统一入口，页内切两家设备。 */
+    object Laundry : Route()
+    /** 学校功能合集：教务、图书馆、校园卡、第二课堂等校内系统的集中入口。 */
+    object SchoolHub : Route()
     object Widgets : Route()
     object WidgetPreview : Route()
     object About : Route()

@@ -88,9 +88,10 @@ import com.ptu.campus.ui.screens.ImportScreen
 import com.ptu.campus.ui.screens.JwScreen
 import com.ptu.campus.ui.screens.LibraryLoginScreen
 import com.ptu.campus.ui.screens.LibraryScreen
+import com.ptu.campus.ui.screens.LaundryScreen
 import com.ptu.campus.ui.screens.LicensesScreen
-import com.ptu.campus.ui.screens.LifeScreen
 import com.ptu.campus.ui.screens.NfcScreen
+import com.ptu.campus.ui.screens.SchoolHubScreen
 import com.ptu.campus.ui.screens.PangguaiScreen
 import com.ptu.campus.ui.screens.YouxiScreen
 import com.ptu.campus.ui.screens.PerfectCampusScreen
@@ -180,8 +181,13 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
                 "ykt", "card" -> pages.add(Route.Ykt)
                 "nfc" -> pages.add(Route.Nfc)
                 "wanxiao", "perfectcampus" -> pages.add(Route.PerfectCampus)
-                "pangguai" -> pages.add(Route.Pangguai)
-                "youxi", "ulife" -> pages.add(Route.Youxi)
+                // 洗衣房把两家合并成一个页面，但外部深链仍按品牌直达对应页签。
+                "pangguai" -> pages.add(Route.Laundry)
+                "youxi", "ulife" -> pages.add(Route.Laundry)
+                "laundry", "wash" -> pages.add(Route.Laundry)
+            "school", "hub", "schoolhub" -> pages.add(Route.SchoolHub)
+                "author" -> pages.add(Route.Author)
+                "about" -> pages.add(Route.About)
                 "express", "parcels" -> pages.add(Route.Express)
                 "identity" -> pages.add(Route.Identity)
                 "payment", "paycode" -> pages.add(Route.Payment)
@@ -303,7 +309,14 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.Library -> LibraryScreen(vm, onBack, onOpenLogin = { onOpen(Route.LibraryLogin) })
         is Route.LibraryLogin -> LibraryLoginScreen(vm, onBack)
         is Route.Pangguai -> PangguaiScreen(vm, onBack)
-        is Route.Youxi -> YouxiScreen(vm, onBack)
+    is Route.Youxi -> YouxiScreen(vm, onBack)
+        is Route.Laundry -> LaundryScreen(vm, onBack)
+        is Route.SchoolHub -> SchoolHubScreen(
+            onBack = onBack,
+            onOpen = onOpen,
+            secondClassSummary = com.ptu.campus.data.SecondClassSummary.text(vm.data.secondClass),
+            secondClassLoggedIn = vm.data.secondClass.sessionValid == true,
+        )
         is Route.Timetable -> TimetableScreen(vm, onOpen, onBack = onBack)
         is Route.TimetableV1 -> TimetableScreen(vm, onOpen, onBack = onBack)
         is Route.Grades -> GradesScreen(vm, onBack)

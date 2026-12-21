@@ -91,8 +91,14 @@ import androidx.compose.ui.layout.ContentScale
  * 每个区块独立加载、独立重试：账号、设备列表、状态码表互不阻塞。
  * 不包含解锁、预约、余额扣款、优惠券、会员卡、其他支付渠道或退款。
  */
+/**
+ * 悠洗洗衣页。
+ *
+ * [showHeader] 为 false 时不再画自己的标题栏——「洗衣房」把悠洗与胖乖合到一页后会提供
+ * 统一的标题与页签，子页面再画一次标题就会出现两层「洗衣房 / 悠洗洗衣」。
+ */
 @Composable
-fun YouxiScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun YouxiScreen(vm: AppViewModel, onBack: () -> Unit, showHeader: Boolean = true) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     val controller = vm.youxi
@@ -143,9 +149,11 @@ fun YouxiScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().background(p.bg)) {
-        TopBar("悠洗洗衣", onBack = onBack) {
-            Box(Modifier.padding(end = t.spacing.sm)) {
-                PtuStatusBadge("查询 · 下单", tint = p.accent, containerColor = p.accentSoft)
+        if (showHeader) {
+            TopBar("悠洗洗衣", onBack = onBack) {
+                Box(Modifier.padding(end = t.spacing.sm)) {
+                    PtuStatusBadge("查询 · 下单", tint = p.accent, containerColor = p.accentSoft)
+                }
             }
         }
 

@@ -1,6 +1,9 @@
 package com.ptu.campus.ui
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
@@ -295,6 +298,44 @@ class PangguaiController(
                 }
             }
         }
+    }
+
+    /**
+     * 「去微信付款」：把待支付单号复制到剪贴板，并把微信拉到前台。
+     *
+     * 胖乖的微信支付是小程序内的 JSAPI，参数只在胖乖自己的小程序里生成，
+     * 本应用拿不到 `partnerId` / `prepayId`，因此不能像 APP 支付那样直接 `sendReq`。
+     * 能做的一步是：复制单号 + 打开微信，用户点进胖乖生活小程序即可用微信支付完成付款。
+     * 微信未安装时给出明确原因，不再让用户以为「点了没反应」。
+     */
+    fun openWechatToPay() {
+        val order = ui.order
+        val number = order.order?.number.orEmpty()
+        if (number.isNotBlank()) {
+            runCatching {
+                val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("胖乖订单号", number))
+            }
+        }
+        if (!com.ptu.campus.wechat.WechatLauncher.isInstalled(app)) {
+            ui = ui.copy(
+                order = order.copy(
+                    error = "本机未安装微信，无法用微信支付。可以改用余额支付，或先安装微信后重试。",
+                ),
+            )
+            return
+        }
+        val opened = com.ptu.campus.wechat.WechatLauncher.openWechat(app)
+        ui = ui.copy(
+            order = order.copy(
+                error = "",
+                message = if (opened) {
+                    "已打开微信，订单号已复制。请在胖乖生活小程序里完成微信支付，付完回到本页点「刷新设备状态」。"
+                } else {
+                    "微信未能自动打开。订单号已复制（$number），请手动打开微信 → 胖乖生活小程序付款。"
+                },
+            ),
+        )
     }
 
     /** 结束使用：饮水 endWater，淋浴/洗烘 remoteEnd（有单号就带上）。 */
@@ -1047,6 +1088,3 @@ internal fun isValidPhone(phone: String): Boolean = phone.matches(Regex("^1[3-9]
 
 internal fun maskPhone(phone: String): String =
     if (phone.length == 11) "${phone.take(3)}****${phone.takeLast(4)}" else "已登录"
-
-
-

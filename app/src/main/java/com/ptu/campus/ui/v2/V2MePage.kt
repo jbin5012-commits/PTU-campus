@@ -1,5 +1,7 @@
 package com.ptu.campus.ui.v2
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,6 +66,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.data.Backup
 import com.ptu.campus.sync.RealtimeSync
@@ -350,6 +353,12 @@ fun V2MePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
     }
 }
 
+/**
+ * 剪贴板兜底复制的上限（字符数）。
+ * Android 的 ClipData 走 Binder，事务上限约 1MB；超过就只写文件，不进剪贴板。
+ */
+private const val CLIPBOARD_SAFE_CHARS = 200_000
+
 private fun stamp(epoch: Long): String =
     SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(epoch))
 
@@ -523,6 +532,48 @@ private fun PersonalizeDialog(vm: AppViewModel, onOpen: (Route) -> Unit, onDismi
     var importText by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    // 导出的备份文本要先在内存里拿着，等用户选完保存位置再落盘，所以用 pending 中转。
+    var pendingBackup by remember { mutableStateOf("") }
+    /**
+     * 导出走「另存为文件」而不是剪贴板：
+     * 备份可达数 MB，塞进剪贴板会撞上 Binder 事务上限（TransactionTooLargeException），
+     * 在 Android 12+ 上直接崩在系统进程里，用户看到的就是「导出备份异常」。
+     */
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) {
+            message = "已取消保存备份。"
+            return@rememberLauncherForActivityResult
+        }
+        val payload = pendingBackup
+        pendingBackup = ""
+        val result = runCatching {
+            require(payload.isNotEmpty()) { "备份内容为空" }
+            ctx.contentResolver.openOutputStream(uri)?.use { stream ->
+                stream.write(payload.toByteArray(Charsets.UTF_8))
+            } ?: error("无法写入所选位置")
+        }
+        message = result.fold(
+            onSuccess = { "备份已保存（${payload.length} 字符）。文件已脱敏，不含账号、密码与取件码。" },
+            onFailure = { "备份保存失败：${it.message ?: it.javaClass.simpleName}" },
+        )
+    }
+    /** 导入也可以直接选文件，省掉用户手工复制几 MB 的 JSON。 */
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val read = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                ?: error("无法读取所选文件")
+        }
+        read.fold(
+            onSuccess = { text ->
+                importText = text
+                importOpen = true
+                message = "已读取备份文件（${text.length} 字符），确认后点「校验并恢复」。"
+            },
+            onFailure = { message = "读取备份文件失败：${it.message ?: it.javaClass.simpleName}" },
+        )
+    }
     val fieldColors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
         focusedTextColor = p.text,
         unfocusedTextColor = p.text,
@@ -553,14 +604,34 @@ private fun PersonalizeDialog(vm: AppViewModel, onOpen: (Route) -> Unit, onDismi
             SettingsActionRow("页面壁纸", "内置插画 / 纯色 / 相册图片", onClick = { onDismiss(); onOpen(Route.FontPicker) })
             SettingsActionRow("字体与界面", "字体包、字号与界面风格", onClick = { onDismiss(); onOpen(Route.FontPicker) })
             SettingsActionRow("桌面小组件", "课表与取件快捷桌面卡片", onClick = { onDismiss(); onOpen(Route.Widgets) })
-            SettingsActionRow("导出备份", "生成 JSON 备份并复制到剪贴板", onClick = {
-                val text = vm.exportBackup()
-                clipboard.setText(AnnotatedString(text))
-                message = "已生成备份并复制到剪贴板（${text.length} 字符）。请妥善保存，其中包含账号登录状态等敏感信息。"
+            SettingsActionRow("导出备份", "生成脱敏 JSON 文件，保存到你自己选的位置", onClick = {
+                // 生成失败只影响这一行提示，不再把异常抛给 Compose 运行时。
+                val text = runCatching { vm.exportBackup() }
+                text.fold(
+                    onSuccess = { payload ->
+                        message = ""
+                        // 剪贴板只在小备份时做兜底复制，大备份一律走文件，避免事务超限。
+                        if (payload.length <= CLIPBOARD_SAFE_CHARS) {
+                            runCatching { clipboard.setText(AnnotatedString(payload)) }
+                        }
+                        pendingBackup = payload
+                        saveBackup.launch("ptu-campus-backup.json")
+                    },
+                    onFailure = { message = "备份生成失败：${it.message ?: it.javaClass.simpleName}" },
+                )
             })
-            SettingsActionRow(if (importOpen) "收起导入备份" else "导入备份", "粘贴此前导出的备份文本并校验恢复", onClick = { importOpen = !importOpen; message = "" })
+            SettingsActionRow(
+                if (importOpen) "收起导入备份" else "导入备份",
+                "选择备份文件，或粘贴此前导出的文本校验恢复",
+                onClick = { importOpen = !importOpen; message = "" },
+            )
             if (importOpen) {
                 Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    V2PillButtonOutline(
+                        "从文件选择备份",
+                        onClick = { runCatching { openBackup.launch(arrayOf("application/json", "text/plain", "*/*")) } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     OutlinedTextField(
                         value = importText,
                         onValueChange = { importText = it },

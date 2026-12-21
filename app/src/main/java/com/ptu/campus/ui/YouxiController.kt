@@ -834,14 +834,15 @@ class YouxiController(
                     val problem = pay.validationError()
                     if (pay.hasJsapiPayParams) {
                         payingOrderNumber = ""
-                        val opened = YouxiWechatPayLauncher.openOfficialOrderList(app, number)
+                        val wechatInstalled = YouxiWechatPayLauncher.isWechatInstalled(app)
+                        val opened = wechatInstalled && YouxiWechatPayLauncher.openOfficialOrderList(app, number)
                         ui = ui.copy(
                             order = ui.order.copy(
                                 paying = false,
-                                message = if (opened) {
-                                    "已打开微信悠洗订单页，订单号已复制。请在微信内选择这笔待支付订单付款，完成后返回本页刷新支付状态。"
-                                } else {
-                                    "微信订单页未能自动打开。订单号已复制，请手动打开微信悠洗，在订单列表完成付款，再回到本页刷新支付状态。"
+                                message = when {
+                                    opened -> "已打开微信悠洗收银台，订单号已复制。在微信内完成付款后返回本页刷新支付状态。"
+                                    !wechatInstalled -> "本机未安装微信，无法调起微信支付。可以改用「余额支付」，或安装微信后重试。"
+                                    else -> "微信收银台未能自动打开。订单号已复制，请手动打开微信悠洗完成付款，再回到本页刷新支付状态。"
                                 },
                                 actionError = "",
                             ),

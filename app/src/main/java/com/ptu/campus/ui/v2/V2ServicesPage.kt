@@ -205,6 +205,20 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 )
             }
             item(key = "svc_all_header") {
+                // 校内系统单独一条汇总入口：8 宫格只放 8 项，学校类功能放不进网格，
+                // 单列一行保证「教务 / 图书馆 / 校园卡 / 第二课堂」不用翻「更多服务」就能找到。
+                V2Card(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    padding = PaddingValues(vertical = 2.dp),
+                ) {
+                    V2ListRow(
+                        title = V2Catalog.schoolHub.label,
+                        subtitle = V2Catalog.schoolHub.subtitle,
+                        icon = V2Catalog.schoolHub.icon,
+                        iconColor = V2Catalog.schoolHub.color,
+                        onClick = { onOpen(V2Catalog.schoolHub.route) },
+                    )
+                }
                 V2SectionHeader(
                     title = "全部服务",
                     action = "编辑",

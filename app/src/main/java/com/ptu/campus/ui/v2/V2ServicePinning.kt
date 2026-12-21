@@ -33,6 +33,9 @@ internal const val SVC_ID_PANGGUAI = "pangguai"
 /** 顶替胖乖的入口 id。 */
 internal const val SVC_ID_YOUXI = "youxi"
 
+/** 胖乖与悠洗合并后的唯一入口 id（「洗衣房」）。 */
+internal const val SVC_ID_LAUNDRY = "laundry"
+
 private fun readIdList(ctx: Context, key: String): List<String>? {
     val raw = ctx.getSharedPreferences(SVC_PREFS, Context.MODE_PRIVATE).getString(key, null) ?: return null
     return raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -175,8 +178,16 @@ internal fun normalizePinnedIds(ids: List<String>): List<String> {
         V2Catalog.all().forEach { add(it.id) }
         add(SVC_ID_YOUXI)
         add(SVC_ID_PANGGUAI)
+        add(SVC_ID_LAUNDRY)
     }
+    // 两级迁移：老版本存 pangguai，上一版存 youxi，这一版统一收进「洗衣房」。
+    // 迁移放在目录包装层而不是 [V2ServicePinning.normalizePinned]，那边只认「胖乖→悠洗」这一跳，
+    // 保持纯函数与既有单测的语义不变。
     return V2ServicePinning.normalizePinned(ids, { it in known }, defaultPinnedIds())
+        .map { if (it == SVC_ID_PANGGUAI || it == SVC_ID_YOUXI) SVC_ID_LAUNDRY else it }
+        .distinct()
+        .take(SVC_MAX_PINNED)
+        .ifEmpty { defaultPinnedIds() }
 }
 
 /** 「快捷查询」的规范化（候选池取 [quickPool]，默认取 [V2Catalog.quick]）。 */

@@ -54,19 +54,28 @@ object YouxiWechatPayLauncher {
         return null
     }
 
-    /** 该账号没有当前应用的微信支付 AppID 时，复制订单号并进入微信内的悠洗订单列表。 */
+    /**
+     * 该账号没有当前应用的微信支付 AppID 时，复制订单号并把用户直接送进微信内的悠洗收银台。
+     *
+     * 走 [com.ptu.campus.wechat.WechatLauncher] 的 `weixin://dl/businessWebview/link/?url=` 深链，
+     * 微信会用自己的 webview 打开 [YOUXI_OFFICIAL_ORDER_LIST_URL]，悠洗的登录态与公众号支付能力都在，
+     * 用户当场就能付款——这比「只复制订单号、让用户自己在微信里摸到订单列表」少好几步。
+     *
+     * 返回 false 表示微信没装、深链被 ROM 拦掉、且退化的 https 直开也失败。
+     */
     fun openOfficialOrderList(context: Context, orderNumber: String): Boolean {
         val number = orderNumber.trim()
-        if (number.isBlank()) return false
-        return runCatching {
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                ?: return false
-            clipboard.setPrimaryClip(ClipData.newPlainText("悠洗订单号", number))
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(YOUXI_OFFICIAL_ORDER_LIST_URL))
-                .setPackage("com.tencent.mm")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+        // 订单号先落剪贴板：即使跳转失败，用户也能把它粘到微信里手动找单。
+        if (number.isNotEmpty()) {
+            runCatching {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("悠洗订单号", number))
+            }
+        }
+        return com.ptu.campus.wechat.WechatLauncher.openInWechatBrowser(context, YOUXI_OFFICIAL_ORDER_LIST_URL)
     }
+
+    /** 微信是否已安装；界面据此决定是否还要提示「安装微信」。 */
+    fun isWechatInstalled(context: Context): Boolean =
+        com.ptu.campus.wechat.WechatLauncher.isInstalled(context)
 }

@@ -1,4 +1,4 @@
-package com.ptu.campus.ui.screens
+﻿package com.ptu.campus.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -46,7 +46,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +73,10 @@ fun AuthorScreen(onBack: () -> Unit, onSponsor: () -> Unit) {
     }
     // 赞助码直接摊在作者简介页上：不必再点一层「赞助作者」才看得到图。
     val sponsorCode = rememberSponsorCodeBitmap()
+    // 应用图标不能走 Compose 的 painterResource：R.mipmap.ic_launcher 在 API 26+ 解析成
+    // mipmap-anydpi-v26/ic_launcher.xml（adaptive-icon），painterResource 只接受矢量或位图，
+    // 会对它抛 IllegalArgumentException: Only VectorDrawables and rasterized asset types are supported。
+    val appIcon = rememberAppIconBitmap()
 
     Column(Modifier.fillMaxSize()) {
         TopBar("关于作者", onBack)
@@ -84,11 +87,13 @@ fun AuthorScreen(onBack: () -> Unit, onSponsor: () -> Unit) {
         ) {
             PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(t.spacing.xl)) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(
-                        painter = painterResource(R.mipmap.ic_launcher),
-                        contentDescription = "PTU Campus 应用图标",
-                        modifier = Modifier.size(88.dp).clip(RoundedCornerShape(24.dp)),
-                    )
+                    if (appIcon != null) {
+                        Image(
+                            bitmap = appIcon.asImageBitmap(),
+                            contentDescription = "PTU Campus 应用图标",
+                            modifier = Modifier.size(88.dp).clip(RoundedCornerShape(24.dp)),
+                        )
+                    }
                     Spacer(Modifier.height(t.spacing.md))
                     Text(AuthorSupportConfig.AUTHOR_NAME, color = p.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(t.spacing.xs))
@@ -219,6 +224,29 @@ fun SponsorScreen(onBack: () -> Unit) {
             }
         }
     }
+}
+
+/**
+ * 把启动图标（可能是 adaptive-icon XML）渲染成位图。
+ *
+ * [android.content.res.Resources.getDrawable] 能正确加载 adaptive-icon 并返回可绘制的
+ * AdaptiveIconDrawable，而 Compose 的 `painterResource` 只认 VectorDrawable 与位图，
+ * 对 XML 会直接抛异常——「关于作者」页崩溃就是这一条。
+ */
+private fun appIconBitmap(context: android.content.Context, sizePx: Int = 176): Bitmap? = runCatching {
+    val drawable = context.getDrawable(R.mipmap.ic_launcher) ?: return@runCatching null
+    if (drawable is BitmapDrawable) return@runCatching drawable.bitmap
+    Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).also { bitmap ->
+        drawable.setBounds(0, 0, sizePx, sizePx)
+        drawable.draw(Canvas(bitmap))
+    }
+}.getOrNull()
+
+/** 页面内缓存的图标位图；应用图标不会变，按 Context 记忆一次即可。 */
+@Composable
+private fun rememberAppIconBitmap(): Bitmap? {
+    val context = LocalContext.current
+    return remember(context) { appIconBitmap(context) }
 }
 
 /**
