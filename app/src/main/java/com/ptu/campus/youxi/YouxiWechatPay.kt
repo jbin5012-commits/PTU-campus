@@ -20,6 +20,15 @@ data class YouxiWechatPay(
     val signType: String,
 ) {
     /**
+     * 这组参数是什么通道下发的。
+     *
+     * `partnerId` 为空 + 出现 `paySign` 说明是公众号 JSAPI 参数（`chooseWXPay` 用），和 APP 支付不是一套签名；
+     * `signType` 为 `RSA` 且 `prepayId` 以 `wx` 开头等形态差异也别混用。只用于界面提示，不参与签名。
+     */
+    val looksLikeJsapi: Boolean
+        get() = partnerId.isBlank() || packageValue != DEFAULT_PACKAGE
+
+    /**
      * 返回无法调起支付的原因；`null` 表示参数齐全。
      *
      * 公众号 JSAPI 参数天然没有 `partnerid`，这时明确告诉用户原因，而不是把空商户号塞给 SDK。
@@ -35,11 +44,20 @@ data class YouxiWechatPay(
             return "悠洗返回的微信支付参数不完整（缺少 ${missing.joinToString("、")}），请稍后重试或到微信悠洗完成支付"
         }
         if (partnerId.isBlank()) {
-            return "悠洗返回的是微信公众号支付参数，缺少商户号 partnerId，无法在本 App 直接调起微信支付。请复制订单号到微信悠洗完成支付，或稍后点「刷新支付状态」"
+            return "悠洗返回的是微信公众号支付参数（缺少商户号 partnerId），不是微信 APP 支付参数，无法在本 App 直接调起微信收银台。" +
+                "请复制订单号到微信悠洗完成支付，或稍后点「刷新支付状态」确认到账"
         }
         return null
     }
 }
+
+/**
+ * 微信 App 侧拒绝调起时的补救路径：悠洗只要没给出完整 APP 支付参数，就走官方 H5 支付页（微信公众号内 JSAPI 支付）。
+ *
+ * `wechat.ulife.group` 就是 H5 用的同源地址，订单号直接拼进支付页，用户在微信内确认付款。
+ */
+fun youxiWechatPayH5Url(orderNumber: String): String =
+    "https://wechat.ulife.group/#/pages/washer/pay?orderNo=${orderNumber.trim()}"
 
 /** 微信支付结果。只有 [Succeeded] 才继续查单；取消与失败都保持订单待支付。 */
 sealed class YouxiWechatPayResult {
@@ -92,8 +110,10 @@ internal fun parseYouxiWechatPay(data: Any?): YouxiWechatPay? {
     )
 }
 
-private const val DEFAULT_PACKAGE = "Sign=WXPay"
 private const val DEFAULT_SIGN_TYPE = "MD5"
+
+/** APP 支付 `PayReq.packageValue` 的唯一合法值；换成 JSAPI 的 `prepay_id=…` 串微信会直接判签名失败。 */
+private const val DEFAULT_PACKAGE = "Sign=WXPay"
 
 /** 依次取第一个非空字段；数字（如时间戳）转成不带小数点的十进制字符串。 */
 private fun JSONObject.firstText(vararg names: String): String {

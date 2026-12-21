@@ -95,8 +95,12 @@ data class YouxiOrderUi(
     val starting: Boolean = false,
     /** 正在向悠洗请求微信支付参数或等待微信客户端回调。 */
     val paying: Boolean = false,
+    /** 余额支付请求在途。 */
+    val balancePaying: Boolean = false,
+    /** 弹出余额支付二次确认：余额支付直接扣款，没有收银台可反悔。 */
+    val balanceConfirm: Boolean = false,
     val started: Boolean = false,
-    /** 创建订单 / 查支付状态 / 启动失败的原因。 */
+    /** 创建订单 / 查支付状态 / 支付 / 启动失败的原因。 */
     val actionError: String = "",
     /** 操作进展提示（成功文案）。 */
     val message: String = "",
@@ -105,7 +109,7 @@ data class YouxiOrderUi(
     val paid: Boolean get() = payState == YouxiOrderStatus.PAID
     val selectedMode: YouxiRentMode? get() = offer?.mode(modelCode)
     /** 创建、查单、支付、启动任一在途时，套餐与按钮都锁住，避免重复提交。 */
-    val busy: Boolean get() = creating || checking || starting || paying
+    val busy: Boolean get() = creating || checking || starting || paying || balancePaying
 }
 
 /**
@@ -503,7 +507,7 @@ class YouxiController(
     fun openOrder(device: YouxiDevice) {
         if (!ui.loggedIn) return
         val current = ui.order
-        if (current.creating || current.starting || current.paying) return
+        if (current.creating || current.starting || current.paying || current.balancePaying) return
         if (current.orderNumber.isNotBlank() && !current.started) {
             if (current.imei != device.imei) {
                 ui = ui.copy(notice = "还有一笔订单（${current.orderNumber}）未启动，请先完成或收起它再下单其他设备")
@@ -688,7 +692,7 @@ class YouxiController(
     /** 用户从微信付款回来后手动刷新支付状态（`payState == 1` 才算已支付）。 */
     fun refreshOrderPayState() {
         val order = ui.order
-        if (!ui.loggedIn || order.checking || order.starting || order.paying || order.orderNumber.isBlank()) return
+        if (!ui.loggedIn || order.busy || order.orderNumber.isBlank()) return
         val epoch = accountEpoch
         val token = orderToken
         ui = ui.copy(order = order.copy(checking = true, actionError = "", message = ""))
@@ -703,7 +707,7 @@ class YouxiController(
                             checking = false,
                             payState = status.payState,
                             orderStateName = status.orderStateName,
-                            message = if (status.paid) "已支付，可以启动设备了" else "尚未查到支付成功，请完成微信支付后再刷新",
+                            message = if (status.paid) "已支付，可以启动设备了" else "尚未查到支付成功，完成支付后再刷新",
                         ),
                     )
                 }
@@ -722,7 +726,7 @@ class YouxiController(
     /** 对已支付的订单提交启动（`/washer/operate/start`）；成功后刷新设备列表。 */
     fun startOrderDevice() {
         val order = ui.order
-        if (!ui.loggedIn || order.starting || order.started || order.paying) return
+        if (!ui.loggedIn || order.starting || order.started || order.busy) return
         if (order.orderNumber.isBlank()) return
         if (!order.paid) {
             ui = ui.copy(order = order.copy(actionError = "还没有查到支付成功，请先完成微信支付并刷新支付状态"))
@@ -772,9 +776,24 @@ class YouxiController(
         val epoch = accountEpoch
         val token = orderToken
         payingOrderNumber = number
-        ui = ui.copy(order = order.copy(paying = true, actionError = "", message = "正在向悠洗获取微信支付参数…"))
+        // 切到微信支付时收起余额确认框：两种通道只会走一条。
+        ui = ui.copy(
+            order = order.copy(
+                paying = true,
+                balanceConfirm = false,
+                actionError = "",
+                message = "正在向悠洗获取微信支付参数…",
+            ),
+        )
         scope.launch {
-            val result = callAsync { client.payOrder(number) }
+            // 先要微信 APP 支付参数（payWay = 12）。部分版本的服务端只在公众号支付下才下发 payData，
+            // 这时再退一次 JSAPI（payWay = 2）看能不能拿到 partnerId；两条都缺就明确提示走微信悠洗。
+            var result = callAsync { client.payOrder(number, YouxiClient.WECHAT_PAY_WAY) }
+            val first = result as? YouxiResult.Ok
+            if (first != null && first.value.partnerId.isBlank()) {
+                val jsapi = callAsync { client.payOrder(number, YouxiClient.WECHAT_JSAPI_PAY_WAY) }
+                if (jsapi is YouxiResult.Ok && jsapi.value.partnerId.isNotBlank()) result = jsapi
+            }
             if (epoch != accountEpoch || token != orderToken) return@launch
             when (result) {
                 is YouxiResult.Ok -> {
@@ -823,6 +842,93 @@ class YouxiController(
         }
     }
 
+    // ---------------- 余额支付 ----------------
+
+    /**
+     * 弹出余额支付确认。余额支付由服务端当场扣主余额 + 赠金，没有微信收银台那一步可反悔，
+     * 所以点按钮不直接扣款，先核对金额与可用余额，用户再点一次「确认支付」。
+     */
+    fun requestBalancePay() {
+        val order = ui.order
+        if (!ui.loggedIn || order.busy || order.started || order.paid) return
+        if (order.orderNumber.isBlank()) {
+            ui = ui.copy(order = order.copy(actionError = "还没有生成待支付订单，请先点「创建订单」"))
+            return
+        }
+        val user = ui.device.user
+        val problem = when {
+            user == null -> "还没有读到账号余额，先点「刷新账号」再试余额支付"
+            else -> user.balanceProblem(order.price)
+        }
+        if (problem != null) {
+            ui = ui.copy(order = order.copy(balanceConfirm = false, actionError = problem))
+            return
+        }
+        ui = ui.copy(order = order.copy(balanceConfirm = true, actionError = "", message = ""))
+    }
+
+    /** 关掉余额支付确认框（用户改主意，或切到微信支付前）。 */
+    fun cancelBalancePay() {
+        if (ui.order.balanceConfirm) ui = ui.copy(order = ui.order.copy(balanceConfirm = false))
+    }
+
+    /**
+     * 确认后用余额支付当前订单：`/washer/order/pay/v1 {orderNo, payWay:1}`。
+     *
+     * 余额支付是写请求、会实扣，所以：① 只允许在 [requestBalancePay] 置位的确认状态下调用；
+     * ② 请求期间 `balancePaying` 锁住全部按钮，杜绝重复扣款；③ 无论服务端回什么，都用
+     * `/washer/order/state` 复核 `payState`，并立即刷新账号余额与设备列表。
+     */
+    fun confirmBalancePay() {
+        val order = ui.order
+        if (!ui.loggedIn || !order.balanceConfirm || order.balancePaying || order.started || order.paid) return
+        val number = order.orderNumber
+        if (number.isBlank()) return
+        val epoch = accountEpoch
+        val token = orderToken
+        payingOrderNumber = ""
+        ui = ui.copy(
+            order = order.copy(
+                balanceConfirm = false,
+                balancePaying = true,
+                actionError = "",
+                message = "正在从悠洗余额扣款（¥${order.price}）…",
+            ),
+        )
+        scope.launch {
+            val result = callAsync { client.payOrderWithBalance(number) }
+            if (epoch != accountEpoch || token != orderToken) return@launch
+            // 扣款请求已发出，无论成败都刷新余额：成功会减少，失败也不该继续显示旧值。
+            query.retryUser()
+            when (result) {
+                is YouxiResult.Ok -> {
+                    ui = ui.copy(
+                        order = ui.order.copy(
+                            balancePaying = false,
+                            message = "余额支付已受理，正在向悠洗确认支付状态…",
+                        ),
+                    )
+                    refreshOrderPayState()
+                }
+
+                is YouxiResult.Err -> {
+                    if (result.unauthorized) {
+                        expireSession()
+                    } else {
+                        ui = ui.copy(
+                            order = ui.order.copy(
+                                balancePaying = false,
+                                message = "",
+                                actionError = "余额支付未成功：${result.message}。余额不足请到微信悠洗充值，或改用微信支付；" +
+                                    "不确定是否扣款时先点「刷新支付状态」核对",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     /** 微信回调：只有 errCode = 0 才自动查单确认到账；取消/失败保持待支付并提示。 */
     private fun onWechatPayResult(result: YouxiWechatPayResult) {
         val order = ui.order
@@ -858,7 +964,7 @@ class YouxiController(
     /** 收起下单面板。创建/启动请求在途时不收起，避免丢失订单号。 */
     fun dismissOrder() {
         val order = ui.order
-        if (!order.open || order.creating || order.starting || order.paying) return
+        if (!order.open || order.creating || order.starting || order.busy) return
         ++orderToken
         priceToken++
         payingOrderNumber = ""

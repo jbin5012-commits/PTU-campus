@@ -39,8 +39,9 @@ internal interface YouxiApi {
  *
  * 查询类接口：账号信息、商城等级、周边洗烘设备、洗涤状态码表。
  * 下单链路（设备详情、查价、创建待支付订单、查支付状态、微信支付参数、提交启动）见 [YouxiOrderApi]；
- * 微信支付只调 `/washer/order/pay/v1`（payWay = 2，与官方 H5 `weChatPay` 一致）；
- * 余额扣款、优惠券、会员卡、其他支付渠道与预约一律不调用。
+ * 微信支付只调 `/washer/order/pay/v1`（payWay = 12，微信 APP 支付；H5 的 2 是公众号 JSAPI 参数，见 [WECHAT_PAY_WAY]）；
+ * 余额支付同为这条通路（payWay = 1），扣主余额 + 赠金，是否到账仍以 `/washer/order/state` 为准；
+ * 优惠券、会员卡、其他支付渠道与预约一律不调用。
  */
 class YouxiClient(
     private val baseUrl: String = BASE_URL,
@@ -108,8 +109,19 @@ class YouxiClient(
             (data as? JSONObject)?.toOrderStatus(orderNumber)
         }
 
-    override suspend fun payOrder(orderNumber: String): YouxiResult<YouxiWechatPay> =
-        callAsync("/washer/order/pay/v1", payOrderBody(orderNumber)) { data -> parseYouxiWechatPay(data) }
+    override suspend fun payOrder(orderNumber: String, payWay: Int): YouxiResult<YouxiWechatPay> =
+        callAsync("/washer/order/pay/v1", payOrderBody(orderNumber, payWay)) { data -> parseYouxiWechatPay(data) }
+
+    /**
+     * 余额支付：`/washer/order/pay/v1 {orderNo, payWay:1, sellCouponPackageId:null}`。
+     *
+     * 成功的形态各版本不一（`data` 为 `true` / `1` / 订单对象 / `null`），这里只要求 `code == 1`；
+     * 真正到账一律以随后 `/washer/order/state` 的 `payState == 1` 为准，不在本地把订单标成已支付。
+     */
+    override suspend fun payOrderWithBalance(orderNumber: String): YouxiResult<Boolean> =
+        callAsync("/washer/order/pay/v1", payOrderBody(orderNumber, BALANCE_PAY_WAY)) {
+            if (it == null || it == JSONObject.NULL || it is JSONObject || it is Boolean || it is Number) true else null
+        }
 
     override suspend fun startDevice(imei: String, orderNumber: String, type: Int): YouxiResult<Boolean> =
         callAsync("/washer/operate/start", startBody(imei, orderNumber, type)) { data ->
@@ -144,13 +156,17 @@ class YouxiClient(
         .put("pageFrom", "mode-pay")
 
     /**
-     * 取微信支付参数，字段与 H5 `weChatPay(2)` 的请求一致：
-     * `{orderNo, payWay:2, sellCouponPackageId:null}`。未选券包时 H5 的值为 undefined/null，序列化为 null。
+     * 取微信支付参数：`{orderNo, payWay, sellCouponPackageId:null}`。
+     *
+     * [payWay] 默认 12（微信 APP 支付），与 H5 `weChatPay(allPayWay[i].payWay)` 同一参数化写法：
+     * H5 里传 2 拿到的是 `chooseWXPay` 用的 JSAPI 参数（prepay_id 绑 openid、签名字段是 `paySign`），
+     * 原生 OpenSDK 的 `PayReq` 需要 APP 支付参数（`partnerId` + 按 `Sign=WXPay` 串签名），
+     * 混用就会在微信侧回落「支付验证签名失败」。未选券包时 H5 的值为 undefined/null，序列化为 null。
      * 这里只请求参数，不扣余额、不改价；实际支付由用户在微信收银台确认。
      */
-    internal fun payOrderBody(orderNumber: String): JSONObject = JSONObject()
+    internal fun payOrderBody(orderNumber: String, payWay: Int = WECHAT_PAY_WAY): JSONObject = JSONObject()
         .put("orderNo", orderNumber)
-        .put("payWay", WECHAT_PAY_WAY)
+        .put("payWay", payWay)
         .put("sellCouponPackageId", JSONObject.NULL)
 
     // ---------------- 传输 ----------------
@@ -290,8 +306,24 @@ class YouxiClient(
 
         /** 悠洗以 1 为成功码（与常见 0 成功码相反）。 */
         const val SUCCESS_CODE = 1
-        /** H5 `allPayWay` 中「微信公众号支付」（ico = wxMpPay）的 payWay；`/auth/account/payway` 实测也是 2。 */
-        const val WECHAT_PAY_WAY = 2
+        /**
+         * H5 `allPayWay` 中「微信 APP 支付」（ico = wxAppPay）的 payWay。
+         *
+         * 原实现照抄 H5 的「微信公众号支付」= 2，服务端返回的是 `chooseWXPay` 的 JSAPI 参数
+         * （prepay_id 绑定 openid、签名串按 JSAPI 拼），塞进 OpenSDK `PayReq` 必然报「支付验证签名失败」。
+         */
+        const val WECHAT_PAY_WAY = 12
+
+        /** H5 的「微信公众号支付」；仅用于关闭 openid 场景的降级说明。 */
+        const val WECHAT_JSAPI_PAY_WAY = 2
+
+        /**
+         * 余额支付（H5 `allPayWay` 里 ico = `yePay` 的那一项）。
+         *
+         * 与微信支付共用 `/washer/order/pay/v1`，只换 `payWay`；服务端直接扣主余额 + 赠金，
+         * `data` 不再是 `payData` 而是成功标记，所以解析走 [YouxiClient.payOrderWithBalance]。
+         */
+        const val BALANCE_PAY_WAY = 1
 
         private const val ORIGIN = "https://wechat.ulife.group"
         private const val JSON_CONTENT_TYPE = "application/json;charset=UTF-8"
@@ -354,6 +386,10 @@ internal fun JSONObject.boolOrFalse(name: String): Boolean {
     }
 }
 
+/** 多个候选键里任一为真即为真（服务端不同版本给 `balancePayDisabled` / `balance_off` 等）。 */
+internal fun JSONObject.optBooleanLike(vararg names: String): Boolean =
+    names.any { boolOrFalse(it) }
+
 /** `/auth/user/info`：只保留脱敏手机号，响应里的明文 phone 不进入模型。 */
 private fun JSONObject.toUser(): YouxiUser? {
     val id = longOrZero("id")
@@ -366,6 +402,8 @@ private fun JSONObject.toUser(): YouxiUser? {
         balance = string("balance"),
         giftBalance = string("giftBalance"),
         freshBalance = string("freshBalance"),
+        /** H5 余额支付前会先查 `/auth/account/payway`，这里顺手保留同一开关（缺省视为可用）。 */
+        balancePayDisabled = optBooleanLike("balancePayDisabled", "balance_off"),
         couponCount = intOrZero("couponCount"),
         rankName = string("rankName"),
         createTime = string("createTime"),

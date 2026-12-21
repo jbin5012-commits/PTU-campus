@@ -129,7 +129,7 @@ fun YouxiScreen(vm: AppViewModel, onBack: () -> Unit) {
             text = "悠洗的设备接口只能通过它的微信 H5 会话访问，登录态由微信公众号授权下发，App 无法直接替你登录。\n\n" +
                 "获取方式：在微信里打开悠洗 → 进入「洗衣」首页 → 用抓包工具或浏览器开发者工具查看任一 api.ulife.group 请求 → " +
                 "复制请求头 authorization 的完整值（形如 Bearer eyJ…，三段式 JWT）。\n\n" +
-                "校验通过后令牌会加密保存在本机，有效期约半年。令牌只用于本页的查询、下单、微信支付参数与启动；付款在微信收银台由你本人确认，不扣余额、不预约。",
+                "校验通过后令牌会加密保存在本机，有效期约半年。令牌只用于本页的查询、下单、微信支付参数与启动；微信支付在收银台由你本人确认；余额支付会在本页二次确认后直接扣余额（主余额 + 赠金），不预约。",
             confirmLabel = "知道了",
             onConfirm = { tokenHelp = false },
             dismissLabel = "关闭",
@@ -245,6 +245,9 @@ fun YouxiScreen(vm: AppViewModel, onBack: () -> Unit) {
                                 onSelectModel = controller::selectOrderModel,
                                 onCreate = controller::createOrder,
                                 onPay = controller::payOrderWithWechat,
+                                onBalancePay = controller::requestBalancePay,
+                                onBalanceConfirm = controller::confirmBalancePay,
+                                onBalanceCancel = controller::cancelBalancePay,
                                 onRefreshPay = controller::refreshOrderPayState,
                                 onStart = controller::startOrderDevice,
                                 onDismiss = controller::dismissOrder,
@@ -349,7 +352,7 @@ private fun YouxiHero() {
         }
         Spacer(Modifier.height(t.spacing.md))
         InlineNotice(
-            text = "查询 + 自助下单：创建待支付订单后点「微信支付」在微信收银台付款，付完回到这里刷新并启动设备。不扣余额、不预约。",
+            text = "查询 + 自助下单：创建待支付订单后点「微信支付」在收银台付款，或用「余额支付」确认后直接扣余额；付完回到这里刷新并启动设备。不预约。",
             tint = p.accent,
             background = p.accentSoft,
             icon = Icons.Outlined.Info,
@@ -814,7 +817,7 @@ private fun YouxiFooter(
         }
         Spacer(Modifier.height(t.spacing.sm))
         InfoRow(Icons.Outlined.Info, "状态由设备上报；下单前请在设备前确认桶内无衣物积水。")
-        InfoRow(Icons.Outlined.Info, "下单只会生成待支付订单，不扣款；付款用微信支付，在微信收银台由你确认。")
+        InfoRow(Icons.Outlined.Info, "下单只会生成待支付订单，不扣款；付款用微信支付（收银台确认）或余额支付（本页二次确认后扣余额）。")
         InfoRow(Icons.Outlined.Info, "数据来自 api.ulife.group，与微信悠洗一致。")
     }
 }
@@ -954,10 +957,11 @@ private fun YouxiDeviceCard(
 // ---------------- 下单面板 ----------------
 
 /**
- * 下单与启动：设备详情（套餐）→ 查价 → 创建待支付订单 → 「微信支付」调起微信收银台
- * （也可以复制订单号到微信悠洗付款）→ 刷新支付状态 → 已支付后提交启动。
+ * 下单与启动：设备详情（套餐）→ 查价 → 创建待支付订单 → 支付（微信 APP 支付 payWay = 12，
+ * 或余额支付 payWay = 1，也可以复制订单号到微信悠洗付款）→ 刷新支付状态 → 已支付后提交启动。
  *
- * 只调微信支付（payWay = 2）：不扣余额、不碰优惠券或会员卡；支付参数由悠洗服务端下发，本模块不保存。
+ * 余额支付由服务端当场扣主余额 + 赠金，所以必须在卡片里先确认一次再发写请求；
+ * 两种通道都不碰优惠券、会员卡与预约，支付参数与签名一律由悠洗服务端下发并原样透传。
  */
 @Composable
 private fun YouxiOrderCard(
@@ -967,6 +971,9 @@ private fun YouxiOrderCard(
     onSelectModel: (String) -> Unit,
     onCreate: () -> Unit,
     onPay: () -> Unit,
+    onBalancePay: () -> Unit,
+    onBalanceConfirm: () -> Unit,
+    onBalanceCancel: () -> Unit,
     onRefreshPay: () -> Unit,
     onStart: () -> Unit,
     onDismiss: () -> Unit,
@@ -1159,7 +1166,7 @@ private fun YouxiOrderCard(
                         text = if (order.paid) {
                             "已查到支付成功。点「启动设备」让这台机器开始工作。"
                         } else {
-                            "点「微信支付」在微信收银台付款；也可以复制订单号到微信悠洗付款，付完点「刷新支付状态」确认到账。"
+                            "点「微信支付」在收银台付款，或用「余额支付」扣余额；也可以复制订单号到微信悠洗付款，付完点「刷新支付状态」确认到账。"
                         },
                         tint = if (order.paid) p.green else p.accent,
                         background = if (order.paid) p.greenSoft else p.accentSoft,
@@ -1183,14 +1190,46 @@ private fun YouxiOrderCard(
                                 modifier = Modifier.weight(1f),
                                 height = 42.dp,
                             )
+                            GlassButton(
+                                text = if (order.balancePaying) "余额扣款中…" else "余额支付",
+                                onClick = onBalancePay,
+                                enabled = !order.busy && order.orderNumber.isNotBlank() && !order.balanceConfirm,
+                                modifier = Modifier.weight(1f),
+                                height = 42.dp,
+                            )
                         }
                         GlassButton(
                             text = if (order.checking) "查询中…" else "刷新支付状态",
                             onClick = onRefreshPay,
-                            enabled = !order.checking && !order.starting && !order.paying,
+                            enabled = !order.busy,
                             modifier = Modifier.weight(1f),
                             height = 42.dp,
                         )
+                    }
+                    if (order.balanceConfirm) {
+                        Spacer(Modifier.height(t.spacing.sm))
+                        InlineNotice(
+                            text = "确认用悠洗余额支付 ¥${order.price}？扣款成功后订单立即生效，余额不足会被服务端拒绝。",
+                            tint = p.danger,
+                            background = p.dangerSoft,
+                            icon = Icons.Outlined.ErrorOutline,
+                        )
+                        Spacer(Modifier.height(t.spacing.xs))
+                        Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
+                            GlassButton(
+                                text = "确认余额支付",
+                                onClick = onBalanceConfirm,
+                                enabled = !order.busy,
+                                modifier = Modifier.weight(1f),
+                                height = 42.dp,
+                            )
+                            GlassButton(
+                                text = "取消",
+                                onClick = onBalanceCancel,
+                                enabled = !order.busy,
+                                height = 42.dp,
+                            )
+                        }
                     }
                     Spacer(Modifier.height(t.spacing.xs))
                     Row(horizontalArrangement = Arrangement.spacedBy(t.spacing.sm)) {
@@ -1216,7 +1255,7 @@ private fun YouxiOrderCard(
             }
         }
         Spacer(Modifier.height(t.spacing.sm))
-        InfoRow(Icons.Outlined.Info, "只支持微信支付（payWay = 2）：在微信收银台确认付款；不扣余额、不用优惠券或会员卡，也不预约。")
+        InfoRow(Icons.Outlined.Info, "微信 APP 支付（payWay = 12）或余额支付（payWay = 1，本页二次确认）；不用优惠券或会员卡，也不预约，到账一律以悠洗查单为准。")
     }
 }
 

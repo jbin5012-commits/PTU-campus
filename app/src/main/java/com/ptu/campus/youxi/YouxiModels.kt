@@ -26,6 +26,8 @@ data class YouxiUser(
     val balance: String,
     val giftBalance: String,
     val freshBalance: String,
+    /** 服务端是否关闭了余额支付（`balancePayDisabled`）；不关闭才在本模块提供余额付款。 */
+    val balancePayDisabled: Boolean = false,
     val couponCount: Int,
     val rankName: String,
     val createTime: String,
@@ -44,6 +46,23 @@ data class YouxiUser(
         if (value.isEmpty()) return "—"
         if (value.startsWith("¥") || value.startsWith("￥")) return value
         return if (value.toDoubleOrNull() != null) "¥$value" else value
+    }
+
+    /** 主余额 + 赠金，H5 余额支付时两者都会参与抵扣。 */
+    val balanceTotal: Double
+        get() = listOf(balance, giftBalance).sumOf { it.trim().toDoubleOrNull() ?: 0.0 }
+
+    /** 余额支付前在本机做的可用性判断：不满足就不发写请求，避免服务端返回难懂的扣款错误。 */
+    fun balanceProblem(price: String): String? {
+        val amount = price.trim().toDoubleOrNull()
+        if (amount == null || amount <= 0.0) return "还没有拿到这台设备的应付金额，先点套餐查价再试余额支付"
+        if (balance.isBlank() && giftBalance.isBlank()) return "账号信息里没有余额字段，先点「刷新账号」再看一次"
+        if (balancePayDisabled) return "这个账号已被悠洗关闭余额支付，请改用微信支付"
+        if (balanceTotal + 1e-9 < amount) {
+            val available = formatMoney(balanceTotal.toString())
+            return "余额不足：可用 $available，本次需 ¥$price；请先到微信悠洗充值，或改用微信支付"
+        }
+        return null
     }
 }
 
