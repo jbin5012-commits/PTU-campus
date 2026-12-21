@@ -49,6 +49,12 @@ object CampusNetRuntime {
     var portalUrl by mutableStateOf("")
     /** 最近一次门户探测方式说明（调试/展示）。 */
     var portalVia by mutableStateOf("")
+    /** 本机在校园网里的 IPv4（认证参数 `wlan_user_ip` 就是它）；空 = 取不到，认证必然失败。 */
+    var localIp by mutableStateOf("")
+    /** 最近一次认证成功的时刻（0 = 本次守护期间还没成功过）。 */
+    var authenticatedAt by mutableStateOf(0L)
+    /** 最近一次认证成功后，校园网还能维持的时长（毫秒）；界面上用来显示「还剩多久到期」。 */
+    var sessionTtlMs by mutableStateOf(0L)
 }
 
 /**
@@ -120,34 +126,42 @@ class CampusNetService : Service() {
         var failStreak = 0
         // 本轮是否刚刚认证成功：下一轮开头催系统复检一次联网状态。
         var justAuthenticated = false
+        // 本机 IP 被 AC 判成「已被占用」：同一个 IP 上继续提交只会不断触发风控，
+        // 这种失败必须等用户断开重连（换 IP），不能高频重试。
+        var ipConflict = false
+        // 上次看到的 Wi-Fi 网络：切换（换 AP / 换网段）后 IP 与旧会话全部作废。
+        var lastNetworkKey = ""
         while (currentCoroutineContext().isActive) {
             val cfg = Repository(this).load().net
             if (!cfg.autoLogin && !cfg.backgroundGuard) break
             refreshIfThemeChanged()
             // 必须看「Wi-Fi 这张网」而不是 activeNetwork：开着移动数据时 activeNetwork 常常是蜂窝，
             // 旧写法据此判成「未连接 Wi-Fi」，校园网根本没被认证过——这是「不会自动连」的第三号原因。
-            val wifiNet = cm?.let { c ->
-                val active = c.activeNetwork
-                if (c.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
-                    active
-                } else {
-                    @Suppress("DEPRECATION")
-                    c.allNetworks.firstOrNull { n ->
-                        c.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-                    }
-                }
-            }
+            // 并且要按「可用性」挑（VALIDATED > INTERNET > 已连接），不是随便取第一个 Wi-Fi。
+            val wifiNet = CampusNetClient.wifiNetworks(this).firstOrNull()
             val caps = wifiNet?.let { n -> cm?.getNetworkCapabilities(n) }
             val onWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
             val now = System.currentTimeMillis()
 
+            val netKey = wifiNet?.toString().orEmpty()
+            if (netKey != lastNetworkKey) {
+                // 换网（换 AP / 换网段 / 重连）后旧 IP 与旧会话都作废，退避与宽限一起清零。
+                lastNetworkKey = netKey
+                failStreak = 0
+                ipConflict = false
+                justAuthenticated = false
+            }
+
             if (!onWifi) {
                 update("未连接 Wi-Fi，等待接入校园网", now)
                 failStreak = 0
+                ipConflict = false
+                CampusNetRuntime.localIp = ""
             } else if (validated) {
                 update("Wi-Fi 已认证，网络正常", now)
                 failStreak = 0
+                ipConflict = false
                 if (CampusNetRuntime.portalUrl.isNotBlank()) {
                     CampusNetRuntime.portalUrl = ""
                     notifyPortal("", "", clear = true)
@@ -161,16 +175,40 @@ class CampusNetService : Service() {
                 val previousPortal = CampusNetRuntime.portalUrl
                 CampusNetRuntime.portalUrl = detected
                 CampusNetRuntime.portalVia = captive.via
+                // 本机 IP 是认证参数里最容易错、也最难自己看出来的一项：每次探测都刷新并展示。
+                val ip = withContext(Dispatchers.IO) {
+                    CampusNetClient.localIp(this@CampusNetService, detected.ifBlank { cfg.portalUrl })
+                }
+                CampusNetRuntime.localIp = ip
+                // AC 上的会话通常能撑很久（上游脚本标注 24 小时）。校园网的
+                // NET_CAPABILITY_VALIDATED 长期为 false 是**常态**（系统 DNS 探测被学校拦掉），
+                // 所以不能每轮都重新提交认证——那会把刚生效的会话踢掉，表现成
+                // 「能上一会儿，然后一直断」。成功后的宽限期内不主动重登。
+                val sinceAuth = if (CampusNetRuntime.authenticatedAt > 0L) now - CampusNetRuntime.authenticatedAt else Long.MAX_VALUE
+                val inGrace = sinceAuth < CampusNetRuntime.sessionTtlMs
                 val portalReachable = if (captive.captive && detected.isNotBlank()) true else if (!ssidHit) {
                     withContext(Dispatchers.IO) { CampusNetClient.probe(this@CampusNetService, cfg).ok }
                 } else true
                 if (!captive.captive && !ssidHit && !portalReachable) {
                     update("Wi-Fi「${ssid ?: "未知"}」不是校园网（关键字 ${cfg.ssidKeyword}），跳过自动认证", now)
+                } else if (ip.isBlank()) {
+                    // 没有本机 IP 就提交认证，AC 只会回「IP 被占用」，连错几次就把账号送进风控。
+                    // 与其盲目提交，不如明确告诉用户怎么拿到 IP。
+                    failStreak++
+                    update(
+                        "已连校园网但取不到本机内网 IP（关闭移动数据/代理后断开 Wi-Fi 重连），" +
+                            "${CampusNetPortal.backoffMs(failStreak) / 1000}s 后重试",
+                        now,
+                    )
                 } else if (!captive.captive && !portalReachable) {
                     // 已连 Wi-Fi 但未通过联网校验，也探测不到强制门户：多半是刚连上还在 DHCP / 系统校验中。
                     // 计入失败退避，5/15/30/60 秒后再探，而不是死等网络事件。
                     failStreak++
                     update("Wi-Fi 已连接但尚未通过联网校验，未探测到强制认证页（${captive.via}），${CampusNetPortal.backoffMs(failStreak) / 1000}s 后重试", now)
+                } else if (inGrace) {
+                    // 会话有效期内不重登，只报告状态（等 AC 自己掉线或系统 VALIDATED 补齐）。
+                    val leftMin = (CampusNetRuntime.sessionTtlMs - sinceAuth) / 60_000L
+                    update("已认证（本机 IP $ip，会话剩余约 ${leftMin} 分钟），等待系统复检…", now)
                 } else {
                     // 优先用探测到的认证页地址提交；探测不到才用配置里的固定地址。
                     val effective = if (detected.isNotBlank()) cfg.copy(portalUrl = detected) else cfg
@@ -183,17 +221,25 @@ class CampusNetService : Service() {
                         notifyPortal(detected.ifBlank { effective.portalUrl }, "已连校园网但尚未认证：点此打开认证页登录")
                         update("已连校园网但尚未认证：缺少账号或密码，请点通知打开认证页手动登录", now)
                     } else {
-                        update("检测到校园网未认证（${ssid ?: "认证页可达"}），正在提交认证…", now)
-                        val res = withContext(Dispatchers.IO) { CampusNetClient.login(this@CampusNetService, effective, pwd) }
+                        update("检测到校园网未认证（${ssid ?: "认证页可达"} · 本机 IP $ip），正在提交认证…", now)
+                        val out = withContext(Dispatchers.IO) { CampusNetClient.attempt(this@CampusNetService, effective, pwd) }
+                        val res = out.res
                         CampusNetRuntime.attemptCount++
                         if (res.ok) {
                             CampusNetRuntime.successCount++
                             failStreak = 0
+                            ipConflict = false
                             justAuthenticated = true
+                            CampusNetRuntime.authenticatedAt = System.currentTimeMillis()
+                            CampusNetRuntime.sessionTtlMs = SESSION_GRACE_MS
                             CampusNetRuntime.portalUrl = ""
                             notifyPortal("", "", clear = true)
                         } else {
                             failStreak++
+                            // 「账号在别的设备在线」与「IP 被占用」都不是重试能解决的：
+                            // 前者要用户去自助服务下线，后者要断开重连换 IP。
+                            if (out.staleSession) CampusNetRuntime.authenticatedAt = 0L
+                            if (CampusNetPortal.looksIpConflict(res.detail)) ipConflict = true
                             // 自动提交失败：发通知引导用户在 WebView 里完成认证页（可能带滑块/短信/二次确认）
                             // 只在首次失败或换了认证页时提醒，避免每分钟一条。
                             if (failStreak == 1 || previousPortal != detected) {
@@ -211,6 +257,8 @@ class CampusNetService : Service() {
             val intervalMs = cfg.checkIntervalSec.coerceIn(10, 300) * 1000L
             val waitMs = when {
                 cfg.backgroundGuard -> intervalMs
+                // IP 被占用：重试同一个 IP 没有意义，等用户断开重连（网络事件）或 60 秒后再看。
+                ipConflict -> 60_000L
                 failStreak > 0 -> CampusNetPortal.backoffMs(failStreak)
                 // 刚认证成功：3 秒后再看一次，确认 VALIDATED 真的补上了。
                 justAuthenticated -> 3_000L
@@ -311,10 +359,23 @@ class CampusNetService : Service() {
         scope.cancel()
         CampusNetRuntime.running = false
         CampusNetRuntime.status = "守护未运行"
+        // 会话宽限只属于本次守护：服务停了再起时应重新探一次，而不是沿用旧时间戳。
+        CampusNetRuntime.authenticatedAt = 0L
+        CampusNetRuntime.sessionTtlMs = 0L
         super.onDestroy()
     }
 
     companion object {
+        /**
+         * 认证成功后的会话宽限期：这段时间内即使系统仍报「未通过联网校验」，守护也**不再**提交认证。
+         *
+         * 为什么必须有它：校园网的 `NET_CAPABILITY_VALIDATED` 长期为 false（系统探测用的那几个
+         * 域名被学校 DNS 拦掉），旧逻辑于是每 30 秒重登一次，每次把上一次刚生效的会话踢掉——
+         * 用户看到的就是「显示认证成功但网还是断的」。Dr.COM 会话按上游脚本标注能用 24 小时，
+         * 这里取 8 分钟：足够覆盖正常用网间隙，又能在真掉线后及时重登。
+         */
+        private const val SESSION_GRACE_MS = 8 * 60 * 1000L
+
         private const val CHANNEL_ID = "ptu_net_guard"
         private const val PORTAL_CHANNEL_ID = "ptu_net_portal"
         private const val NOTIF_ID = 4301

@@ -79,6 +79,8 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
     var carrier by remember(cfg.carrier) { mutableStateOf(cfg.carrier) }
     var probeText by remember { mutableStateOf("点击下方按钮检测当前网络") }
     var probeResult by remember { mutableStateOf<CampusNetClient.Probe?>(null) }
+    /** 上次检测/认证拿到的本机内网 IP（认证参数 wlan_user_ip 就是它）。 */
+    var localIp by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var wifi by remember { mutableStateOf("检测中…") }
     var portalDetected by remember { mutableStateOf("") }
@@ -92,6 +94,7 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
 
     LaunchedEffect(Unit) {
         wifi = withContext(Dispatchers.IO) { CampusNetClient.wifiName(ctx) }
+        localIp = withContext(Dispatchers.IO) { CampusNetClient.localIp(ctx, cfg.portalUrl) }
     }
 
     fun runProbe() {
@@ -101,6 +104,7 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
             probeText = "检测中…"
             try {
                 wifi = withContext(Dispatchers.IO) { CampusNetClient.wifiName(ctx) }
+                localIp = withContext(Dispatchers.IO) { CampusNetClient.localIp(ctx, cfg.portalUrl) }
                 val res = withContext(Dispatchers.IO) { CampusNetClient.probe(ctx, cfg) }
                 probeResult = res
                 probeText = res.title + " · " + res.detail
@@ -116,11 +120,10 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
             busy = true
             try {
                 val res = withContext(Dispatchers.IO) {
-                    CampusNetClient.login(
-                        ctx,
-                        cfg.copy(portalUrl = portalUrl.trim(), account = account.trim(), carrier = carrier),
-                        password,
-                    )
+                    val target = cfg.copy(portalUrl = portalUrl.trim(), account = account.trim(), carrier = carrier)
+                    val out = CampusNetClient.attempt(ctx, target, password)
+                    localIp = out.ip
+                    out.res
                 }
                 probeResult = res
                 probeText = res.title + " · " + res.detail
@@ -193,6 +196,16 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
                         )
                         Spacer(Modifier.height(t.spacing.xs))
                         Text(probeText, fontSize = t.type.caption, color = p.textDim)
+                        // 本机 IP 是自动认证里最容易错、也最难自查的一项（AC 只回一句「IP 被占用」）。
+                        // 取不到时必须显式告知，否则用户只会看到「认证未通过」而无从下手。
+                        Spacer(Modifier.height(t.spacing.xs))
+                        val ipNow = localIp.ifBlank { CampusNetRuntime.localIp }
+                        Text(
+                            if (ipNow.isBlank()) "本机 IP：未获取（认证必须带本机 IP，请断开 Wi-Fi 重连后再试）"
+                            else "本机 IP：$ipNow（认证参数 wlan_user_ip）",
+                            fontSize = t.type.caption,
+                            color = if (ipNow.isBlank()) p.amber else p.textDim,
+                        )
                     }
                 }
                 if (!hasLocationPermission(ctx)) {
@@ -293,6 +306,17 @@ fun CampusNetScreen(vm: AppViewModel, onBack: () -> Unit, onOpenPortal: (String)
                 if (running) {
                     Spacer(Modifier.height(t.spacing.xs))
                     Text("尝试 ${CampusNetRuntime.attemptCount} · 成功 ${CampusNetRuntime.successCount}", fontSize = t.type.caption, color = p.textDim)
+                    if (CampusNetRuntime.authenticatedAt > 0L) {
+                        val fmt = remember { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.CHINA) }
+                        val leftMin = ((CampusNetRuntime.authenticatedAt + CampusNetRuntime.sessionTtlMs) - System.currentTimeMillis()) / 60_000L
+                        Spacer(Modifier.height(t.spacing.xs))
+                        Text(
+                            "最近认证成功：${fmt.format(java.util.Date(CampusNetRuntime.authenticatedAt))}" +
+                                if (leftMin > 0) "（${leftMin.coerceAtLeast(0)} 分钟内不再重复提交，避免把自己踢下线）" else "（会话已到期，下一轮会重新认证）",
+                            fontSize = t.type.caption,
+                            color = p.textDim,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(t.spacing.xs))
                 Text(status, fontSize = t.type.caption, color = p.text)

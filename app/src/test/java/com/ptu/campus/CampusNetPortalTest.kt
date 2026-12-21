@@ -106,11 +106,21 @@ class CampusNetPortalTest {
     // ---------------------------------------------------------------- origin 推导
 
     @Test
-    fun `由认证页推导候选 origin 并补 801`() {
+    fun `未写端口时 eportal 的 801 排在 80 前面`() {
         val list = CampusNetPortal.origins("http://192.168.115.8/a79.htm?wlanacname=PTXY-Core")
-        assertEquals("http://192.168.115.8", list[0])
-        assertTrue(list.contains("http://192.168.115.8:801"))
+        // 学校 eportal 固定在 801；旧实现先打 80，拿到 a79 的 HTML 当「未识别响应」塞进诊断。
+        assertEquals("http://192.168.115.8:801", list[0])
+        assertTrue(list.contains("http://192.168.115.8"))
         assertTrue(list.size <= CampusNetPortal.MAX_ORIGINS)
+    }
+
+    @Test
+    fun `候选端口互不重复且覆盖 80 801 8080`() {
+        val list = CampusNetPortal.origins("http://10.1.2.3/eportal/")
+        assertEquals(list.size, list.distinct().size)
+        assertEquals("http://10.1.2.3:801", list[0])
+        assertTrue(list.any { it == "http://10.1.2.3" })
+        assertTrue(list.any { it == "http://10.1.2.3:8080" })
     }
 
     @Test
