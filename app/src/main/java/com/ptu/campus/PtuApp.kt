@@ -21,6 +21,8 @@ import com.ptu.campus.reminder.ReminderScheduler
 import com.ptu.campus.sync.SyncScheduler
 import com.ptu.campus.sync.RealtimeSyncService
 import com.ptu.campus.util.CrashLog
+import com.ptu.campus.util.InstallStats
+import com.ptu.campus.ui.Agreement
 import com.ptu.campus.widget.Widgets
 import com.ptu.campus.wanxiao.qr.WanxiaoAutoManager
 import kotlin.concurrent.thread
@@ -29,6 +31,13 @@ class PtuApp : Application() {
     override fun onCreate() {
         super.onCreate()
         repository = Repository(this)
+        // 匿名安装数上报：自起后台线程、自带 4s 延迟与幂等标记，任何异常内部吞掉，
+        // 不参与下面的启动链路。开关见 InstallStats.INSTALL_STATS_ENABLED。
+        // 只在已接受现行隐私政策后上报：新装用户先看到协议弹窗，同意后才写本地协议标记，
+        // 下一次启动才轮到它。这样「用户知情」永远早于「数据离开设备」。
+        if (Agreement.agreedVersion(this) >= Agreement.AGREEMENT_VERSION) {
+            runCatching { InstallStats.report(this) }
+        }
         // 字体自检：升级后残留的旧内置字体 id、已被删除或损坏的用户字体，都在 UI 首次读取数据前
         // 安全回退到默认字体；只做文件存在 + 文件头检查（不解析字体），不会拖慢冷启动。
         runCatching { FontRepair.run(this, repository) }

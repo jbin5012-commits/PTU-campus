@@ -47,7 +47,8 @@ import kotlinx.coroutines.withContext
  */
 object Agreement {
     // v2（1.7.0）：隐私政策新增「激活码校验服务器」的说明，数据流向变了，需要重新征得同意。
-    const val AGREEMENT_VERSION = 2
+    // v3（1.8.1）：新增「匿名安装统计」的数据流说明，同样需要重新征得同意。
+    const val AGREEMENT_VERSION = 3
     const val PREF_NAME = "ptu_agreement"
     const val KEY_VERSION = "agreed_version"
     const val ASSET_AGREEMENT = "agreement.txt"
