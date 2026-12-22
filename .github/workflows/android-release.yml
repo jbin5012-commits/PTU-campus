@@ -94,7 +94,13 @@ jobs:
         run: |
           set -uo pipefail
           rc=0
-          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace --console=plain > "$RUNNER_TEMP/android-tests.log" 2>&1 || rc=$?
+          # 走 ci/run-unit-tests.gradle 的 JUnitCore runner：AGP 自带的 :app:testDebugUnitTest 会让
+          # Test Worker 拿空类路径起 JVM，61 个用例全报 ClassNotFoundException（见脚本头部说明）。
+          ./gradlew -I ci/run-unit-tests.gradle :app:directUnitTest --no-daemon --stacktrace --console=plain > "$RUNNER_TEMP/android-tests.log" 2>&1 || rc=$?
+          # directUnitTest 设了 ignoreExitValue，JUnit 失败要自己看日志判定。
+          if [ "$rc" -eq 0 ] && grep -qE '^(FAILURES!!!|There (was|were) [0-9]+ failure)' "$RUNNER_TEMP/android-tests.log"; then
+            rc=1
+          fi
           echo "$rc" > "$RUNNER_TEMP/android-tests.rc"
           tail -n 80 "$RUNNER_TEMP/android-tests.log"
           exit 0
