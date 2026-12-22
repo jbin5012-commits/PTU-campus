@@ -34,6 +34,32 @@ data class YouxiWechatPay(
             timeStamp.isNotBlank() && sign.isNotBlank()
 
     /**
+     * 参数是不是真的能交给 OpenSDK 的 `PayReq`。
+     *
+     * 1.9.1 起这里是**唯一的放行闸门**：`PayReq` 要的是 APP 支付那一套
+     * （`partnerid` + `prepayid` + `package` 固定 `Sign=WXPay` + `sign` 按 `Sign=WXPay` 串签名），
+     * 而悠洗 `/washer/order/pay/v1` 下发的是公众号 JSAPI 参数（`prepay_id=…` / `paySign`，绑 openid）。
+     * 把 JSAPI 参数塞进 `PayReq` 时微信会拿本应用签名去校验服务端按公众号算出来的串，
+     * 必然回「签名错误」——1.9.0 之前用户看到的正是这个提示。
+     *
+     * 四个条件必须同时成立才允许调用 `IWXAPI.sendReq`：
+     *  - `partnerId` 非空（APP 支付才有商户号）；
+     *  - `prepayId` 非空且**不是** `prepay_id=…` 这种 JSAPI 写法；
+     *  - `packageValue` 恰好是 `Sign=WXPay`；
+     *  - `sign` 非空，且 `signType` 是 APP 支付支持的值（`MD5` / `HMAC-SHA256`）。
+     */
+    val hasAppPayParams: Boolean
+        get() = appId.isNotBlank() &&
+            partnerId.isNotBlank() &&
+            prepayId.isNotBlank() &&
+            !prepayId.startsWith("prepay_id", ignoreCase = true) &&
+            packageValue == DEFAULT_PACKAGE &&
+            nonceStr.isNotBlank() &&
+            timeStamp.isNotBlank() &&
+            sign.isNotBlank() &&
+            signType.uppercase() in APP_SIGN_TYPES
+
+    /**
      * 返回无法调起 APP 支付的原因；`null` 表示 APP 参数齐全。
      * 公众号 JSAPI 参数会在有完整参数时转到微信内官方订单列表，不会发给 APP SDK。
      */
@@ -66,6 +92,9 @@ data class YouxiWechatPay(
  * 官方悠洗 H5 支持的订单列表路由。用户在微信内选择待支付订单并完成付款。
  */
 const val YOUXI_OFFICIAL_ORDER_LIST_URL = "https://wechat.ulife.group/order"
+
+/** APP 支付 `PayReq` 能接受的 `signType`。`RSA` 只属于 JSAPI v3，不用在这里。 */
+private val APP_SIGN_TYPES = setOf("MD5", "HMAC-SHA256")
 
 /** 微信支付结果。只有 [Succeeded] 才继续查单；取消与失败都保持订单待支付。 */
 sealed class YouxiWechatPayResult {

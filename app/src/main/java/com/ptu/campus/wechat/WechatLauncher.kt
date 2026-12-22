@@ -6,26 +6,29 @@ import android.content.Intent
 import android.net.Uri
 
 /**
- * 微信客户端的存在性探测与「在微信内置浏览器里打开某个 H5 页面」的唯一入口。
+ * 微信客户端的存在性探测、「系统浏览器打开 H5 收银台」与 WAP 支付通道的唯一入口。
  *
  * 背景：悠洗与胖乖的支付参数都是**公众号 / 小程序 JSAPI**，不是 APP 支付。
- * 本应用没有这两家的商户号与开放平台签名，因此无法自己构造 `PayReq`；
- * 能真正做到「点一下就走微信付款」的方式，是把用户直接送进微信内置浏览器里的官方收银台。
- * 微信为此提供了未公开但长期稳定的深链：
+ * 本应用没有这两家的商户号与开放平台签名，因此无法自己构造 `PayReq`。
  *
- *     weixin://dl/businessWebview/link/?url=<URL 编码后的 https 地址>
- *
- * 微信会用自己的 webview 打开该地址，登录态与公众号支付能力都在，用户当场就能付款。
- * 该深链不可用时退回 `https://` 直开（浏览器 / 微信外打开页面也能登录支付），
- * 两条路都失败才返回 false，由界面层给出「请手动打开微信」的提示。
+ * 2026-12 实测：曾经「未公开但长期稳定」的内置浏览器深链
+ * `weixin://dl/businessWebview/link/?url=…` 已被新版微信加了**来源校验**——
+ * 未在微信开放平台注册（包名+签名绑定）的第三方 App 一律回
+ * 「对不起，当前页面无法访问 / 提示: invalid_source」（1.9.0 用户截图实锤），
+ * 且发送方 Intent 已被微信接住、`startActivity` 返回成功，属于「假成功」。
+ * 因此这里不再发该深链；打开官方收银台只剩两条真实可行的路：
+ *  - `https://` 直开系统浏览器：用户在收银台重新登录后可用支付宝等通道付款；
+ *  - 拉起微信前台（`weixin://`，不受来源校验限制），用户自行进入悠洗付款。
+ * 拉起收银台付款本身走 [openWapPay]（`weixin://wap/pay`），那是微信留给商户
+ * H5 的正门，同样不需要开放平台注册。
  */
 object WechatLauncher {
 
     /** 微信的包名；所有「是否装了微信」的判断都以它为准。 */
     const val WECHAT_PACKAGE = "com.tencent.mm"
 
-    /** 微信内置浏览器深链前缀。 */
-    private const val WECHAT_WEBVIEW_SCHEME = "weixin://dl/businessWebview/link/?url="
+    /** WAP（非微信浏览器）收银台通道；微信的 `WXCustomSchemeEntryActivity` 认这个 host。 */
+    private const val WECHAT_WAP_PAY_SCHEME = "weixin://wap/pay"
 
     /** 是否安装了微信。查询失败按「未安装」处理，避免把用户丢进一个打不开的 Intent。 */
     fun isInstalled(context: Context): Boolean = runCatching {
@@ -34,24 +37,28 @@ object WechatLauncher {
     }.getOrDefault(false)
 
     /**
-     * 在微信内置浏览器里打开 [url]。
+     * 打开官方收银台的兑底路径（不再进入微信内置浏览器）。
      *
-     * 返回 `true` 表示已经交给微信（或退回到系统浏览器并成功打开）。
-     * 注意：返回 true 只代表「跳转成功」，付款是否完成仍以服务端的订单状态为准。
+     * `weixin://dl/businessWebview/link/?url=…` 深链已被微信来源校验拒绝：
+     * 未注册开放平台的 App 一律 `invalid_source`，且发出方拿到的是假成功（Intent
+     * 被微信接住、返回 true，但微信里显示的是错误页），已从本方法移除。现在只有两步：
+     *
+     *  1. `https://` 直开系统浏览器：官方收银台在浏览器里可重新登录（短信验证码），
+     *     并可用支付宝等非微信通道付款；
+     *  2. 浏览器拉不起来时，只把微信拉到前台，用户自行进入悠洗完成付款。
+     *
+     * 返回 `true` 只代表「页面已交给浏览器或微信已到前台」，付款是否完成
+     * 仍以服务端的订单状态为准，由调用方提示用户回来刷新。
      */
     fun openInWechatBrowser(context: Context, url: String): Boolean {
         val target = url.trim()
         if (target.isEmpty()) return false
         val app = context.applicationContext
 
-        // 1) 首选的微信内置浏览器深链。
-        val encoded = Uri.encode(target, "UTF-8")
-        if (isInstalled(app) && start(app, WECHAT_WEBVIEW_SCHEME + encoded)) return true
-
-        // 2) 退一步：直接用 https 打开。微信已安装时系统仍可能把它交给微信打开。
+        // 1) 直开系统浏览器：官方收银台在浏览器里可登录并用支付宝付款。
         if (start(app, target)) return true
 
-        // 3) 再退一步：只把微信拉到前台，用户在微信里自己点进订单。
+        // 2) 打不开时至少把微信拉到前台，用户在微信里自己点进订单。
         if (isInstalled(app)) return start(app, "weixin://")
         return false
     }
@@ -59,6 +66,39 @@ object WechatLauncher {
     /** 只把微信拉到前台（用于「订单号已复制，请到微信付款」这类提示后的引导）。 */
     fun openWechat(context: Context): Boolean =
         isInstalled(context) && start(context.applicationContext, "weixin://")
+
+    /**
+     * 用微信的 **WAP 支付**通道付款（`weixin://wap/pay?…` 或 `weixin://wap/pay/<query>`）。
+     *
+     * 这条通道本来就是给「在微信之外打开的 H5 收银台」准备的：非微信浏览器里
+     * `WeixinJSBridge` 不存在，商户页面会 `location.href` 到 `weixin://wap/pay`，
+     * 微信的 `WXCustomSchemeEntryActivity` 认识 `wap` 这个 host，`preLogin` 先拉起登录，
+     * 登录后把 query 交给钱包插件调起收银台。因此只要把商户按「MWEB 下单」算出来的
+     * 那串参数原样拼进 query，微信就能像收到网页跳转一样弹出付款页 —— 不需要微信开放平台
+     * 的 AppID 与包名签名。服务端对 APP 支付（payWay 12）返回的就是这套字段
+     * （`{appid, partnerid, prepayid, package, noncestr, timestamp, sign}`），
+     * 以前把它们塞进 OpenSDK 的 `PayReq` 才会被微信报「签名错误」。
+     *
+     * @param appId 商户下单用的 AppID；为空时省略该段（微信要求与下单时一致）。
+     * @param payment 服务端的 `payData`：`prepayid / package / noncestr / timestamp / sign`。
+     * @return 是否已把意图交给微信。
+     */
+    fun openWapPay(context: Context, appId: String, payment: Map<String, String>): Boolean {
+        val app = context.applicationContext
+        if (!isInstalled(app)) return false
+        val query = buildList {
+            payment["appid"]?.trim()?.takeIf { it.isNotEmpty() }?.let { add("appid=" + Uri.encode(it)) }
+            payment["prepayid"]?.trim()?.takeIf { it.isNotEmpty() }?.let { add("prepayid=" + Uri.encode(it)) }
+            payment["package"]?.trim().orEmpty().ifEmpty { "Sign=WXPay" }.let { add("package=" + Uri.encode(it)) }
+            payment["noncestr"]?.trim()?.takeIf { it.isNotEmpty() }?.let { add("noncestr=" + Uri.encode(it)) }
+            payment["timestamp"]?.trim()?.takeIf { it.isNotEmpty() }?.let { add("timestamp=" + Uri.encode(it)) }
+            payment["sign"]?.trim()?.takeIf { it.isNotEmpty() }?.let { add("sign=" + Uri.encode(it)) }
+        }.joinToString("&")
+        if (query.isBlank()) return false
+        // `?` 形式对各家 ROM 最通用；部分机型只认把 query 直接跟在 host 后面的写法，依次尝试。
+        if (start(app, "$WECHAT_WAP_PAY_SCHEME?$query")) return true
+        return start(app, "$WECHAT_WAP_PAY_SCHEME/$query")
+    }
 
     /** 发一个 VIEW Intent；任何异常都吞掉并返回 false，调用方用返回值决定提示文案。 */
     private fun start(context: Context, raw: String): Boolean = runCatching {

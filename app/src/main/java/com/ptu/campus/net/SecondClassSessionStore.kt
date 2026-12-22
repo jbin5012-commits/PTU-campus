@@ -32,6 +32,19 @@ class SecondClassSessionStore(context: Context) {
     /** 直接拿可发送的 Authorization 值。 */
     fun authHeader(): String = auth()?.encode().orEmpty()
 
+    /**
+     * 登录后服务端发的 token（Authorization 四段里的第 4 段）。
+     * 它是唯一不能本地生成的部分；请求头的时间戳、随机串、md5 签名每次现算。
+     */
+    fun token(): String = auth()?.salt.orEmpty()
+
+    /** 原生登录成功后保存 token。前三段只是占位（真实请求头由 [SecondClassAuth.signUrl] 生成）。 */
+    fun saveToken(token: String) {
+        val t = token.trim()
+        if (t.isEmpty()) return
+        saveAuth(SecondClassAuth.Parts(SecondClassAuth.nowStamp(), "native", "native", t))
+    }
+
     fun hasAuth(): Boolean = auth() != null
 
     /** 官方页面 Cookie（`k=v; k2=v2`），用于与 Authorization 并行走 Cookie 鉴权。 */

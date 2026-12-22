@@ -341,9 +341,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { runCatching { Widgets.updateAll(app) } }
     }
 
-    /** 小组件渲染只读取这些字段：课程列表与学期起止。 */
+    /** 小组件渲染只读取这些字段：课程列表、学期起止与自定义节次时间（时间影响上下课展示）。 */
     private fun widgetsFingerprint(d: AppData): Int =
-        listOf(d.courses, d.semesterStart, d.totalWeeks).hashCode()
+        listOf(d.courses, d.semesterStart, d.totalWeeks, d.periodTimes).hashCode()
 
     fun note(msg: String) {
         snack = msg
@@ -1839,6 +1839,99 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshSecondClassSessionFlag()
         syncSecondClass(silent = true)
         return true
+    }
+
+    /** 第二课堂原生登录是否正在进行（登录页禁用按钮）。 */
+    var scLoginBusy by mutableStateOf(false)
+        private set
+
+    /**
+     * 第二课堂原生登录：学号 + 身份证后六位 → 官方 `/basic/user/student/bind` → token。
+     *
+     * 成功后把 token 与学生 id 落盘，刷新会话标记并立刻同步一次；
+     * [onResult] 在主线程回调：`null` 表示成功，否则是可以直接展示的中文失败原因。
+     */
+    fun loginSecondClass(no: String, idNo: String, onResult: (String?) -> Unit) {
+        startSecondClassLogin(
+            block = { com.ptu.campus.net.SecondClassLoginClient().bindStudent(no, idNo) },
+            onResult = onResult,
+        )
+    }
+
+    /**
+     * 用官方微信授权留下的真实 openId 换新 token。
+     *
+     * 已经绑定过微信的学号只认它，原生表单造不出这个 openId；
+     * openId 来自旧版 WebView 容器里的 `wxUser` / `lgInfo`（见 [recoverSecondClassLegacySession]）。
+     */
+    fun loginSecondClassByOpenId(openId: String, onResult: (String?) -> Unit) {
+        startSecondClassLogin(
+            block = { com.ptu.campus.net.SecondClassLoginClient().recoverByOpenId(openId) },
+            onResult = onResult,
+        )
+    }
+
+    /**
+     * 解析旧版 WebView 的 localStorage 快照并尝试恢复会话。
+     *
+     * 优先用真实 openId 调官方接口换新 token；没有 openId 但有旧 token 与学生 id 时直接导入，
+     * 交给随后的同步验证。两者都没有时回调里给出可读原因，界面继续保留手动登录。
+     */
+    fun recoverSecondClassLegacySession(rawStorageResult: String, onResult: (String?) -> Unit) {
+        val found = com.ptu.campus.net.SecondClassWebSession.parseLocalStorage(rawStorageResult)
+        if (found.openId.isNotBlank()) {
+            loginSecondClassByOpenId(found.openId, onResult)
+            return
+        }
+        if (found.token.isNotBlank() && found.userId.isNotBlank()) {
+            scStore.saveToken(found.token)
+            scStore.saveIdentity(
+                found.userId,
+                found.schoolId.ifBlank { com.ptu.campus.net.SecondClassClient.DEFAULT_SCHOOL_ID },
+            )
+            refreshSecondClassSessionFlag()
+            set { d -> d.copy(secondClass = d.secondClass.copy(sessionValid = true, error = "")) }
+            note("已找回旧版第二课堂会话，正在验证…")
+            syncSecondClass(silent = true)
+            onResult(null)
+            return
+        }
+        onResult("本机旧版容器里没有找到微信授权记录。如果换过手机、重装或清过应用数据，这份记录已经不在本机。")
+    }
+
+    private fun startSecondClassLogin(
+        block: () -> com.ptu.campus.net.SecondClassLoginClient.Outcome,
+        onResult: (String?) -> Unit,
+    ) {
+        if (scLoginBusy) return
+        scLoginBusy = true
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { block() }.getOrElse { e ->
+                    com.ptu.campus.net.SecondClassLoginClient.Outcome(
+                        false,
+                        message = "登录失败：${e.message ?: e.javaClass.simpleName}",
+                    )
+                }
+            }
+            scLoginBusy = false
+            val account = outcome.account
+            if (outcome.ok && account != null) {
+                scStore.saveToken(account.token)
+                scStore.saveIdentity(
+                    account.userId,
+                    account.schoolId.ifBlank { com.ptu.campus.net.SecondClassClient.DEFAULT_SCHOOL_ID },
+                )
+                refreshSecondClassSessionFlag()
+                // 清掉旧快照里的失效状态，随后同步会用新 token 重新签名。
+                set { d -> d.copy(secondClass = d.secondClass.copy(sessionValid = true, error = "")) }
+                note("第二课堂登录成功，正在同步…")
+                syncSecondClass(silent = true)
+                onResult(null)
+            } else {
+                onResult(outcome.message.ifBlank { "登录失败，请稍后重试" })
+            }
+        }
     }
 
     /** 手动填学生 id / 学校 id（官方 H5 的 URL 里能直接看到）。 */

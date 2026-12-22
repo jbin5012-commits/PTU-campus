@@ -132,6 +132,7 @@ fun V2TodayPage(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) ->
             item(key = "today_search_results") {
                 TodaySearchResults(
                     query = q,
+                    data = data,
                     services = searchServices,
                     courses = searchCourses,
                     todos = searchTodos,
@@ -482,6 +483,7 @@ private fun TodayUpdateRow(
 @Composable
 private fun TodaySearchResults(
     query: String,
+    data: AppData,
     services: List<V2Service>,
     courses: List<Course>,
     todos: List<TodoEntry>,
@@ -521,7 +523,7 @@ private fun TodaySearchResults(
                     if (i > 0) V2RowDivider()
                     V2ListRow(
                         title = c.name,
-                        subtitle = "周${TimeUtils.WEEKDAY_CN.getOrElse(c.weekday - 1) { "?" }} · ${TimeUtils.courseTimeLabel(c, null)} · ${c.room.ifBlank { "教室待定" }}",
+                        subtitle = "周${TimeUtils.WEEKDAY_CN.getOrElse(c.weekday - 1) { "?" }} · ${TimeUtils.courseTimeLabel(c, data)} · ${c.room.ifBlank { "教室待定" }}",
                         icon = Icons.Rounded.Schedule,
                         iconColor = v2CourseBaseFor(c.name),
                         onClick = { onSelectTab(V2Tab.SCHEDULE) },

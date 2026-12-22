@@ -104,10 +104,11 @@ object TimeUtils {
 
     // ---------- 自定义节次时间 ----------
 
-    /** 生效节次表：AppData.periodTimes 覆盖默认值，不足 / 空项回落到 PERIOD_TIMES。 */
+    /** 生效节次表：AppData.periodTimes 覆盖默认值，不足 / 空项 / 坏项按原下标回落到 PERIOD_TIMES。 */
     fun periodTable(data: AppData?): List<Pair<String, String>> {
-        val custom = data?.periodTimes.orEmpty().mapNotNull { decodePeriod(it) }
-        if (custom.isEmpty()) return PERIOD_TIMES
+        // 必须按原下标对齐：坏项直接跳过会把第 3 节的时间挪到第 2 节，整张表都错位。
+        val custom = data?.periodTimes.orEmpty().map { decodePeriod(it) }
+        if (custom.none { it != null }) return PERIOD_TIMES
         val size = maxOf(PERIOD_TIMES.size, custom.size)
         return (0 until size).map { i ->
             custom.getOrNull(i) ?: PERIOD_TIMES.getOrNull(i) ?: ("" to "")
@@ -124,6 +125,7 @@ object TimeUtils {
         if (cut <= 0) return null
         val a = minutesOf(s.substring(0, cut)) ?: return null
         val b = minutesOf(s.substring(cut + 1)) ?: return null
+        if (a >= b) return null
         return formatHm(a) to formatHm(b)
     }
 
@@ -148,28 +150,93 @@ object TimeUtils {
     fun periodStrings(data: AppData?): List<String> =
         periodTable(data).map { (s, e) -> if (s.isBlank()) "" else encodePeriod(s, e) }
 
-    /** 改第 index 节（0 起）的起点或终点：保持该节时长 / 只改时长，并把后面各节整体顺延 delta。 */
+    private fun parsePeriodRows(rows: List<Pair<String, String>>): List<Pair<Int, Int>>? =
+        rows.map { (s, e) ->
+            val start = minutesOf(s) ?: return null
+            val end = minutesOf(e) ?: return null
+            start to end
+        }
+
+    /**
+     * 把第 index 节改成 newStart–newEnd，后续各节按 [delta] 整体平移。
+     * 任一节格式不对、开始不早于结束、与上一节重叠或平移后越过当天 24:00 都返回 null。
+     */
+    private fun rebuildPeriodRows(
+        old: List<Pair<Int, Int>>,
+        index: Int,
+        newStart: Int,
+        newEnd: Int,
+        delta: Int,
+    ): List<Pair<String, String>>? {
+        val out = old.mapIndexed { i, (s, e) ->
+            when {
+                i < index -> s to e
+                i == index -> newStart to newEnd
+                else -> (s + delta) to (e + delta)
+            }
+        }
+        for (i in out.indices) {
+            val (s, e) = out[i]
+            if (s !in 0..1439 || e !in 0..1439 || s >= e) return null
+            if (i > 0 && out[i - 1].second > s) return null
+        }
+        return out.map { (s, e) -> formatHm(s) to formatHm(e) }
+    }
+
+    /**
+     * 改第 index 节（0 起）的开始时间：本节时长不变，结束时间跟着走；后面各节整体顺延。
+     * 例如第 1 节 08:30–09:15 改到 10:00 开始 → 第 1 节 10:00–10:45，后面各节都 +90 分钟。
+     * 失败返回 null（不产生半截修改），旧实现拿新开始和旧结束比较，把这种合法的后移误判成倒挂。
+     */
+    fun editPeriodStart(rows: List<Pair<String, String>>, index: Int, newStart: String): List<Pair<String, String>>? {
+        val old = parsePeriodRows(rows) ?: return null
+        val cur = old.getOrNull(index) ?: return null
+        val s = minutesOf(newStart) ?: return null
+        val e = s + (cur.second - cur.first)
+        if (e > 1439) return null
+        return rebuildPeriodRows(old, index, s, e, s - cur.first)
+    }
+
+    /**
+     * 改第 index 节（0 起）的结束时间：调整本节时长；后面各节按结束时间的位移整体顺延。
+     * 新结束不晚于本节开始、或后续顺延越过当天 24:00 时返回 null。
+     */
+    fun editPeriodEnd(rows: List<Pair<String, String>>, index: Int, newEnd: String): List<Pair<String, String>>? {
+        val old = parsePeriodRows(rows) ?: return null
+        val cur = old.getOrNull(index) ?: return null
+        val e = minutesOf(newEnd) ?: return null
+        if (e <= cur.first) return null
+        return rebuildPeriodRows(old, index, cur.first, e, e - cur.second)
+    }
+
+    /** 校验一组编辑框内容能否直接落盘：每节 HH:mm 且开始早于结束，逐节不重叠。 */
+    fun validPeriodRows(rows: List<Pair<String, String>>): Boolean {
+        val parsed = parsePeriodRows(rows) ?: return false
+        return parsed.indices.all { i ->
+            val (s, e) = parsed[i]
+            s < e && (i == 0 || parsed[i - 1].second <= s)
+        }
+    }
+
+    /**
+     * 把第 index 节（0 起）直接设为 newStart–newEnd，后续各节整体平移
+     * max(开始位移, 结束位移) 分钟：无论拉长还是后移，后续节次都不会与本节重叠。
+     * 校验失败返回 false，rows 保持原样；面板内改开始 / 改结束分别走 editPeriodStart / editPeriodEnd。
+     */
     fun applyPeriodEdit(
         rows: MutableList<Pair<String, String>>,
         index: Int,
         newStart: String,
         newEnd: String,
     ): Boolean {
-        val cur = rows.getOrNull(index) ?: return false
-        val oldStart = minutesOf(cur.first) ?: return false
-        val oldEnd = minutesOf(cur.second) ?: return false
+        val old = parsePeriodRows(rows) ?: return false
+        val cur = old.getOrNull(index) ?: return false
         val s = minutesOf(newStart) ?: return false
-        val e = minutesOf(newEnd)
-        if (e != null && s >= e) return false
-        val delta = s - oldStart
-        val duration = if (e != null) e - s else oldEnd - oldStart
-        rows[index] = formatHm(s) to formatHm(s + duration.coerceAtLeast(1))
-        if (delta != 0) {
-            for (j in index + 1 until rows.size) {
-                val (rs, re) = rows[j]
-                rows[j] = shiftHm(rs, delta) to shiftHm(re, delta)
-            }
-        }
+        val e = minutesOf(newEnd) ?: return false
+        if (s >= e) return false
+        val next = rebuildPeriodRows(old, index, s, e, maxOf(s - cur.first, e - cur.second)) ?: return false
+        rows.clear()
+        rows.addAll(next)
         return true
     }
 

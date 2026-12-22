@@ -384,9 +384,12 @@ class YouxiClient(
         /** 悠洗以 1 为成功码（与常见 0 成功码相反）。 */
         const val SUCCESS_CODE = 1
         /**
-         * H5 `allPayWay` 中微信支付（ico = wxMpPay）的 payWay。
+         * 微信支付的 payWay：默认 2（H5 `allPayWay` 里 ico = `wxMpPay` 的那项，公众号 / MWEB 通道）。
          *
-         * 服务端为本应用令牌对应的订单返回 H5 `chooseWXPay` 参数，需在微信内调用官方支付页。
+         * OPPO / vivo / 悠洗官方 App 等原生端传的是各自开放平台渠道号（见 `YWCX_PAY_WAY`），
+         * 那个渠道下单后签名串会带上 `partnerid`，只能回 OpenSDK 的 `PayReq`；
+         * 本应用没有商户号，所以默认仍取公众号渠道，把参数交给微信 WAP 通道
+         * （`weixin://wap/pay`，见 [com.ptu.campus.youxi.YouxiWechatPayLauncher.webPay]）。
          */
         const val WECHAT_PAY_WAY = 2
 

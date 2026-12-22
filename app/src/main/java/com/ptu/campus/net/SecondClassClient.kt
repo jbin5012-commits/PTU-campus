@@ -52,6 +52,11 @@ class SecondClassClient(
     private val cookieHeader: String = "",
     private val base: String = BASE,
     private val http: OkHttpClient = defaultHttp(),
+    /**
+     * 登录后服务端发的 token。非空时每个请求都由 [SecondClassAuth.signUrl] 现签，
+     * [auth] 只在粘贴旧头的兜底路径里使用。
+     */
+    private val token: String = "",
 ) {
     /** 统一返回：`ok` 为真时 `value` 可用；失败带可直接展示的中文原因。 */
     data class Result<T>(val ok: Boolean, val value: T? = null, val message: String = "", val unauthorized: Boolean = false)
@@ -268,7 +273,10 @@ class SecondClassClient(
                 .header("Referer", "https://wx.cezone.cn/")
                 .header("X-Requested-With", "com.tencent.mm")
                 .apply {
-                    if (auth.isNotBlank()) header("Authorization", auth.trim())
+                    when {
+                        token.isNotBlank() -> header("Authorization", SecondClassAuth.signUrl(url, token))
+                        auth.isNotBlank() -> header("Authorization", auth.trim())
+                    }
                     if (cookieHeader.isNotBlank()) header("Cookie", cookieHeader.trim())
                 }
                 .apply {

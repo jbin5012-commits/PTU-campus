@@ -52,6 +52,7 @@ class SecondClassSync(
             auth = store.authHeader(),
             cookieHeader = store.cookieHeader(),
             base = base,
+            token = store.token(),
         )
     }
 

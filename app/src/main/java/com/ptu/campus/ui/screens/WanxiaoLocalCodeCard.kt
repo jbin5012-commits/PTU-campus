@@ -91,11 +91,11 @@ fun WanxiaoLocalCodeCard(modifier: Modifier = Modifier) {
                     Modifier.size(220.dp).clip(RoundedCornerShape(18.dp)).background(Color.White).padding(12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    QrCodeView(code.cQr, Modifier.fillMaxSize())
+                    QrCodeView(code.cToken, Modifier.fillMaxSize())
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "约 ${code.remainingSeconds} 秒后换码 · ${code.cQr.length} 位动态载荷",
+                    "约 ${code.remainingSeconds} 秒后换码 · ${code.cToken.length} 位官方格式码值",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = p.accent,
@@ -168,7 +168,7 @@ fun WanxiaoLocalCodeCard(modifier: Modifier = Modifier) {
                 Text("本机生成 · 非官方界面截屏", color = Color(0xFF6B7280), fontSize = 11.sp)
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    QrCodeView(code.cQr, Modifier.fillMaxSize().padding(8.dp))
+                    QrCodeView(code.cToken, Modifier.fillMaxSize().padding(8.dp))
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(

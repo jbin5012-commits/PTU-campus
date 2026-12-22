@@ -107,7 +107,7 @@ class PangguaiClientAsyncTest {
     fun asyncDeviceDetails_successResponse_isParsed() = runBlocking {
         server.enqueue(
             ok(
-                """{"goodsId":"g-1","name":" 东苑饮水机 ","brandName":"美的","payTypes":[1,"2"],"isBluetooth":1,"remainTime":42}""",
+                """{"goodsId":"g-1","name":" 东苑饮水机 ","brandName":"美的","payTypes":[2,"32"],"isBluetooth":1,"remainTime":42}""",
             ),
         )
         val result = client().deviceDetails("g-1")
@@ -116,7 +116,7 @@ class PangguaiClientAsyncTest {
         assertEquals("g-1", goods.goodsId)
         assertEquals("东苑饮水机", goods.name)
         assertEquals("美的", goods.brandName)
-        assertEquals(listOf(1, 2), goods.payTypes)
+        assertEquals(listOf(2, 32), goods.payTypes)
         assertEquals(1, goods.isBluetooth)
         assertEquals(42, goods.remainTime)
 

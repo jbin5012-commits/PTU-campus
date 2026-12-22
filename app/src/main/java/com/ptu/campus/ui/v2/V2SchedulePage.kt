@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -61,10 +62,12 @@ import androidx.compose.ui.unit.sp
 import com.ptu.campus.data.AppData
 import com.ptu.campus.data.Course
 import com.ptu.campus.ui.AppViewModel
+import com.ptu.campus.ui.PeriodTimesDialog
 import com.ptu.campus.ui.Route
 import com.ptu.campus.ui.rememberForegroundMinuteTick
 import com.ptu.campus.util.TimeUtils
 import java.time.LocalDate
+import java.time.LocalTime
 import kotlin.math.abs
 
 /**
@@ -87,6 +90,7 @@ fun V2SchedulePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
     var editing by remember { mutableStateOf<Course?>(null) }
     var adding by remember { mutableStateOf(false) }
     var weekMenu by remember { mutableStateOf(false) }
+    var showPeriods by remember { mutableStateOf(false) }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val safeWeek = week.coerceIn(1, data.totalWeeks.coerceAtLeast(1))
@@ -96,12 +100,6 @@ fun V2SchedulePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
     val autoWhole = data.courses.isEmpty() || weekendCourses.isNotEmpty()
     val whole = manualWhole ?: autoWhole
     val days = if (whole) (1..7).toList() else (1..5).toList()
-    val parityText = remember(data.semesterStart, safeWeek) {
-        when (safeWeek % 2) {
-            0 -> "双周"
-            else -> "单周"
-        }
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().statusBarsPadding(),
@@ -180,13 +178,22 @@ fun V2SchedulePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
                         }
                     }
                 }
+                Spacer(Modifier.width(8.dp))
+                // 节次时间入口放在周次工具条上：与「本周」同一屏，不用先滚完十节网格才能找到。
+                SoftChip(onClick = { showPeriods = true }) {
+                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = p.secondary, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("节次时间", fontSize = V2Metrics.captionSp, fontWeight = FontWeight.Medium, color = p.text)
+                }
                 Spacer(Modifier.weight(1f))
+                // 单双周只在窄屏放得下时显示；节次时间入口优先，不与它抢位置。
                 Text(
-                    listOf(parityText, data.campus.ifBlank { "校区未设置" }).joinToString(" · "),
+                    listOf(if (safeWeek % 2 == 0) "双周" else "单周", data.campus.ifBlank { "校区未设置" }).joinToString(" · "),
                     fontSize = V2Metrics.captionSp,
                     color = p.secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
         }
@@ -197,6 +204,7 @@ fun V2SchedulePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
                 week = safeWeek,
                 monday = monday,
                 today = today,
+                nowTime = now.toLocalTime(),
                 days = days,
                 courses = weekCourses,
                 onCourseClick = { selected = it },
@@ -259,6 +267,17 @@ fun V2SchedulePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
             onSave = { created ->
                 vm.addCourse(created)
                 adding = false
+            },
+        )
+    }
+    if (showPeriods) {
+        PeriodTimesDialog(
+            initial = TimeUtils.periodStrings(data),
+            onDismiss = { showPeriods = false },
+            onSave = { rows ->
+                vm.setPeriodTimes(rows)
+                showPeriods = false
+                vm.note("节次时间已保存")
             },
         )
     }
@@ -343,6 +362,7 @@ private fun ScheduleGrid(
     week: Int,
     monday: LocalDate,
     today: LocalDate,
+    nowTime: LocalTime,
     days: List<Int>,
     courses: List<Course>,
     onCourseClick: (Course) -> Unit,
@@ -375,6 +395,15 @@ private fun ScheduleGrid(
     val blocks = remember(courses, days) { layoutBlocks(courses, days) }
     val todayIdx = if (TimeUtils.weekOf(data, today) == week) today.dayOfWeek.value else -1
     val todayColor = if (p.dark) Color(0xFFFF453A) else Color(0xFFF5333F)
+    // 当前节次跟着生效节次表走：保存自定义时间后，高亮马上落到新的时段上。
+    val currentPeriodIndex = remember(table, nowTime) {
+        val cur = nowTime.hour * 60 + nowTime.minute
+        table.indexOfFirst { (s, e) ->
+            val start = TimeUtils.minutesOf(s)
+            val end = TimeUtils.minutesOf(e)
+            start != null && end != null && cur in start until end
+        }
+    }
 
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
@@ -423,16 +452,31 @@ private fun ScheduleGrid(
             Column(Modifier.width(timeColW)) {
                 for (i in 1..periods) {
                     val start = table[i - 1].first.ifBlank { "--:--" }
+                    val isNowPeriod = todayIdx != -1 && i - 1 == currentPeriodIndex
                     Column(
-                        modifier = Modifier.height(rowH).padding(top = 3.dp),
+                        modifier = Modifier
+                            .height(rowH)
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isNowPeriod) p.accentSoft else Color.Transparent)
+                            .padding(top = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(start, fontSize = 9.sp, lineHeight = 11.sp, color = p.secondary, maxLines = 1, softWrap = false)
+                        Text(
+                            start,
+                            fontSize = 9.sp,
+                            lineHeight = 11.sp,
+                            color = if (isNowPeriod) p.accent else p.secondary,
+                            fontWeight = if (isNowPeriod) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                         Text(
                             if (i - 1 == eveningIndex) "晚课" else "$i",
                             fontSize = 9.sp,
                             lineHeight = 12.sp,
-                            color = p.tertiary,
+                            color = if (isNowPeriod) p.accent else p.tertiary,
                             maxLines = 1,
                             softWrap = false,
                         )

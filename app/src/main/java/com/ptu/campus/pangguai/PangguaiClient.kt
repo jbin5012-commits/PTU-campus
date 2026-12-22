@@ -50,6 +50,15 @@ internal interface PangguaiOrderApi {
     suspend fun endWater(goodsId: String): PangguaiResult<String>
     suspend fun endShower(goodsId: String, orderNo: String): PangguaiResult<String>
     suspend fun msgSync(msgId: String): PangguaiResult<String>
+
+    /**
+     * `/pay/unify/pay`（官方 walletPay）：`{orderNo, payType}`，余额支付（官方枚举 2）当场扣款；
+     * `payType` 必须用官方 `PayTypeEnum` 码（2=余额、32=微信、13=支付宝），不是悠洗的 payWay。
+     */
+    suspend fun payUnified(orderNo: String, payType: Int): PangguaiResult<PangguaiOrder>
+
+    /** `/machine/device_is_start`：余额支付后轮询确认设备是否已启动。 */
+    suspend fun deviceIsStart(orderNo: String): PangguaiResult<Boolean>
 }
 
 /**
@@ -93,10 +102,11 @@ internal interface PangguaiAuthApi {
 }
 
 /**
- * 胖乖生活（com.qiekj.user）只读接口客户端。
+ * 胖乖生活（com.qiekj.user）接口客户端。
  *
- * 只实现登录与设备查询所需的接口；不包含解锁、下单、支付或设备控制。
- * 普通请求签名与原 App 的 HeadInterceptor 一致，所有会改变设备/订单状态的接口均未接入。
+ * 覆盖登录、设备只读查询、解锁/下单、余额支付（`/pay/unify/pay`）与设备启动确认；
+ * 微信/支付宝通道的第三方支付参数（prePay）仍未接入，那两条路仍需在官方小程序里完成。
+ * 普通请求签名与原 App 的 HeadInterceptor 一致，会改变设备/订单状态的接口只在确认后调用。
  */
 class PangguaiClient(
     private val baseUrl: String = BASE_URL,
@@ -282,6 +292,36 @@ class PangguaiClient(
                 .filter { it.isNotBlank() }
                 .joinToString(" · ")
                 .ifBlank { "已受理" }
+        }
+
+    /**
+     * `/pay/unify/pay`（官方 walletPay）：余额支付当场扣款，`payType` 用官方 `PayTypeEnum` 码。
+     * 该路径不在 [RISK_PATHS] 里（原 App 只对解锁/下单三个路径加 orderRiskSign）。
+     * `code=0` 即受理成功；data 为空或形状不认识时按已受理处理，不把支付误报成失败。
+     */
+    override suspend fun payUnified(orderNo: String, payType: Int): PangguaiResult<PangguaiOrder> =
+        callAsync(
+            path = PAY_UNIFIED_PATH,
+            fields = listOf("orderNo" to orderNo, "payType" to payType.toString()),
+        ) { data -> parsePayOrder(data, orderNo) }
+
+    /**
+     * `/machine/device_is_start`：余额扣款后确认设备是否真的启动。
+     * data 可能是 boolean、`{isStart:…}` 对象或纯文本，识别不了按未启动处理，由轮询节奏兜底。
+     */
+    override suspend fun deviceIsStart(orderNo: String): PangguaiResult<Boolean> =
+        callAsync(DEVICE_IS_START_PATH, listOf("orderNo" to orderNo)) { data ->
+            when (data) {
+                is Boolean -> data
+                is JSONObject -> when {
+                    data.has("isStart") -> data.optBoolean("isStart", false)
+                    data.has("is_start") -> data.optBoolean("is_start", false)
+                    data.has("start") -> data.optBoolean("start", false)
+                    else -> data.text("status").equals("start", ignoreCase = true) || data.text("status") == "1"
+                }
+                is String -> data.trim().equals("true", ignoreCase = true) || data.trim() == "1"
+                else -> false
+            }
         }
 
     // ---------------- 签名与传输 ----------------
@@ -566,6 +606,8 @@ class PangguaiClient(
         internal const val SHOWER_UNLOCK_PATH = "/goods/shower/unlock"
         internal const val ORDER_PREVIEW_PATH = "/trade/preview/v4"
         internal const val ORDER_CREATE_PATH = "/trade/create"
+        internal const val PAY_UNIFIED_PATH = "/pay/unify/pay"
+        internal const val DEVICE_IS_START_PATH = "/machine/device_is_start"
 
         internal fun defaultHttp(): OkHttpClient = HttpClients.builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -800,5 +842,32 @@ private fun parseCreateOrder(data: Any?): PangguaiOrder? {
         discountPrice = firstText(obj, "discountPrice"),
         startCmd = false,
         rawType = firstText(obj, "tradeType"),
+    )
+}
+
+/**
+ * `/pay/unify/pay`：官方 `Pay{orderId, orderNo}`；`code=0` 即受理成功。
+ * data 缺失/形状不对时按已受理处理（回填下单时的单号），不能把已扣款的支付误报成失败。
+ */
+private fun parsePayOrder(data: Any?, fallbackOrderNo: String): PangguaiOrder {
+    val obj = data as? JSONObject ?: return PangguaiOrder(
+        orderNo = fallbackOrderNo,
+        orderId = "",
+        msgId = "",
+        price = "",
+        originPrice = "",
+        discountPrice = "",
+        startCmd = false,
+        rawType = "pay",
+    )
+    return PangguaiOrder(
+        orderNo = firstText(obj, "orderNo", "orderNumber").ifBlank { fallbackOrderNo },
+        orderId = firstText(obj, "orderId", "id"),
+        msgId = "",
+        price = firstText(obj, "price", "realPrice", "amount"),
+        originPrice = "",
+        discountPrice = "",
+        startCmd = false,
+        rawType = "pay",
     )
 }

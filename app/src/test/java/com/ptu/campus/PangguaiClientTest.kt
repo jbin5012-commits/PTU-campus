@@ -6,6 +6,7 @@ import com.ptu.campus.ui.isValidPhone
 import com.ptu.campus.ui.maskPhone
 import com.ptu.campus.ui.normalizePhone
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -89,7 +90,7 @@ class PangguaiClientTest {
     fun goodsDetails_parses_fields_and_device_notice() {
         server.enqueue(
             ok(
-                """{"goodsId":"g-1","name":" 东苑饮水机 ","categoryCode":"water","brandName":"美的","orgName":"校园运营","shopId":"9","machineId":"M-9","payTypes":[1,"2","x"],"isBluetooth":1,"isReserve":1,"remainTime":42,"deviceErrorCode":"0","deviceErrorMsg":"","announcementContent":" <p>请自带水杯</p> ","serviceTelephone":"400-000-0000"}""",
+                """{"goodsId":"g-1","name":" 东苑饮水机 ","categoryCode":"water","brandName":"美的","orgName":"校园运营","shopId":"9","machineId":"M-9","payTypes":[2,"32","x"],"isBluetooth":1,"isReserve":1,"remainTime":42,"deviceErrorCode":"0","deviceErrorMsg":"","announcementContent":" <p>请自带水杯</p> ","serviceTelephone":"400-000-0000"}""",
             ),
         )
         val result = client().goodsDetails("g-1")
@@ -100,7 +101,7 @@ class PangguaiClientTest {
         assertEquals("校园运营", goods.orgName)
         assertEquals("9", goods.shopId)
         assertEquals("M-9", goods.machineId)
-        assertEquals(listOf(1, 2), goods.payTypes)
+        assertEquals(listOf(2, 32), goods.payTypes)
         assertEquals(1, goods.isBluetooth)
         assertEquals(1, goods.isReserve)
         assertEquals(42, goods.remainTime)
@@ -306,6 +307,64 @@ class PangguaiClientTest {
         val failure = offline as? PangguaiResult.Err ?: error("offline call must fail")
         assertTrue(failure.message.startsWith("网络请求失败"))
         assertFalse(failure.unauthorized)
+    }
+
+    @Test
+    fun payUnified_postsOrderNoAndOfficialPayType_and_parses_pay_receipt() = runBlocking {
+        // 官方 walletPay：payType 是 PayTypeEnum 码（2=余额），不是悠洗的 payWay。
+        server.enqueue(ok("""{"orderId":"pay-1","orderNo":"T20261222001"}"""))
+        val result = client().payUnified("T20261222001", 2)
+        val pay = (result as? PangguaiResult.Ok)?.value ?: error("payUnified should succeed")
+        assertEquals("T20261222001", pay.orderNo)
+        assertEquals("pay-1", pay.orderId)
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/pay/unify/pay", request.path)
+        assertEquals("orderNo=T20261222001&payType=2&token=tok_123", request.body.readUtf8())
+        assertEquals("tok_123", request.getHeader("Authorization"))
+    }
+
+    @Test
+    fun payUnified_withoutData_isStillAccepted_as_paid() = runBlocking {
+        // code=0 且 data 为空：服务端已受理扣款，不能把形状异常误报成支付失败。
+        server.enqueue(ok("null"))
+        val result = client().payUnified("T20261222001", 2)
+        assertEquals("/pay/unify/pay", server.takeRequest().path)
+        val pay = (result as? PangguaiResult.Ok)?.value ?: error("payUnified should succeed")
+        assertEquals("T20261222001", pay.orderNo)
+    }
+
+    @Test
+    fun payUnified_businessFailure_isErr_withServerMessage() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"code":1004,"msg":"余额不足","data":null}"""))
+        val result = client().payUnified("T20261222001", 2)
+        val failure = result as? PangguaiResult.Err ?: error("余额不足必须是 Err")
+        assertEquals("余额不足", failure.message)
+        assertFalse(failure.unauthorized)
+        assertEquals("/pay/unify/pay", server.takeRequest().path)
+    }
+
+    @Test
+    fun deviceIsStart_acceptsBooleanObjectAndTextShapes_andPostsOrderNo() = runBlocking {
+        server.enqueue(ok("true"))
+        assertEquals(true, (client().deviceIsStart("T20261222001") as? PangguaiResult.Ok)?.value)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/machine/device_is_start", request.path)
+        assertEquals("orderNo=T20261222001&token=tok_123", request.body.readUtf8())
+
+        server.enqueue(ok("""{"isStart":true}"""))
+        assertEquals(true, (client().deviceIsStart("T20261222001") as? PangguaiResult.Ok)?.value)
+        assertEquals("/machine/device_is_start", server.takeRequest().path)
+
+        server.enqueue(ok("""{"isStart":false}"""))
+        assertEquals(false, (client().deviceIsStart("T20261222001") as? PangguaiResult.Ok)?.value)
+        assertEquals("/machine/device_is_start", server.takeRequest().path)
+
+        server.enqueue(ok("false"))
+        assertEquals(false, (client().deviceIsStart("T20261222001") as? PangguaiResult.Ok)?.value)
+        assertEquals("/machine/device_is_start", server.takeRequest().path)
     }
 
     @Test

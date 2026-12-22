@@ -13,15 +13,29 @@ package com.ptu.campus.net
  * | 段 | 含义 | 观察 |
  * |---|---|---|
  * | 1 | 秒级时间戳 | 与抓包时间同秒，说明每次请求现算（时间窗校验） |
- * | 2 | 16 位随机串 | **同一次页面会话内固定**，跨会话变化 |
- * | 3 | 32 位 hex | 每次请求变化，同一秒内两个不同请求也不同 → 签名 |
- * | 4 | 32 位 hex | **大约 6 小时变化一次**，跨所有会话相同 → 服务端下发的会话盐 / 设备指纹 |
+ * | 2 | 16 位随机串 | 每次请求随机生成（`[0-9A-Za-z]`） |
+ * | 3 | 32 位 hex | 每次请求变化 → `md5(secret + url + ts + random)` |
+ * | 4 | 32 位字符串 | 登录后服务端发的 **token**（`lgInfo.token`），也就是原注释猜的「盐」 |
  *
- * 第 3 段的算法没在前端 JS 里直接找到（打包后的 webpack chunk 里做了字符串混淆），
- * 所以本应用**不伪造签名**：
- *  - 拿到了真实的 Authorization（WebView 拦截到的请求头 / 用户粘贴）就原样复用；
- *  - 时间戳超出时间窗时，[SecondClassClient] 不会去改签名，而是用它重新拉一次；
- *    被服务端拒绝时界面提示「重新登录」，不做无限重试。
+ * 2026-12-22 从官方 H5（`wx.cezone.cn` 的 `app.js`）还原出签名算法（原函数被 jsjiami 混淆）：
+ *
+ * ```
+ * secret = "rndAgtFzYJpyKlRY"
+ * ts     = Math.floor(Date.now() / 1000)
+ * random = 16 位随机串（取 [0-9A-Za-z]）
+ * md5    = md5(secret + fullUrlWithoutQuery + ts + random)
+ * Authorization = base64(ts + ":" + random + ":" + md5 + ":" + token)
+ * ```
+ *
+ * H5 的 axios 请求拦截器每次请求都会现算。实测：按此算法对 `GET /basic/school/no?no=ptu`
+ * 签名得到 200，把签名段换成 32 个 0 则立刻 401 —— 说明服务端确实校验这段 md5。
+ * 因此现在 [SecondClassClient] 每个请求都调用 [signUrl] 生成新的头，
+ * 不再复用抓到的旧头（旧时间戳早已过期）。
+ *
+ * 前三段可以自己算，第四段 token 只能来自登录。第二课堂官方 H5 的 OAuth 只认可真实微信
+ * 客户端（open.weixin 的页面在普通 WebView 中即使伪装 UA 也停在空白/「请在微信客户端打开」），
+ * 所以登录改走官方 H5「我是学生」同一个接口 `/basic/user/student/bind`：
+ * 学号 + 身份证后六位换 token（见 [SecondClassLoginClient]）。
  */
 object SecondClassAuth {
 
@@ -88,6 +102,46 @@ object SecondClassAuth {
 
     /** 取当前秒级时间戳字符串。 */
     fun nowStamp(now: Long = System.currentTimeMillis()): String = (now / 1000L).toString()
+
+    /** 官方 H5 打包后仍留在内存里的签名密钥（`function u(){return{TSmnj:"…"}.TSmnj}`）。 */
+    private const val SECRET = "rndAgtFzYJpyKlRY"
+
+    private const val ALPHANUM = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+    /**
+     * 生成一次请求的 `Authorization`。
+     *
+     * 与官方 H5 的 `i(t,n)` 完全一致：`t` 是带协议的完整 URL（不含 `?` 与 `#`），
+     * `n` 是登录拿到的 token（登录接口本身传空串）。
+     */
+    fun signUrl(
+        url: String,
+        token: String,
+        nowMs: Long = System.currentTimeMillis(),
+        random: String = randomKey(),
+    ): String {
+        val ts = (nowMs / 1000L).toString()
+        val target = url.substringBefore('?').substringBefore('#')
+        val signature = md5Hex(SECRET + target + ts + random)
+        val plain = "$ts:$random:$signature:$token"
+        return java.util.Base64.getEncoder().encodeToString(plain.toByteArray(Charsets.UTF_8))
+    }
+
+    /** 16 位 `[0-9A-Za-z]` 随机串，与 H5 的 `o()` 同字母表、同长度。 */
+    fun randomKey(): String {
+        val rnd = java.security.SecureRandom()
+        val sb = StringBuilder(16)
+        repeat(16) { sb.append(ALPHANUM[rnd.nextInt(ALPHANUM.length)]) }
+        return sb.toString()
+    }
+
+    /** 小写 32 位 MD5 hex（纯 JVM，不依赖 `android.util`）。 */
+    fun md5Hex(text: String): String {
+        val digest = java.security.MessageDigest.getInstance("MD5").digest(text.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) sb.append(String.format("%02x", b.toInt() and 0xff))
+        return sb.toString()
+    }
 
     // ---------------- 持久化（纯函数，供单测） ----------------
 

@@ -57,7 +57,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,10 +73,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -91,6 +87,7 @@ import com.ptu.campus.ui.EmptyState
 import com.ptu.campus.ui.GlassDivider
 import com.ptu.campus.ui.InfoRow
 import com.ptu.campus.ui.PageHeader
+import com.ptu.campus.ui.PeriodTimesDialog
 import com.ptu.campus.ui.PillChip
 import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuStatusBadge
@@ -1346,171 +1343,6 @@ private fun CourseEditorDialog(
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = t.spacing.touch)) {
                 Text("取消", color = p.textDim)
-            }
-        },
-    )
-}
-
-/**
- * 节次时间自定义：每节起止时间可编辑。
- * 改某一节的「开始」-> 该节时长不变、后面各节整体顺延同样分钟数；
- * 改某一节的「结束」-> 只改这一节时长、后面各节同样顺延。
- */
-@Composable
-private fun PeriodTimesDialog(
-    initial: List<String>,
-    onDismiss: () -> Unit,
-    onSave: (List<String>) -> Unit,
-) {
-    val p = PtuTheme.palette
-    val t = PtuTheme.tokens
-    val seed = remember(initial) {
-        val parsed = initial.mapNotNull { TimeUtils.decodePeriod(it) }
-        (if (parsed.isEmpty()) TimeUtils.PERIOD_TIMES else parsed).toMutableList()
-    }
-    val rows = remember(initial) { mutableStateListOf<Pair<String, String>>().apply { addAll(seed) } }
-    val drafts = remember(initial) {
-        mutableStateListOf<String>().apply { seed.forEach { (s, e) -> add(s); add(e) } }
-    }
-    val err = remember { mutableStateOf("") }
-
-    fun commit(index: Int, isStart: Boolean, raw: String) {
-        val slot = index * 2 + if (isStart) 0 else 1
-        drafts[slot] = raw.filter { it.isDigit() || it == ':' }.take(5)
-        err.value = ""
-        val parsed = TimeUtils.minutesOf(drafts[slot]) ?: return
-        val (cs, ce) = rows[index]
-        val startMin = TimeUtils.minutesOf(cs) ?: return
-        val endMin = TimeUtils.minutesOf(ce) ?: return
-        if (isStart) {
-            if (parsed >= endMin) { err.value = "第${index + 1}节的开始时间必须早于结束时间"; return }
-            val duration = endMin - startMin
-            rows[index] = TimeUtils.formatHm(parsed) to TimeUtils.formatHm(parsed + duration)
-        } else {
-            if (parsed <= startMin) { err.value = "第${index + 1}节的结束时间必须晚于开始时间"; return }
-            rows[index] = cs to TimeUtils.formatHm(parsed)
-        }
-        val delta = parsed - (if (isStart) startMin else endMin)
-        if (delta != 0) {
-            for (j in index + 1 until rows.size) {
-                val (rs, re) = rows[j]
-                rows[j] = TimeUtils.shiftHm(rs, delta) to TimeUtils.shiftHm(re, delta)
-                drafts[j * 2] = rows[j].first
-                drafts[j * 2 + 1] = rows[j].second
-            }
-        }
-        drafts[slot] = if (isStart) rows[index].first else rows[index].second
-        if (isStart) drafts[index * 2 + 1] = rows[index].second
-    }
-
-    fun resetToDefault() {
-        rows.clear(); rows.addAll(TimeUtils.PERIOD_TIMES)
-        drafts.clear(); TimeUtils.PERIOD_TIMES.forEach { (s, e) -> drafts.add(s); drafts.add(e) }
-        err.value = ""
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = p.surface,
-        shape = RoundedCornerShape(t.radii.sheet),
-        title = { Text("节次时间", fontSize = t.type.section, fontWeight = FontWeight.Bold, color = p.text) },
-        text = {
-            Column {
-                Text(
-                    "修改开始时间时本节时长不变、后续各节自动顺延；修改结束时间则调整本节时长并顺延后续。",
-                    fontSize = t.type.caption,
-                    color = p.textDim,
-                    lineHeight = 17.sp,
-                )
-                Spacer(Modifier.height(t.spacing.sm))
-                Column(
-                    modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(t.spacing.sm),
-                ) {
-                    rows.forEachIndexed { i, row ->
-                        val len = ((TimeUtils.minutesOf(row.second) ?: 0) - (TimeUtils.minutesOf(row.first) ?: 0)).coerceAtLeast(0)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(t.radii.small))
-                                .background(p.surfaceAlt)
-                                .padding(horizontal = t.spacing.sm, vertical = t.spacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(t.spacing.xs),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text("第 ${i + 1} 节", fontSize = t.type.caption, fontWeight = FontWeight.SemiBold, color = p.text)
-                                Text("${len} 分钟", fontSize = t.type.eyebrow, color = p.textDim)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(t.spacing.xs),
-                            ) {
-                                OutlinedTextField(
-                                    value = drafts.getOrElse(i * 2) { "" },
-                                    onValueChange = { commit(i, true, it) },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        fontSize = 13.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = p.text,
-                                        textAlign = TextAlign.Center,
-                                    ),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text("–", fontSize = 14.sp, color = p.textDim)
-                                OutlinedTextField(
-                                    value = drafts.getOrElse(i * 2 + 1) { "" },
-                                    onValueChange = { commit(i, false, it) },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        fontSize = 13.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = p.text,
-                                        textAlign = TextAlign.Center,
-                                    ),
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
-                }
-                if (err.value.isNotEmpty()) {
-                    Spacer(Modifier.height(t.spacing.xs))
-                    Text(err.value, fontSize = t.type.caption, color = p.danger)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                modifier = Modifier.heightIn(min = t.spacing.touch),
-                onClick = {
-                    val bad = rows.firstOrNull {
-                        val s = TimeUtils.minutesOf(it.first); val e = TimeUtils.minutesOf(it.second)
-                        s == null || e == null || s >= e
-                    }
-                    if (bad != null) {
-                        err.value = "还有节次时间格式不正确，请检查后再保存"
-                    } else {
-                        onSave(rows.map { (s, e) -> TimeUtils.encodePeriod(s, e) })
-                    }
-                },
-            ) {
-                Text("保存", color = p.accent, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = { resetToDefault() }, modifier = Modifier.heightIn(min = t.spacing.touch)) {
-                    Text("恢复默认", color = p.textDim)
-                }
-                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = t.spacing.touch)) {
-                    Text("取消", color = p.textDim)
-                }
             }
         },
     )

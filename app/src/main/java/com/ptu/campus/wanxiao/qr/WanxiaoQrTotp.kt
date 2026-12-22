@@ -10,8 +10,9 @@ import javax.crypto.spec.SecretKeySpec
  * 完美校园官方 App 动态码原语的 Kotlin 重建（libCapecHceCore.so 的 SHA-1 分支）。
  *
  * 输入必须由调用方提供：16 字节 dKey、16 字节 eKey、至少 4 字节 snr、毫秒时间戳和窗口分钟数。
- * 返回的 cToken 是原生桥接函数的 26 位返回值。是否把 cQr/cToken 原样当二维码内容，以及
- * 服务端是否接受本机生成的码，属于尚未验证的业务层问题。
+ * 返回的 cToken 是原生桥接函数的 26 位返回值。2026-12-22 反编译定论：官方 App 的二维码内容
+ * 就是 26 位 cToken（VirtualCardFragment.showOffCode 直接 QRCode().gen(key)，Activity 侧字段名 key26），
+ * 自研界面与官方一致使用 cToken 作为二维码载荷；服务端是否接受本机生成的码仍属待验证问题。
  *
  * 实现只进行本地计算，不联网、不读取应用数据、不持久化密钥，也不写日志。
  */

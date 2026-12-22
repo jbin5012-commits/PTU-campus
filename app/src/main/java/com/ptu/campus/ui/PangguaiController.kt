@@ -82,7 +82,7 @@ data class PangguaiOrderUi(
     val skusStatus: PangguaiLoadStatus = PangguaiLoadStatus.IDLE,
     val skusError: String = "",
     val skuId: String = "",
-    /** 1 = 余额，12 = 微信。 */
+    /** 官方 `PayTypeEnum`：2 = 余额（WALLET），32 = 微信（WECHAT）；不是悠洗的 payWay。 */
     val payType: Int = PAY_TYPE_BALANCE,
     val lat: String = "",
     val lng: String = "",
@@ -101,8 +101,11 @@ data class PangguaiOrderUi(
     val done: Boolean get() = order != null && order.number.isNotBlank()
 
     companion object {
-        const val PAY_TYPE_BALANCE = 1
-        const val PAY_TYPE_WECHAT = 12
+        /** 官方 `PayTypeEnum.WALLET`：余额支付，`/pay/unify/pay` 与 unlock 都用这个码。 */
+        const val PAY_TYPE_BALANCE = 2
+
+        /** 官方 `PayTypeEnum.WECHAT`：微信支付（本应用仍引导到官方小程序完成付款）。 */
+        const val PAY_TYPE_WECHAT = 32
     }
 
 }
@@ -273,6 +276,21 @@ class PangguaiController(
             when (result) {
                 is PangguaiResult.Ok -> {
                     val created = result.value
+                    // 洗烘 + 余额：当场走 /pay/unify/pay 扣款（官方 walletPay）。
+                    // 微信仍是小程序 JSAPI，参数拿不到，只能生成订单后去官方小程序付款。
+                    if (!unlock && payType == PangguaiOrderUi.PAY_TYPE_BALANCE && created.number.isNotBlank()) {
+                        ui = ui.copy(
+                            order = ui.order.copy(
+                                order = created,
+                                busy = true,
+                                busyLabel = "正在用余额支付…",
+                                error = "",
+                                message = "订单已创建，单号 ${created.number}，正在用余额支付…",
+                            ),
+                        )
+                        payBalanceOrder(created.number)
+                        return@launch
+                    }
                     ui = ui.copy(
                         order = ui.order.copy(
                             busy = false,
@@ -423,6 +441,87 @@ class PangguaiController(
                     if (state.value.contains("成功") || state.value.contains("完成")) return@launch
                 }
             }
+        }
+    }
+
+    /**
+     * 洗烘余额支付：`/pay/unify/pay`（官方 walletPay，payType=2）当场扣款，
+     * 成功后轮询 `/machine/device_is_start` 确认设备启动。
+     * 支付失败时订单仍保留，提示改用微信支付（去小程序）或稍后重试。
+     */
+    private fun payBalanceOrder(orderNo: String) {
+        val epoch = accountEpoch
+        val token = orderToken
+        scope.launch {
+            val result = runWrite { client.payUnified(orderNo, PangguaiOrderUi.PAY_TYPE_BALANCE) }
+            if (epoch != accountEpoch || token != orderToken) return@launch
+            when (result) {
+                is PangguaiResult.Ok -> {
+                    ui = ui.copy(
+                        order = ui.order.copy(
+                            busy = false,
+                            busyLabel = "",
+                            message = "余额支付已提交（单号 $orderNo），正在确认设备启动…",
+                        ),
+                    )
+                    pollDeviceStart(orderNo)
+                    query.retryDetails()
+                }
+
+                is PangguaiResult.Err -> {
+                    if (result.unauthorized) {
+                        expireSession()
+                    } else {
+                        ui = ui.copy(
+                            order = ui.order.copy(
+                                busy = false,
+                                busyLabel = "",
+                                error = "余额支付失败：${result.message}。订单已保留（单号 $orderNo），可改选微信支付去小程序付款，或稍后重试。",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 余额扣款后确认设备启动：`/machine/device_is_start`，最多 10 次、首次 0.8 秒后每隔 2 秒；
+     * 超时提示已扣款但未确认启动，由用户刷新设备状态或联系客服，不做任何自动补款。
+     */
+    private fun pollDeviceStart(orderNo: String) {
+        val epoch = accountEpoch
+        val token = orderToken
+        scope.launch {
+            repeat(10) { attempt ->
+                delay(if (attempt == 0) 800L else 2_000L)
+                if (epoch != accountEpoch || token != orderToken) return@launch
+                val state = runWrite { client.deviceIsStart(orderNo) }
+                if (epoch != accountEpoch || token != orderToken) return@launch
+                when (state) {
+                    is PangguaiResult.Ok -> if (state.value) {
+                        ui = ui.copy(
+                            order = ui.order.copy(
+                                message = "设备已启动（单号 $orderNo），开始使用。",
+                                lastMsg = "已确认启动",
+                            ),
+                        )
+                        query.retryDetails()
+                        return@launch
+                    }
+
+                    is PangguaiResult.Err -> if (state.unauthorized) {
+                        expireSession()
+                        return@launch
+                    }
+                }
+            }
+            if (epoch != accountEpoch || token != orderToken) return@launch
+            ui = ui.copy(
+                order = ui.order.copy(
+                    message = "余额已扣款，但约 20 秒内未确认设备启动（单号 $orderNo）。请稍后点「刷新设备状态」；若设备仍未启动，请联系客服处理。",
+                ),
+            )
         }
     }
 

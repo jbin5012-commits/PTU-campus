@@ -179,7 +179,7 @@ class PangguaiDeviceQueryTest {
     private fun goods(id: String) = PangguaiGoods(
         goodsId = id, name = "设备 $id", categoryCode = "water", brandName = "美的",
         orgName = "校园运营", shopId = "shop-1", machineId = "M-1", goodsType = "1",
-        payTypes = listOf(1), isBluetooth = 0, isReserve = 1, remainTime = 30,
+        payTypes = listOf(2), isBluetooth = 0, isReserve = 1, remainTime = 30,
         deviceErrorCode = "0", deviceErrorMsg = "", announcementContent = "",
         serviceTelephone = "400-000-0000",
     )

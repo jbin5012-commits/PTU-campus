@@ -824,55 +824,47 @@ class YouxiController(
             ),
         )
         scope.launch {
-            // 官方微信 H5 支付通道是 JSAPI（payWay = 2）。不请求别的支付通道，
-            // JSAPI 参数必须在微信内使用，缺少 APP 商户号时转到官方订单列表。
+            // payWay 2 = 公众号 / MWEB 通道：本应用没有 APP 商户号，只取这一档参数，
+            // 由微信的 WAP 收银台（weixin://wap/pay）完成付款；结果仍以 /washer/order/state 为准。
             val result = callAsync { client.payOrder(number, YouxiClient.WECHAT_PAY_WAY) }
             if (epoch != accountEpoch || token != orderToken) return@launch
             when (result) {
                 is YouxiResult.Ok -> {
                     val pay = result.value
-                    val problem = pay.validationError()
-                    if (pay.hasJsapiPayParams) {
+                    // 1.9.1：只有完整 APP 支付参数才进 OpenSDK 的 `PayReq`；
+                    // 其余（公众号 / MWEB 下单结果、缺 partnerId）统一走微信 WAP 通道
+                    // `weixin://wap/pay`，由微信自己判定签名，不再把公众号参数塞进 `PayReq`
+                    // ——那正是 1.9.0 之前「签名错误」的来源。
+                    ui = ui.copy(order = ui.order.copy(message = "正在打开微信收银台…"))
+                    val launchError = YouxiWechatPayLauncher.send(app, pay)
+                    if (epoch != accountEpoch || token != orderToken) return@launch
+                    if (launchError != null) {
+                        // 微信收银台拉不起来时才退回「复制订单号 + 去微信悠洗付款」。
                         payingOrderNumber = ""
-                        val wechatInstalled = YouxiWechatPayLauncher.isWechatInstalled(app)
-                        val opened = wechatInstalled && YouxiWechatPayLauncher.openOfficialOrderList(app, number)
+                        val opened = YouxiWechatPayLauncher.isWechatInstalled(app) &&
+                            YouxiWechatPayLauncher.payInWechatBrowser(app, number)
                         ui = ui.copy(
                             order = ui.order.copy(
                                 paying = false,
-                                message = when {
-                                    opened -> "已打开微信悠洗收银台，订单号已复制。在微信内完成付款后返回本页刷新支付状态。"
-                                    !wechatInstalled -> "本机未安装微信，无法调起微信支付。可以改用「余额支付」，或安装微信后重试。"
-                                    else -> "微信收银台未能自动打开。订单号已复制，请手动打开微信悠洗完成付款，再回到本页刷新支付状态。"
-                                },
-                                actionError = "",
+                                message = if (opened) "订单号已复制，并已打开悠洗官方收银台。在收银台登录后可用支付宝付款，或打开微信进入悠洗的订单列表付款；完成后回到本页点「刷新支付状态」。" else "",
+                                actionError = if (opened) "" else launchError,
                             ),
                         )
-                    } else if (problem != null) {
-                        payingOrderNumber = ""
-                        ui = ui.copy(order = ui.order.copy(paying = false, message = "", actionError = problem))
                     } else {
-                        ui = ui.copy(order = ui.order.copy(message = "正在打开微信收银台…"))
-                        val launchError = YouxiWechatPayLauncher.send(app, pay)
-                        if (epoch != accountEpoch || token != orderToken) return@launch
-                        if (launchError != null) {
-                            payingOrderNumber = ""
-                            ui = ui.copy(order = ui.order.copy(paying = false, message = "", actionError = launchError))
-                        } else {
-                            // 兜底：微信没有回调（进程被回收、回调页未收到）时不能一直锁在「等待支付」。
-                            scope.launch {
-                                delay(PAY_CALLBACK_TIMEOUT_MS)
-                                if (epoch == accountEpoch && token == orderToken &&
-                                    payingOrderNumber == number && ui.order.paying
-                                ) {
-                                    payingOrderNumber = ""
-                                    ui = ui.copy(
-                                        order = ui.order.copy(
-                                            paying = false,
-                                            message = "",
-                                            actionError = "没有收到微信支付结果。如果已经付过款，请点「刷新支付状态」确认；否则可以重新点「微信支付」",
-                                        ),
-                                    )
-                                }
+                        // 兜底：微信没有回调（进程被回收、回调页未收到）时不能一直锁在「等待支付」。
+                        scope.launch {
+                            delay(PAY_CALLBACK_TIMEOUT_MS)
+                            if (epoch == accountEpoch && token == orderToken &&
+                                payingOrderNumber == number && ui.order.paying
+                            ) {
+                                payingOrderNumber = ""
+                                ui = ui.copy(
+                                    order = ui.order.copy(
+                                        paying = false,
+                                        message = "",
+                                        actionError = "没有收到微信支付结果。如果已经付过款，请点「刷新支付状态」确认；否则可以重新点「微信支付」",
+                                    ),
+                                )
                             }
                         }
                     }

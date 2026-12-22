@@ -1670,7 +1670,11 @@ private fun PangguaiOrderPanelCard(ui: PangguaiUiState, controller: PangguaiCont
                 if (order.confirming) {
                     Spacer(Modifier.height(t.spacing.sm))
                     InlineNotice(
-                        text = "确认提交？" + if (unlock) "解锁会立即开始计费（${if (order.payType == PangguaiOrderUi.PAY_TYPE_BALANCE) "余额" else "微信"}支付）。" else "将生成待支付订单，付款后才开始使用。",
+                        text = "确认提交？" + when {
+                            unlock -> "解锁会立即开始计费（${if (order.payType == PangguaiOrderUi.PAY_TYPE_BALANCE) "余额" else "微信"}支付）。"
+                            order.payType == PangguaiOrderUi.PAY_TYPE_BALANCE -> "将用余额当场扣款，扣款成功后设备启动。"
+                            else -> "将生成待支付订单，付款后才开始使用。"
+                        },
                         tint = p.danger,
                         background = p.dangerSoft,
                         icon = Icons.Outlined.ErrorOutline,
