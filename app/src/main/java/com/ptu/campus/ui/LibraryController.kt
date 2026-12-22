@@ -17,11 +17,13 @@ import com.ptu.campus.net.LibRoom
 import com.ptu.campus.net.LibRule
 import com.ptu.campus.net.LibRules
 import com.ptu.campus.net.LibSession
+import com.ptu.campus.net.LibSessionDecision
 import com.ptu.campus.net.LibSlotPlanner
 import com.ptu.campus.net.LibSpace
 import com.ptu.campus.net.LibtopClient
 import com.ptu.campus.net.LibtopClock
 import com.ptu.campus.net.LibtopResult
+import com.ptu.campus.net.LibtopSessionCodec
 import com.ptu.campus.net.LibUser
 import com.ptu.campus.net.OpacClient
 import java.time.LocalDate
@@ -99,11 +101,20 @@ class LibraryController(private val app: Application, private val scope: Corouti
     private var busyJob: Job? = null
     private var spacesJob: Job? = null
 
+    /** 正在续期的令牌：并发请求同时 401 时只续一次，避免重复换票把新令牌覆盖掉。 */
+    @Volatile
+    private var renewingFor: String = ""
+
+    /** 一次会话校验/续期正在进行（[refreshSession] 幂等用）。 */
+    @Volatile
+    private var verifying = false
+
     init {
-        // 启动时只恢复「是否有会话 + 用户名」，不自动打网络；首次进入页面时再校验。
-        val token = LibtopClient.token(app)
-        if (token.isNotBlank()) {
-            library = library.copy(loggedIn = true, user = LibUser(id = "", name = LibtopClient.savedUser(app)))
+        // 启动时恢复完整会话（token + 用户 id/身份 + 校验时间），不自动打网络；
+        // 首次进入页面时再按「距离上次校验多久」决定要不要真的问一次服务端。
+        val session = LibtopClient.restoreSession(app)
+        if (session != null && session.token.isNotBlank()) {
+            library = library.copy(loggedIn = true, user = session.user)
         }
     }
 
@@ -119,13 +130,27 @@ class LibraryController(private val app: Application, private val scope: Corouti
     /**
      * 登录页拿到 token 后调用：先换取用户信息并保存，再预取空间列表。
      * 返回空串表示成功；否则返回错误文案。
+     *
+     * [known] 是登录页已经拿到的那份会话（换票接口的完整返回）；带上它可以先把
+     * 用户 id/身份落盘再去校验，即使随后 `/auth/info` 抖动，本机也已经是可用的登录态。
      */
-    suspend fun adoptToken(rawToken: String): String {
+    suspend fun adoptToken(rawToken: String, known: LibSession? = null): String {
         val token = rawToken.trim()
         if (!token.startsWith("Bearer ") || token.length < 16) return "未获取到有效的图书馆登录凭证，请重试"
+        // 换票接口本身就是权威应答：先落盘，避免紧接着的校验失败把这枚新 token 扔掉。
+        if (known != null && known.token == token) LibtopClient.saveSession(app, known)
         val client = LibtopClient(token = token)
         return when (val r = withContext(Dispatchers.IO) { client.authInfo() }) {
-            is LibtopResult.Err -> r.message
+            is LibtopResult.Err -> {
+                // 换票刚成功、结构化身份也在：这次 401 多半是网关抖动，不能把刚登录的用户又踢出去。
+                if (r.unauthorized && known != null && known.token == token) {
+                    library = library.copy(loggedIn = true, user = known.user, spacesError = "", tab = 1)
+                    loadSpacesInternal()
+                    ""
+                } else {
+                    r.message
+                }
+            }
             is LibtopResult.Ok -> {
                 LibtopClient.saveSession(app, r.value)
                 library = library.copy(loggedIn = true, user = r.value.user, spacesError = "", tab = 1)
@@ -135,32 +160,113 @@ class LibraryController(private val app: Application, private val scope: Corouti
         }
     }
 
-    /** 进入页面时校验会话；未登录直接返回。 */
+    /**
+     * 进入页面时校验会话；未登录直接返回。
+     *
+     * 幂等且便宜：只有「超过 N 分钟没校验过」或「刚被判失效过一次」才真的打网络，
+     * 其余情况直接用本机会话渲染。之前每次进页面都无条件 `/auth/info`，
+     * 把一次网关抖动放大成一次强制重新登录。
+     */
     fun refreshSession() {
-        if (LibtopClient.token(app).isBlank()) {
-            library = library.copy(loggedIn = false, user = LibUser(id = ""))
+        val stored = LibtopClient.storedSession(app)
+        if (stored == null || !LibtopSessionCodec.looksUsable(stored.token)) {
+            // 密文损坏（读不出来）时**不清**：可能只是 Keystore 暂时不可用。
+            val unreadable = LibtopClient.loadStored(app) == LibtopSessionCodec.UNREADABLE
+            library = if (unreadable) {
+                library.copy(loggedIn = true, spacesError = "本机登录凭证暂时读取失败，请稍后重试")
+            } else {
+                library.copy(loggedIn = false, user = LibUser(id = ""))
+            }
             return
         }
-        library = library.copy(loggedIn = true)
+        library = library.copy(loggedIn = true, user = stored.toSession().user)
+        val nowMs = System.currentTimeMillis()
+        if (!LibtopSessionCodec.dueForVerify(stored, nowMs) && !LibtopSessionCodec.expiredByServer(stored, nowMs)) {
+            // 最近刚校验过：不再打网络，直接刷新列表（失败也不会清凭证）。
+            loadSpacesInternal()
+            loadReservesInternal(reset = true)
+            return
+        }
+        if (verifying) return
+        verifying = true
         scope.launch {
-            val client = LibtopClient.open(app) ?: run {
-                library = library.copy(loggedIn = false, user = LibUser(id = ""))
-                return@launch
-            }
-            when (val r = withContext(Dispatchers.IO) { client.authInfo() }) {
-                is LibtopResult.Err -> {
-                    if (r.unauthorized) expireSession()
-                    else library = library.copy(spacesError = r.message)
+            try {
+                val outcome = withContext(Dispatchers.IO) { verifyAndHeal(stored.token) }
+                when (outcome) {
+                    is LibtopResult.Ok -> {
+                        LibtopClient.markVerified(app, outcome.value)
+                        library = library.copy(loggedIn = true, user = outcome.value.user, spacesError = "")
+                        loadSpacesInternal()
+                        loadReservesInternal(reset = true)
+                    }
+                    is LibtopResult.Err -> {
+                        if (outcome.unauthorized) {
+                            // 续期也失败了：这一次不清凭证，只把界面切到登录卡片并保留令牌，
+                            // 让下一次进入页面（或换票成功）还能继续用。
+                            val decision = withContext(Dispatchers.IO) {
+                                LibtopClient.recordVerdict(app, LibtopSessionCodec.Verdict.UNAUTHORIZED)
+                            }
+                            if (decision is LibSessionDecision.Drop) {
+                                library = LibraryUiState(spacesError = "登录已过期，请重新登录")
+                            } else {
+                                library = library.copy(loggedIn = true, spacesError = "图书馆会话需要重新校验，请稍后重试或重新登录")
+                            }
+                        } else {
+                            // 网络失败：绝不退出登录，只把错误显示出来。
+                            library = library.copy(loggedIn = true, spacesError = outcome.message)
+                        }
+                    }
                 }
-                is LibtopResult.Ok -> {
-                    LibtopClient.saveSession(app, r.value)
-                    library = library.copy(loggedIn = true, user = r.value.user)
-                    loadSpacesInternal()
-                    loadReservesInternal(reset = true)
-                }
+            } finally {
+                verifying = false
             }
         }
     }
+
+    /**
+     * 校验一次令牌；401 时先尝试用网页 Cookie 无感续期，续期成功就当作有效。
+     *
+     * 图书馆的 Bearer 会滚动失效，但 CAS 网页会话（`CookieManager`）还在，
+     * 能从站点再拿回一个 ticket 就能换一段新 Bearer——用户完全感觉不到。
+     * Cookie 续期本身也要打网络，所以只在 401 之后才做，不增加正常路径的延迟。
+     */
+    private fun verifyAndHeal(token: String): LibtopResult<LibSession> {
+        val client = LibtopClient(token = token)
+        val r = client.authInfo()
+        if (!(r is LibtopResult.Err && r.unauthorized)) return r
+        val renewed = renewWithCookie(token) ?: return r
+        return LibtopResult.Ok(renewed)
+    }
+
+    /**
+     * 用 `CookieManager` 里的网页登录态换一段新令牌并落盘；拿不到返回 null。
+     *
+     * 只读 Cookie、不发账号密码：WebView / 原生登录成功一次后 CAS Cookie 会长期保留，
+     * 这正是「长期保活」能成立的前提。失败原因不做静默处理——调用方会给出中文提示。
+     */
+    private fun renewWithCookie(staleToken: String): LibSession? {
+        if (cookieHeader().isBlank()) return null
+        if (renewingFor == staleToken) return null
+        renewingFor = staleToken
+        return try {
+            val r = LibtopClient().renewWithCookie(cookieHeader())
+            val session = (r as? LibtopResult.Ok)?.value ?: return null
+            if (session.token.isBlank()) return null
+            LibtopClient.saveRenewed(app, session)
+            library = library.copy(loggedIn = true, user = session.user, spacesError = "")
+            session
+        } finally {
+            renewingFor = ""
+        }
+    }
+
+    /** 图书馆站点的网页 Cookie（CAS 会话）。读不到返回空串，调用方按「没有网页登录态」处理。 */
+    private fun cookieHeader(): String = runCatching {
+        android.webkit.CookieManager.getInstance()
+            .getCookie(LibtopClient.BASE)
+            .orEmpty()
+            .trim()
+    }.getOrDefault("")
 
     fun logout() {
         LibtopClient.clearSession(app)
@@ -168,9 +274,41 @@ class LibraryController(private val app: Application, private val scope: Corouti
         lastNotice = "已退出图书馆登录"
     }
 
+    /**
+     * 接口返回 401 时的统一出口：先记一次「失效判定」，只有连续两次明确 401 才清凭证。
+     *
+     * 以前任何一处 401 都直接 `clearSession()`，于是
+     *  - 冷启动时 `/auth/info` 偶发 401 → 凭证消失；
+     *  - 进「我的预约」时旧令牌 401 → 凭证消失；
+     *  - 提交/取消预约时网关抖动 → 凭证消失。
+     * 三种都是「用户什么都没做错，却要重新登录」。网络错误从不走这里。
+     *
+     * 顺带尝试一次 Cookie 续期：能续上就继续用，界面不闪。
+     */
     private fun expireSession() {
-        LibtopClient.clearSession(app)
-        library = LibraryUiState(spacesError = "登录已过期，请重新登录")
+        val token = LibtopClient.token(app)
+        scope.launch {
+            val healed = withContext(Dispatchers.IO) { renewWithCookie(token) }
+            if (healed != null) {
+                library = library.copy(loggedIn = true, user = healed.user, spacesError = "")
+                lastNotice = "图书馆登录已自动续期"
+                loadSpacesInternal()
+                loadReservesInternal(reset = true)
+                return@launch
+            }
+            val decision = withContext(Dispatchers.IO) {
+                LibtopClient.recordVerdict(app, LibtopSessionCodec.Verdict.UNAUTHORIZED)
+            }
+            when (decision) {
+                is LibSessionDecision.Drop -> {
+                    library = LibraryUiState(spacesError = "登录已过期，请重新登录")
+                }
+                is LibSessionDecision.Keep -> {
+                    // 只保留一次「可能是网络抖动」的判断：令牌留着，下次重试。
+                    library = library.copy(loggedIn = true, spacesError = "图书馆登录状态暂时无法确认，请稍后重试")
+                }
+            }
+        }
     }
 
     // ---------------- 空间 / 房间 ----------------

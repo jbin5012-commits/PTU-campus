@@ -2399,6 +2399,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var zyhHasSession by mutableStateOf(false)
         private set
 
+    /**
+     * 整页刷新计数。
+     *
+     * 登录页返回时不会重组 [com.ptu.campus.ui.screens.ZyhScreen]（它一直留在返回栈里），
+     * `LaunchedEffect(Unit)` 也就不会重跑，登录成功后页面停在「先登录志愿汇」；
+     * 这里让登录页主动把计数加一，页面据此重跑一次会话恢复。
+     */
+    var zyhEpoch by mutableIntStateOf(0)
+        private set
+
     /** 正在拉数据。 */
     var zyhBusy by mutableStateOf(false)
         private set
@@ -2419,6 +2429,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         zyhHasSession = zyhStore.hasSession()
         zyhMobile = zyhStore.mobile()
     }
+
+    /** 空快照常量：重复 `copy()` 不会产出新对象，比较时也不会每次新建 data class。 */
+    private val emptyZyh = com.ptu.campus.data.ZyhData()
+
+    /**
+     * 志愿汇登录态的唯一来源：凭据在不在。
+     *
+     * 之前页面用的是 `ZyhData.sessionValid` / `ZyhData.synced` 这组**同步结果**，
+     * 而它们只在一次成功的网络刷新里才会变成「已登录」；于是登录成功但同步慢、
+     * 同步失败、或重启后还没同步时，页面一律回到「未登录」
+     * （见 [com.ptu.campus.data.ZyhUiGate]）。
+     */
+    fun zyhLoggedIn(): Boolean =
+        com.ptu.campus.data.ZyhUiGate.loggedIn(zyhHasSession, data.zyh)
 
     /**
      * 志愿汇原生登录。
@@ -2447,7 +2471,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             zyhLoginBusy = false
             if (outcome.ok) {
+                // 登录成功就立刻把页面从「未登录」翻过来；不能等 syncZyh 的结果——
+                // 汇总接口慢或失败都会让页面一直停在登录卡上。
                 refreshZyhSessionFlag()
+                zyhEpoch += 1
                 note("志愿汇登录成功")
                 syncZyh(silent = true)
                 onResult(null)
@@ -2464,6 +2491,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val sync = zyhSync()
         val cached = data.zyh
         if (!sync.canSync()) {
+            // 没有凭据就是真没登录：清掉上一位用户的残留快照，免得页面按旧时长渲染。
+            if (cached != emptyZyh) set { d -> d.copy(zyh = emptyZyh) }
             if (!silent) note("还没有志愿汇会话：请先登录")
             return
         }
@@ -2489,12 +2518,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 进入页面时按需刷新：10 分钟内不重复打接口。 */
+    /**
+     * 进入页面时按需刷新：10 分钟内不重复打接口。
+     *
+     * `zyhEpoch` 一变（进入页面、登录成功）就会重跑，登录成功后页面不用退回上一级再点进来。
+     */
     fun syncZyhIfStale() {
         refreshZyhSessionFlag()
         if (!zyhHasSession) return
-        val fresh = System.currentTimeMillis() - data.zyh.updatedAt in 0L until 10 * 60_000L
-        if (data.zyh.synced && fresh) return
+        zyhEpoch += 1
+        if (!com.ptu.campus.data.ZyhUiGate.needsSync(zyhHasSession, data.zyh, System.currentTimeMillis())) return
         syncZyh(silent = data.zyh.synced)
     }
 
@@ -2535,7 +2568,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         zyhSync().signOut()
         zyhHasSession = false
         zyhMobile = ""
-        set { d -> d.copy(zyh = com.ptu.campus.data.ZyhData()) }
+        set { d -> d.copy(zyh = emptyZyh) }
         note("已退出志愿汇")
     }
 
@@ -2544,8 +2577,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *
      * 纯本机展示值：不写进志愿汇快照，也不影响任何同步。传空串清除覆盖，
      * 回到志愿汇接口返回的真实时长。
+     *
+     * 现在只在**没登录志愿汇**时才允许写：登录之后「我的」页必须显示接口回来的时长，
+     * 否则 1.9.3 留下的手填数字会把真实值盖住（用户看到的「时长还是登录前的」）。
      */
     fun setVolunteerHours(raw: String) {
+        if (zyhLoggedIn()) {
+            set { d -> d.copy(volunteerHours = "") }
+            note("已登录志愿汇：时长以志愿汇记录为准")
+            return
+        }
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed == ".") {
             set { d -> d.copy(volunteerHours = "") }
@@ -2563,10 +2604,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         note("志愿时长已更新为 ${v}h（仅本机显示）")
     }
 
-    /** 「我的」页展示用的志愿时长文本：有手动值用手动值，否则取志愿汇同步的真实值。 */
+    /** 「我的」页展示用的志愿时长文本：已登录志愿汇就只看真实值，未登录才用旧的手填值。 */
     fun volunteerHoursText(): String {
-        val manual = data.volunteerHours
-        if (manual.isNotBlank()) return manual
+        if (!zyhLoggedIn()) {
+            val manual = data.volunteerHours
+            if (manual.isNotBlank()) return manual
+        }
         val s = data.zyh.summary
         val v = s.total
         return if (v % 1.0 == 0.0) v.toLong().toString() else String.format("%.1f", v)

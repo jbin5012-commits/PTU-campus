@@ -136,6 +136,21 @@ import com.ptu.campus.ui.PtuTextField
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.SectionLabel
 import com.ptu.campus.ui.TopBar
+import com.ptu.campus.pangguai.PangguaiNearbyDevice
+import com.ptu.campus.pangguai.PangguaiNearbyOutcome
+import com.ptu.campus.pangguai.PangguaiNearbyRules
+import com.ptu.campus.pangguai.LocationGate
+import com.ptu.campus.pangguai.LocationSnapshot
+import com.ptu.campus.ui.PangguaiNearbyLoadStatus
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Refresh
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Looper
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import com.ptu.campus.wanxiao.capture.OfficialQrDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -177,6 +192,137 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit, showHeader: Boolean = t
     var renameTarget by remember { mutableStateOf<PangguaiFavorite?>(null) }
     var deleteTarget by remember { mutableStateOf<PangguaiFavorite?>(null) }
 
+    // ---------------- 附近设备：定位（1.8.3） ----------------
+
+    var locationGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var locationAskedBefore by rememberSaveable { mutableStateOf(false) }
+    // 权限框只由一个明确的用户动作（点「附近设备 · 刷新」）拉起，不在进页面时偷偷弹。
+    var pendingNearbyRefresh by remember { mutableStateOf(false) }
+    // 本次定位的结果/失败原因；控制器通过注入的回调读取，避免把 LocationManager 下沉到纯逻辑层。
+    var lastLocation by remember { mutableStateOf<LocationSnapshot?>(null) }
+    var lastLocationError by remember { mutableStateOf<PangguaiNearbyOutcome?>(null) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        locationAskedBefore = true
+        locationGranted = granted
+        if (granted) {
+            if (pendingNearbyRefresh) {
+                pendingNearbyRefresh = false
+                controller.refreshNearby()
+            }
+        } else {
+            pendingNearbyRefresh = false
+            lastLocation = null
+            val activity = context.findActivity()
+            val canAskAgain = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            )
+            lastLocationError = PangguaiNearbyOutcome.PermissionDenied(
+                PangguaiNearbyRules.permissionGate(
+                    granted = false,
+                    askedBefore = true,
+                    canAskAgain = canAskAgain,
+                ),
+            )
+            // 直接把这次失败落到卡片上：控制器这轮根本没被调用，需要主动展示原因。
+            controller.refreshNearby()
+        }
+    }
+
+    // 从系统设置页返回时重新读取定位权限（系统设置不会回调权限 launcher）。
+    // 这里单独取一次而不是复用下方相机块的局部变量：Kotlin 局部变量必须先声明后用，
+    // 而相机块在同一函数后面，跨段落共享会把它变成隐式依赖。
+    val nearbyLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(nearbyLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                locationGranted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        nearbyLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { nearbyLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 控制器每轮刷新前会调用它：已有权限就地取一次坐标，没权限就返回上一次的结论让卡片显示原因。
+    DisposableEffect(controller) {
+        controller.nearbyLocate = {
+            if (!locationGranted) {
+                lastLocation = null
+                val activity = context.findActivity()
+                val canAskAgain = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                )
+                lastLocationError = PangguaiNearbyOutcome.PermissionDenied(
+                    PangguaiNearbyRules.permissionGate(
+                        granted = false,
+                        askedBefore = locationAskedBefore,
+                        canAskAgain = canAskAgain,
+                    ),
+                )
+                null
+            } else {
+                lastLocationError = null
+                val snapshot = readLastKnownLocation(context)
+                lastLocation = snapshot
+                if (snapshot == null) {
+                    lastLocationError = PangguaiNearbyOutcome.LocationFailed(
+                        "系统暂时给不出位置（定位服务可能已关闭，或室内没有信号）。可以再试一次，或手动填门店号。",
+                    )
+                }
+                snapshot
+            }
+        }
+        controller.nearbyLocateError = { lastLocationError }
+        onDispose {
+            controller.nearbyLocate = null
+            controller.nearbyLocateError = null
+        }
+    }
+
+    // 用户点「附近设备 · 刷新」：先要权限（首次），再让控制器跑一轮。
+    val requestNearby: () -> Unit = requestNearby@{
+        if (!ui.loggedIn || ui.sessionLoading) return@requestNearby
+        if (locationGranted) {
+            controller.refreshNearby()
+        } else {
+            val activity = context.findActivity()
+            val canAskAgain = activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            )
+            when (
+                PangguaiNearbyRules.permissionGate(
+                    granted = false,
+                    askedBefore = locationAskedBefore,
+                    canAskAgain = canAskAgain,
+                )
+            ) {
+                LocationGate.REQUEST_PERMISSION, LocationGate.REQUEST_AGAIN -> {
+                    pendingNearbyRefresh = true
+                    locationAskedBefore = true
+                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                }
+                LocationGate.OPEN_SETTINGS -> {
+                    vm.note("定位权限已被永久拒绝，可在系统设置里开启；也可以直接手动填门店号")
+                    openAppSettings(context)
+                }
+                LocationGate.OPEN -> controller.refreshNearby()
+            }
+        }
+    }
+
     val hasCamera = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
     }
@@ -192,8 +338,8 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit, showHeader: Boolean = t
                 ) == PackageManager.PERMISSION_GRANTED
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        nearbyLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { nearbyLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -296,6 +442,14 @@ fun PangguaiScreen(vm: AppViewModel, onBack: () -> Unit, showHeader: Boolean = t
                     ui.loggedIn -> {
                         item(key = "pangguai_account") {
                             PangguaiAccountCard(ui, onLogout = { confirmLogout = true })
+                        }
+                        item(key = "pangguai_nearby") {
+                            PangguaiNearbyCard(
+                                ui = ui,
+                                controller = controller,
+                                onRefresh = requestNearby,
+                                onOpenSettings = { openAppSettings(context) },
+                            )
                         }
                         item(key = "pangguai_scan") {
                             PangguaiScanCard(
@@ -744,6 +898,315 @@ private fun PangguaiAccountCard(ui: PangguaiUiState, onLogout: () -> Unit) {
                 Text("退出登录", color = p.danger, fontSize = 13.sp)
             }
         }
+    }
+}
+
+// ---------------- 附近设备 ----------------
+
+/**
+ * 读一次系统位置：先要最后一个已知位置，没有再等一次单次更新。
+ *
+ * 只在前台、只在用户动作之后调用，`minTime/maxTime` 都设为 0 表示「要一次就走」，
+ * 不注册后台定位、不申请 `ACCESS_BACKGROUND_LOCATION`。整体用 [withTimeoutOrNull] 兜底：
+ * 室内/无信号时系统可能永远不回调，界面不能因此一直转圈。
+ *
+ * 调用方负责保证已经持有定位权限；这里不做权限判断，权限判断集中在页面与
+ * [PangguaiNearbyRules.permissionGate]，避免两处各判一次、结论不一致。
+ */
+private suspend fun readLastKnownLocation(context: Context): LocationSnapshot? {
+    val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+    // 1) 先看缓存：定位服务已关闭时 `getLastKnownLocation` 仍然可能给出上一次的位置。
+    for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+        try {
+            if (!manager.isProviderEnabled(provider)) continue
+            val last = manager.getLastKnownLocation(provider) ?: continue
+            LocationSnapshot.fromLocation(last)?.let { return it }
+        } catch (_: SecurityException) {
+            return null
+        } catch (_: IllegalArgumentException) {
+            // 少数机型在没有该 provider 时会抛 IllegalArgumentException，换下一个。
+        }
+    }
+    // 2) 缓存为空：等一次实时更新，最多 8 秒。
+    return withTimeoutOrNull(8_000L) {
+        suspendCancellableCoroutine { cont ->
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    manager.removeUpdates(this)
+                    if (cont.isActive) cont.resume(LocationSnapshot.fromLocation(location))
+                }
+
+                // API 28 之前没有这两个默认实现，必须显式覆盖成空实现，否则老系统上会崩。
+                @Deprecated("Android 10 之前的状态回调")
+                override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
+
+                override fun onProviderEnabled(provider: String) = Unit
+
+                override fun onProviderDisabled(provider: String) = Unit
+            }
+            try {
+                // LocationManager 的回调必须带 Looper；这里用主线程 Looper，回调里只做取值+resume。
+                val looper = Looper.getMainLooper()
+                manager.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
+                    0L,
+                    0f,
+                    listener,
+                    looper,
+                )
+            } catch (_: SecurityException) {
+                if (cont.isActive) cont.resume(null)
+                return@suspendCancellableCoroutine
+            } catch (_: IllegalArgumentException) {
+                if (cont.isActive) cont.resume(null)
+                return@suspendCancellableCoroutine
+            }
+            cont.invokeOnCancellation { manager.removeUpdates(listener) }
+        }
+    }
+}
+
+/**
+ * 「附近设备」卡片。
+ *
+ * 先讲清楚一件事：胖乖接口没有「按坐标找门店」的能力（见 `pangguai_api.json →
+ * supplementary_endpoints` 分组「门店/附近设备」，每一项都要 `shopId`），所以这里展示的是
+ * 「你能查到的门店里有哪些设备」，距离只在服务端真的返回了坐标时才显示。
+ * 卡片文案必须让用户看懂这一点，否则「附近」两个字会给出一个查不到的承诺。
+ */
+@Composable
+private fun PangguaiNearbyCard(
+    ui: PangguaiUiState,
+    controller: PangguaiController,
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    val nearby = ui.nearby
+
+    // 首次进入懒加载一次：只在本卡片第一次组合时触发，之后交给刷新按钮；
+    // 控制器内部按 job 去重，所以「进入页面」和「用户点刷新」撞在一起也只跑一轮。
+    LaunchedEffect(Unit) {
+        if (ui.loggedIn && nearby.status == PangguaiNearbyLoadStatus.IDLE) onRefresh()
+    }
+
+    PtuCard(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(t.spacing.sm),
+        ) {
+            Icon(Icons.Outlined.MyLocation, contentDescription = null, tint = p.accent, modifier = Modifier.size(20.dp))
+            Text(
+                "附近设备",
+                color = p.text,
+                fontSize = t.type.section,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            if (nearby.devices.isNotEmpty()) {
+                PtuStatusBadge("${nearby.devices.size} 台", tint = p.accent, containerColor = p.accentSoft)
+            }
+            IconButton(onClick = onRefresh, enabled = !nearby.loading) {
+                Icon(
+                    Icons.Outlined.Refresh,
+                    contentDescription = "刷新附近设备",
+                    tint = if (nearby.loading) p.textDim else p.accent,
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "胖乖接口不支持「按坐标找门店」，这里列出你扫码过的门店设备；" +
+                "有定位时按距离从近到远排序并显示距离，没有定位就按门店返回顺序展示。",
+            color = p.textDim,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        Spacer(Modifier.height(t.spacing.sm))
+
+        when {
+            nearby.loading -> LoadingState("正在查找附近设备…")
+
+            nearby.status == PangguaiNearbyLoadStatus.ERROR -> {
+                // 权限被拒给「去设置」，其余给「重试」——两种失败用户能做的事不同。
+                if (nearby.gate == LocationGate.OPEN_SETTINGS && nearby.devices.isEmpty()) {
+                    ErrorState(
+                        title = "未获取定位权限",
+                        message = nearby.error,
+                        onRetry = onOpenSettings,
+                        retryLabel = "去设置开启",
+                    )
+                } else {
+                    ErrorState(
+                        title = "暂时查不到附近设备",
+                        message = nearby.error,
+                        onRetry = onRefresh,
+                        retryLabel = "重试",
+                    )
+                }
+            }
+
+            nearby.devices.isEmpty() -> {
+                Text(
+                    nearby.note.ifBlank {
+                        if (nearby.attempted) {
+                            "没有查到设备。可以先去设备旁扫一次二维码，或手动填入门店号。"
+                        } else {
+                            "点击右上角刷新，开始查找附近设备。"
+                        }
+                    },
+                    color = p.textDim,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+            }
+
+            else -> {
+                nearby.devices.forEachIndexed { index, device ->
+                    if (index > 0) GlassDivider(Modifier.padding(horizontal = t.spacing.xs))
+                    PangguaiNearbyRow(
+                        device = device,
+                        origin = nearby.origin,
+                        onClick = { controller.lookupNearbyDevice(device) },
+                    )
+                }
+                if (nearby.note.isNotBlank()) {
+                    Spacer(Modifier.height(t.spacing.xs))
+                    Text(nearby.note, color = p.textDim, fontSize = t.type.caption, lineHeight = 18.sp)
+                }
+            }
+        }
+
+        // 没有位置时的退路：手填门店号。这样即使一直拒绝定位权限，卡片也不是死路。
+        Spacer(Modifier.height(t.spacing.xs))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = t.spacing.touch)
+                .clip(RoundedCornerShape(t.spacing.sm))
+                .clickable(onClick = controller::toggleNearbyManualShop),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                if (nearby.manualShopOpen) "收起「手动填门店号」" else "没有定位？手动填门店号",
+                color = p.accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                imageVector = if (nearby.manualShopOpen) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = p.accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        if (nearby.manualShopOpen) {
+            Text(
+                "门店号可从设备二维码或门店铭牌上找到，一般是纯数字，例如 1234。",
+                color = p.textDim,
+                fontSize = t.type.caption,
+                lineHeight = 18.sp,
+            )
+            Spacer(Modifier.height(t.spacing.sm))
+            PtuTextField(
+                value = nearby.manualShop,
+                onValueChange = controller::updateNearbyManualShop,
+                label = "门店号",
+                placeholder = "请输入数字门店号",
+                singleLine = true,
+                isError = nearby.manualShopError.isNotBlank(),
+            )
+            if (nearby.manualShopError.isNotBlank()) {
+                Spacer(Modifier.height(t.spacing.xs))
+                Text(nearby.manualShopError, color = p.danger, fontSize = t.type.caption)
+            }
+            Spacer(Modifier.height(t.spacing.sm))
+            GlassButton(
+                text = if (nearby.loading) "查询中…" else "查询该门店设备",
+                onClick = controller::applyNearbyManualShop,
+                enabled = !nearby.loading && nearby.manualShop.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * 附近设备的一行。
+ *
+ * 只显示服务端真的给了的东西：没给类别就不写类别、没给在线状态就不写状态、
+ * 没有坐标就没有距离。留白比编一个好看的值更诚实，也不会让用户按错误信息去跑一趟。
+ */
+@Composable
+private fun PangguaiNearbyRow(
+    device: PangguaiNearbyDevice,
+    origin: com.ptu.campus.pangguai.PangguaiNearbyOrigin?,
+    onClick: () -> Unit,
+) {
+    val p = PtuTheme.palette
+    val t = PtuTheme.tokens
+    val distance = remember(device, origin) { device.distanceText(origin) }
+    val category = device.categoryLabel
+    val secondary = buildList {
+        if (category.isNotBlank()) add(category)
+        if (device.shopName.isNotBlank()) add(device.shopName)
+        if (device.shopName.isBlank() && device.shopId.isNotBlank()) add("门店 ${device.shopId}")
+        if (device.statusText.isNotBlank()) add(device.statusText)
+    }.joinToString(" · ")
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = t.spacing.touch)
+            .clip(RoundedCornerShape(t.radii.medium))
+            .clickable(onClick = onClick)
+            .padding(vertical = t.spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f).padding(start = t.spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                device.displayName,
+                color = p.text,
+                fontSize = t.type.body,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (secondary.isNotBlank()) {
+                Text(
+                    secondary,
+                    color = p.textDim,
+                    fontSize = t.type.caption,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // 在线状态只在服务端明确给布尔值时才出现，不给就不写「未知」占位。
+        device.online?.let { online ->
+            PtuStatusBadge(
+                text = if (online) "在线" else "离线",
+                tint = if (online) p.green else p.textDim,
+                containerColor = if (online) p.greenSoft else p.chipBg,
+            )
+            Spacer(Modifier.width(t.spacing.xs))
+        }
+        if (distance.isNotBlank()) {
+            Text(distance, color = p.accent, fontSize = t.type.caption, fontWeight = FontWeight.SemiBold)
+        }
+        Icon(
+            Icons.Outlined.ExpandMore,
+            contentDescription = "查看 ${device.displayName}",
+            tint = p.textDim,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

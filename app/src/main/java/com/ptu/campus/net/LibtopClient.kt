@@ -27,6 +27,8 @@ class LibtopClient(
     private val http: OkHttpClient = defaultHttp(),
     /** 可注入时钟，便于单测；生产用系统时间。 */
     private val now: () -> LocalDateTime = { LocalDateTime.now() },
+    /** 401 时的响应体回调：调用方据此区分「真的没登录」与「网关/配额抖动」。 */
+    private val onUnauthorized: (String) -> Unit = {},
 ) {
     // ---------------- 登录 / 会话 ----------------
 
@@ -37,6 +39,53 @@ class LibtopClient(
                 ?.let { LibtopResult.Ok(it) }
                 ?: LibtopResult.Err("未获取到图书馆登录会话，请重新登录")
         }
+
+    /**
+     * 无感续期：用 `CookieManager` 里仍然有效的 CAS 网页登录态再要一段 Bearer。
+     *
+     * 图书馆的 Bearer 由 `/auth/login/code` 签发，服务端会滚动失效；而站点 Cookie
+     * （智慧莆院 CAS 会话）有效期长得多，WebView 登录过一次就一直留在 [CookieManager] 里。
+     * 所以 Bearer 被判失效时先走这条路：带 Cookie 访问站点根路径 → 拿回 `?ticket=` →
+     * 换成新 Bearer。成功就完全不需要用户重新输密码。
+     *
+     * 任一环节失败都返回 [LibtopResult.Err]，绝不抛出：续期只是优化，失败时照常走登录流程。
+     */
+    fun renewWithCookie(cookieHeader: String): LibtopResult<LibSession> {
+        val cookie = cookieHeader.trim()
+        if (cookie.isBlank()) return LibtopResult.Err("本机没有图书馆网页登录态")
+        return when (val ticket = ticketViaCookie(cookie)) {
+            is LibtopResult.Ok -> exchangeTicket(ticket.value)
+            is LibtopResult.Err -> ticket
+        }
+    }
+
+    /**
+     * 用 Cookie 访问站点根路径，从服务端下发的跳转地址里取 `ticket`。
+     * 站点前端自己登录时走的就是这条（`/login?ticket=`），与浏览器行为完全一致。
+     */
+    fun ticketViaCookie(cookieHeader: String): LibtopResult<String> {
+        if (cookieHeader.isBlank()) return LibtopResult.Err("本机没有图书馆网页登录态")
+        val req = Request.Builder()
+            .url(baseUrl.trimEnd('/') + "/")
+            .header("User-Agent", UA)
+            .header("Accept", "text/html,application/xhtml+xml,*/*")
+            .header("Cookie", cookieHeader)
+            .get()
+            .build()
+        return try {
+            http.newCall(req).execute().use { resp ->
+                // 站点未登录时会把我们送去 CAS 登录页，那里没有 ticket，按失败处理。
+                val finalUrl = resp.request.url.toString()
+                val ticket = CasLogin.ticketOf(finalUrl)
+                    ?: CasLogin.ticketOf(resp.header("Location").orEmpty())
+                    ?: CasLogin.ticketOf(resp.body?.string().orEmpty().take(4096))
+                if (ticket.isNullOrBlank()) LibtopResult.Err("图书馆网页登录态已失效，需要重新登录")
+                else LibtopResult.Ok(ticket)
+            }
+        } catch (e: Exception) {
+            LibtopResult.Err("续期失败：${e.message ?: e.javaClass.simpleName}")
+        }
+    }
 
     /** 校验/刷新会话：返回当前用户与权限，token 失效时调用方应清掉并引导重新登录。 */
     fun authInfo(): LibtopResult<LibSession> =
@@ -206,6 +255,7 @@ class LibtopClient(
         http.newCall(req).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (resp.code == 401) {
+                onUnauthorized(text)
                 return LibtopResult.Err("登录已过期，请重新登录", unauthorized = true)
             }
             if (resp.code !in 200..299) {
@@ -236,8 +286,10 @@ class LibtopClient(
          */
         const val UA = "Mozilla/5.0 (Linux; Android 14; PTU) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         private const val PREFS_NAME = "ptu_library"
-        private const val KEY_TOKEN = "authorization"
-        private const val KEY_USER = "user_name"
+
+        /** 兼容旧字段名：老版本只用过 token 与 user_name 两个键。 */
+        private const val KEY_TOKEN = LibtopSessionCodec.KEY_TOKEN
+        private const val KEY_USER = LibtopSessionCodec.KEY_USER
         private val JSON_MEDIA = "application/json;charset=UTF-8".toMediaType()
 
         private fun defaultHttp(): OkHttpClient =
@@ -250,27 +302,106 @@ class LibtopClient(
         private fun prefs(ctx: Context): SharedPreferences =
             ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        /** 读取本机保存的登录态。 */
-        fun token(ctx: Context): String {
-            val enc = prefs(ctx).getString(KEY_TOKEN, "") ?: ""
-            return runCatching { Crypto.decrypt(enc) }.getOrDefault("")
+        // ---------------- 会话落盘（加密） ----------------
+
+        /**
+         * 读取整份会话。
+         *
+         * 三种结果：`null`（未登录 / 字段为空）、[LibtopSessionCodec.UNREADABLE]
+         * （密文在但这次解不开——绝不能当成未登录，否则一次 Keystore 抖动就抹掉有效凭证）、
+         * 或者正常的 [LibStoredSession]。
+         */
+        fun loadStored(ctx: Context): Any? {
+            val p = prefs(ctx)
+            val raw = runCatching { p.getString(KEY_TOKEN, null) }.getOrNull()
+            if (raw.isNullOrBlank()) return null
+            val token = runCatching { Crypto.decryptOrNull(raw) }.getOrNull()?.trim()
+            if (token.isNullOrBlank()) return LibtopSessionCodec.UNREADABLE
+            val values = HashMap<String, Any?>()
+            values[KEY_TOKEN] = token
+            values[KEY_USER] = p.getString(KEY_USER, "")
+            values[LibtopSessionCodec.KEY_USER_ID] = p.getString(LibtopSessionCodec.KEY_USER_ID, "")
+            values[LibtopSessionCodec.KEY_USERNAME] = p.getString(LibtopSessionCodec.KEY_USERNAME, "")
+            values[LibtopSessionCodec.KEY_CARD] = p.getString(LibtopSessionCodec.KEY_CARD, "")
+            values[LibtopSessionCodec.KEY_DEPT] = p.getString(LibtopSessionCodec.KEY_DEPT, "")
+            values[LibtopSessionCodec.KEY_IDENT] = p.getString(LibtopSessionCodec.KEY_IDENT, "")
+            values[LibtopSessionCodec.KEY_PERMISSIONS] = p.getString(LibtopSessionCodec.KEY_PERMISSIONS, "")
+            values[LibtopSessionCodec.KEY_SAVED_AT] = p.getLong(LibtopSessionCodec.KEY_SAVED_AT, 0L)
+            values[LibtopSessionCodec.KEY_VERIFIED_AT] = p.getLong(LibtopSessionCodec.KEY_VERIFIED_AT, 0L)
+            values[LibtopSessionCodec.KEY_EXPIRES_AT] = p.getLong(LibtopSessionCodec.KEY_EXPIRES_AT, 0L)
+            values[LibtopSessionCodec.KEY_STRIKES] = p.getLong(LibtopSessionCodec.KEY_STRIKES, 0L)
+            return LibtopSessionCodec.decode(values)
         }
 
-        fun savedUser(ctx: Context): String = prefs(ctx).getString(KEY_USER, "") ?: ""
+        /** 读会话，读不出来（未登录 / 密文损坏）一律返回 null；只读不写。 */
+        fun storedSession(ctx: Context): LibStoredSession? =
+            loadStored(ctx) as? LibStoredSession
 
-        fun saveSession(ctx: Context, session: LibSession) {
+        /**
+         * 完整恢复登录态：token、用户 id/身份/权限、时间戳。
+         *
+         * 没有这个，冷启动只能恢复出「有没有 token + 用户名」，用户 id 是空的，
+         * 提交预约会直接被「登录信息不完整」挡回来——用户以为还能用，实际什么也做不了。
+         */
+        fun restoreSession(ctx: Context): LibSession? = storedSession(ctx)?.toSession()
+
+        /** 读取本机保存的登录态（只要 Bearer 串）；密文损坏时返回空串。 */
+        fun token(ctx: Context): String = storedSession(ctx)?.token.orEmpty()
+
+        fun savedUser(ctx: Context): String = storedSession(ctx)?.userName.orEmpty()
+
+        /**
+         * 写入会话。加密失败时**保持旧密文不动**：
+         * 宁可继续用旧令牌，也不能因为 Keystore 一时不可用就把用户写成「未登录」。
+         */
+        fun writeStored(ctx: Context, session: LibStoredSession?) {
             val p = prefs(ctx).edit()
-            if (session.token.isBlank()) {
+            if (session == null || session.token.isBlank()) {
                 p.remove(KEY_TOKEN)
-            } else {
-                p.putString(KEY_TOKEN, Crypto.encrypt(session.token))
+                    .remove(KEY_USER)
+                    .remove(LibtopSessionCodec.KEY_USER_ID)
+                    .remove(LibtopSessionCodec.KEY_USERNAME)
+                    .remove(LibtopSessionCodec.KEY_CARD)
+                    .remove(LibtopSessionCodec.KEY_DEPT)
+                    .remove(LibtopSessionCodec.KEY_IDENT)
+                    .remove(LibtopSessionCodec.KEY_PERMISSIONS)
+                    .remove(LibtopSessionCodec.KEY_SAVED_AT)
+                    .remove(LibtopSessionCodec.KEY_VERIFIED_AT)
+                    .remove(LibtopSessionCodec.KEY_EXPIRES_AT)
+                    .remove(LibtopSessionCodec.KEY_STRIKES)
+                    .apply()
+                return
             }
-            p.putString(KEY_USER, session.user.name)
+            val cipher = Crypto.encryptOrNull(session.token)
+            if (cipher.isNullOrBlank()) return
+            val fields = LinkedHashMap<String, Any>(LibtopSessionCodec.encode(session))
+            fields[KEY_TOKEN] = cipher
+            fields.forEach { (k, v) ->
+                when (v) {
+                    is Long -> p.putLong(k, v)
+                    is Int -> p.putLong(k, v.toLong())
+                    else -> p.putString(k, v.toString())
+                }
+            }
             p.apply()
         }
 
+        fun saveSession(ctx: Context, session: LibSession) {
+            writeStored(ctx, LibStoredSession.fromSession(session, System.currentTimeMillis()))
+        }
+
+        /**
+         * 用服务端确认过的会话更新身份信息，并记下「刚刚校验过」。
+         * 调用方保证已经确认有效，所以这里顺手把 401 连击清零。
+         */
+        fun markVerified(ctx: Context, session: LibSession, nowMs: Long = System.currentTimeMillis()) {
+            val old = storedSession(ctx)
+            val base = old ?: LibStoredSession.fromSession(session, nowMs)
+            writeStored(ctx, base.withIdentity(session, nowMs))
+        }
+
         fun clearSession(ctx: Context) {
-            prefs(ctx).edit().remove(KEY_TOKEN).remove(KEY_USER).apply()
+            writeStored(ctx, null)
         }
 
         /** 用本机登录态创建客户端；未登录返回 null。 */
@@ -280,8 +411,40 @@ class LibtopClient(
         }
 
         /** 测试入口：注入自定义 baseUrl。 */
-        fun forTest(baseUrl: String, token: String = "Bearer test"): LibtopClient =
-            LibtopClient(baseUrl = baseUrl, token = token, http = defaultHttp(), now = { LocalDateTime.now() })
+        fun forTest(baseUrl: String, token: String = "Bearer test"): LibtopClient {
+            val http = HttpClients.builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .build()
+            return LibtopClient(baseUrl = baseUrl, token = token, http = http, now = { LocalDateTime.now() })
+        }
+
+        /**
+         * 续期后把新会话写回本机：新令牌 + 服务端给的完整身份，校验时间取「现在」。
+         * 与 [markVerified] 分开是因为这里令牌本身变了，旧身份信息不再可信。
+         */
+        fun saveRenewed(ctx: Context, session: LibSession, nowMs: Long = System.currentTimeMillis()) {
+            writeStored(ctx, LibStoredSession.fromSession(session, nowMs))
+        }
+
+        /** 记录一次结果，返回「留着」的新状态或「该清掉」——纯逻辑见 [LibtopSessionCodec.applyVerdict]。 */
+        fun recordVerdict(
+            ctx: Context,
+            verdict: LibtopSessionCodec.Verdict,
+            nowMs: Long = System.currentTimeMillis(),
+        ): LibSessionDecision {
+            val current = storedSession(ctx) ?: return LibSessionDecision.Drop(0)
+            return when (val d = LibtopSessionCodec.applyVerdict(current, verdict, nowMs)) {
+                is LibSessionDecision.Keep -> {
+                    writeStored(ctx, d.session)
+                    d
+                }
+                is LibSessionDecision.Drop -> {
+                    clearSession(ctx)
+                    d
+                }
+            }
+        }
     }
 }
 

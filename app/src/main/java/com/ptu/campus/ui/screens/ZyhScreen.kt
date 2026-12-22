@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.ptu.campus.data.ZyhData
 import com.ptu.campus.data.ZyhHoursRow
 import com.ptu.campus.data.ZyhSummary
+import com.ptu.campus.data.ZyhUiGate
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.EmptyState
 import com.ptu.campus.ui.ErrorState
@@ -59,6 +60,10 @@ import com.ptu.campus.ui.SectionLabel
  * 志愿汇页面：总时长 / 荣誉时数 / 活动时数 / 我的。
  *
  * 只读。报名、签到、时长申诉一律回官方渠道，这里不提供写操作。
+ *
+ * 登录态只认「凭据在不在」（[ZyhUiGate]），同步结果只决定内容区文案：
+ * 之前这里查的是 `ZyhData.synced`（必须是一次成功的网络同步），
+ * 于是登录成功但同步慢 / 失败 / 刚重启还没同步时，整页都回落到「先登录志愿汇」。
  */
 @Composable
 fun ZyhScreen(
@@ -72,24 +77,21 @@ fun ZyhScreen(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var confirmSignOut by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) { vm.syncZyhIfStale() }
+    // 进入页面 / 登录成功后各恢复一次会话并决定要不要打接口；登录页返回时 key 变了会重跑。
+    LaunchedEffect(vm.zyhEpoch) { vm.syncZyhIfStale() }
+
+    val loggedIn = ZyhUiGate.loggedIn(vm.zyhHasSession, d)
+    val body = ZyhUiGate.body(vm.zyhHasSession, d)
 
     Column(Modifier.fillMaxSize()) {
         PageHeader(
             title = "志愿汇",
             modifier = Modifier.statusBarsPadding(),
             eyebrow = "时长 · 益币 · 排行",
-            subtitle = when {
-                vm.zyhBusy -> "正在同步…"
-                d.sessionValid == false -> "会话已失效，请重新登录"
-                d.error.isNotBlank() -> d.error
-                d.synced -> "更新于 ${relativeTime(d.updatedAt)}"
-                vm.zyhHasSession -> "还没有同步"
-                else -> "登录后即可查看志愿服务时长"
-            },
+            subtitle = ZyhUiGate.headline(vm.zyhHasSession, d, vm.zyhBusy),
             onBack = onBack,
             actions = {
-                if (vm.zyhHasSession) {
+                if (loggedIn) {
                     GlassIconButton(
                         icon = Icons.Outlined.Refresh,
                         contentDescription = "刷新",
@@ -100,7 +102,7 @@ fun ZyhScreen(
             },
         )
 
-        if (!vm.zyhHasSession && !d.synced) {
+        if (body == ZyhUiGate.Body.NEED_LOGIN) {
             EmptyState(
                 actionLabel = "登录志愿汇",
                 onAction = onOpenLogin,
@@ -127,22 +129,29 @@ fun ZyhScreen(
         }
         Spacer(Modifier.height(t.spacing.md))
 
-        if (vm.zyhBusy && !d.synced) {
-            LoadingState("正在拉取志愿汇数据", Modifier.fillMaxSize())
-            return@Column
-        }
+        when {
+            vm.zyhBusy && body == ZyhUiGate.Body.NEED_SYNC ->
+                LoadingState("正在拉取志愿汇数据", Modifier.fillMaxSize())
 
-        when (tab) {
-            0 -> OverviewTab(d)
-            1 -> HistoryTab(vm, d, onOpenLogin)
-            2 -> ActivityTab(vm, d)
-            else -> MineTab(vm, d, onOpenLogin) {
-                if (confirmSignOut == 0) {
-                    confirmSignOut = 1
-                    vm.note("再点一次「退出登录」确认")
-                } else {
-                    confirmSignOut = 0
-                    vm.zyhSignOut()
+            // 有凭据但一条数据都没有：给「重试」，不是登录卡 —— 用户明明已经登录了。
+            body == ZyhUiGate.Body.NEED_SYNC -> ErrorState(
+                message = d.error.ifBlank { "还没有取到志愿汇数据" },
+                onRetry = { vm.syncZyh() },
+                retryLabel = "重试",
+            )
+
+            else -> when (tab) {
+                0 -> OverviewTab(d)
+                1 -> HistoryTab(vm, d, onOpenLogin)
+                2 -> ActivityTab(vm, d)
+                else -> MineTab(vm, d, onOpenLogin, loggedIn) {
+                    if (confirmSignOut == 0) {
+                        confirmSignOut = 1
+                        vm.note("再点一次「退出登录」确认")
+                    } else {
+                        confirmSignOut = 0
+                        vm.zyhSignOut()
+                    }
                 }
             }
         }
@@ -306,6 +315,7 @@ private fun NavCard(d: ZyhData) {
 @Composable
 private fun HistoryTab(vm: AppViewModel, d: ZyhData, onOpenLogin: () -> Unit) {
     val t = PtuTheme.tokens
+    val loggedIn = ZyhUiGate.loggedIn(vm.zyhHasSession, d)
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -317,8 +327,8 @@ private fun HistoryTab(vm: AppViewModel, d: ZyhData, onOpenLogin: () -> Unit) {
             item {
                 ErrorState(
                     message = d.error,
-                    onRetry = { if (vm.zyhHasSession) vm.syncZyh() else onOpenLogin() },
-                    retryLabel = if (vm.zyhHasSession) "重试" else "去登录",
+                    onRetry = { if (loggedIn) vm.syncZyh() else onOpenLogin() },
+                    retryLabel = if (loggedIn) "重试" else "重新登录",
                 )
             }
             return@LazyColumn
@@ -422,10 +432,18 @@ private fun ActivityTab(vm: AppViewModel, d: ZyhData) {
 // ---------------- 我的 ----------------
 
 @Composable
-private fun MineTab(vm: AppViewModel, d: ZyhData, onOpenLogin: () -> Unit, onSignOut: () -> Unit) {
+private fun MineTab(
+    vm: AppViewModel,
+    d: ZyhData,
+    onOpenLogin: () -> Unit,
+    loggedIn: Boolean,
+    onSignOut: () -> Unit,
+) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     val prof = d.profile
+    // 被顶下线（0602）时凭据已经清掉了，这里额外说明原因，避免用户以为白退出。
+    val expired = loggedIn && d.sessionValid == false
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -466,10 +484,21 @@ private fun MineTab(vm: AppViewModel, d: ZyhData, onOpenLogin: () -> Unit, onSig
 
         item {
             GlassButton(
-                text = if (vm.zyhHasSession) "退出登录" else "重新登录",
+                text = if (loggedIn) "退出登录" else "重新登录",
                 modifier = Modifier.fillMaxWidth(),
-                onClick = { if (vm.zyhHasSession) onSignOut() else onOpenLogin() },
+                onClick = { if (loggedIn) onSignOut() else onOpenLogin() },
             )
+        }
+
+        if (expired) {
+            item {
+                Text(
+                    "登录已失效，请重新登录志愿汇",
+                    fontSize = t.type.caption,
+                    color = p.danger,
+                    lineHeight = 18.sp,
+                )
+            }
         }
 
         item {

@@ -141,6 +141,22 @@ data class PangguaiOrder(
         get() = orderNo.ifBlank { orderId }
 }
 
+/** `/shower/appoint/list` 里与「附近设备」相关的只读字段。 */
+data class PangguaiAppointment(
+    val appointOrderId: String,
+    val goodsId: String,
+    val deviceName: String,
+    val shopName: String,
+    /**
+     * 门店号。
+     *
+     * `pangguai_api.json` 只登记了 `ItemsList<AppointOrder>` 这个壳与「含 id/status/... /machine/shop/...」
+     * 的说明，没有逐字段 schema，所以这里从多个常见键里取第一个能用的；
+     * 取不到就是空串，[PangguaiNearby] 会转而依赖 `/shower/goods/lastOrder` 与手动门店号。
+     */
+    val shopId: String,
+)
+
 /** `/goods/normal/details` 里下单要用到的支付/控制字段（1.8.2 新增，只读阶段没有持有）。 */
 data class PangguaiDeviceControl(
     val categoryCode: String,

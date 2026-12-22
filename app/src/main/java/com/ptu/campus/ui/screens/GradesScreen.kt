@@ -29,8 +29,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ptu.campus.shared.jw.GpaCalculator
 import com.ptu.campus.ui.AppViewModel
 import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuTheme
@@ -49,6 +51,17 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
     val grades = data.grades
     val updatedAt = data.gradesUpdatedAt
     var showAll by remember { mutableStateOf(false) }
+
+    // 绩点规则与加权开关放在 SharedPreferences 里而不是 data 里：它们纯粹是本地展示偏好，
+    // 混进 AppData 会让 codec 与同步逻辑多背两个跟教务无关的字段。
+    val ctx = LocalContext.current
+    val prefs = remember(ctx) { ctx.getSharedPreferences(GPA_PREFS, android.content.Context.MODE_PRIVATE) }
+    var gpaRule by remember {
+        mutableStateOf(
+            GpaCalculator.keyOf(GpaCalculator.ruleFor(prefs.getString(GPA_KEY_RULE, null) ?: "school4")),
+        )
+    }
+    var gpaWeighted by remember { mutableStateOf(prefs.getBoolean(GPA_KEY_WEIGHTED, true)) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         TopBar("成绩查询", onBack = onBack, actions = {
@@ -92,10 +105,18 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
         }
 
         // 汇总卡
+        //
+        // 「总绩点」原来写的是 `grades.mapNotNull { it.gpa.toDoubleOrNull() }.average()`，
+        // 也就是对教务给的 jd 做纯算术平均。这个口径有硬伤：教务对五级制和部分选修不给 jd，
+        // mapNotNull 会把这些课悄悄丢掉；学分完全不参与，6 学分挂科和 0.5 学分选修权重相同。
+        // 现在统一由 GpaCalculator 按学分重算，与下方「绩点同步计算」面板同一口径，
+        // 两处数字不会再自相矛盾。
         val nums = grades.mapNotNull { it.numericScore }
         val credited = grades.sumOf { it.credit.toDoubleOrNull() ?: 0.0 }
         val weighted = grades.sumOf { (it.numericScore ?: 0.0) * (it.credit.toDoubleOrNull() ?: 0.0) }
-        val gpa = grades.mapNotNull { it.gpa.toDoubleOrNull() }.average().let { if (gpaFinite(it)) it else 0.0 }
+        val quickGpa = GpaCalculator.compute(grades.map { it.toJwRow() }, GpaCalculator.ruleFor(gpaRule))
+        // 跟随下方面板的「学分加权 / 算术平均」开关，两处永远是同一个数。
+        val gpa = (if (gpaWeighted) quickGpa.overall.gpa else quickGpa.overall.mean) ?: 0.0
         val passed = grades.count { it.passed == true }
 
         PtuCard(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -111,6 +132,26 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
                 SummaryCell("更新", updatedAt.takeIf { it > 0L }?.let { java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(it)) } ?: "—", p.textDim)
             }
         }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 绩点同步计算：数据来自上面同一次教务查询，切换规则只做本地重算，不额外发请求。
+        GradesGpaPanel(
+            grades = grades,
+            ruleKey = gpaRule,
+            weighted = gpaWeighted,
+            onRuleChange = { key ->
+                gpaRule = key
+                prefs.edit().putString(GPA_KEY_RULE, key).apply()
+            },
+            onWeightedChange = { on ->
+                gpaWeighted = on
+                prefs.edit().putBoolean(GPA_KEY_WEIGHTED, on).apply()
+            },
+            busy = jw.busy,
+            onSync = { vm.jwLoadGrades() },
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
 
         Spacer(Modifier.height(10.dp))
 
@@ -162,8 +203,6 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
         }
     }
 }
-
-private fun gpaFinite(v: Double): Boolean = !v.isNaN() && !v.isInfinite()
 
 @Composable
 private fun SummaryCell(label: String, value: String, tint: androidx.compose.ui.graphics.Color) {

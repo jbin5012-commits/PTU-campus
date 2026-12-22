@@ -100,11 +100,23 @@ data class LibUser(
         }
 }
 
-/** 图书馆会话：token 形如 "Bearer xxx"，只保存在本机加密首选项里，不落盘到 AppData。 */
+/**
+ * 图书馆会话：token 形如 "Bearer xxx"，只保存在本机加密首选项里，不落盘到 AppData。
+ *
+ * [savedAt]/[verifiedAt]/[expiresAt] 都是毫秒时间戳，0 表示「不知道」。
+ * 之前只存 token 与用户名，导致冷启动后用户 id 丢失（提交预约被判「登录信息不完整」），
+ * 也无法判断「多久之前才校验过」，每次进页面都必须重新校验——这正是反复掉线的来源。
+ */
 data class LibSession(
     val token: String,
     val user: LibUser,
     val permissions: List<String> = emptyList(),
+    /** 首次写入本机的时间。 */
+    val savedAt: Long = 0L,
+    /** 最近一次被服务端确认有效的时刻。 */
+    val verifiedAt: Long = 0L,
+    /** 服务端给出的过期时刻；没给就是 0，不本地猜。 */
+    val expiresAt: Long = 0L,
 )
 
 /** 我的预约条目。raw 保留接口原始对象，取消时按前端做法改 handlingStatusId 后整条回传。 */

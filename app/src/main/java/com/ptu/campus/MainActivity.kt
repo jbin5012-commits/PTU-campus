@@ -318,7 +318,8 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
             secondClassSummary = com.ptu.campus.data.SecondClassSummary.text(vm.data.secondClass),
             secondClassLoggedIn = vm.data.secondClass.sessionValid == true,
             zyhSummary = com.ptu.campus.data.ZyhHeadline.text(vm.data.zyh),
-            zyhLoggedIn = vm.data.zyh.synced && vm.data.zyh.sessionValid != false,
+            // 登录态只看凭据（ZyhUiGate）；之前用 `zyh.synced`，同步没成功就显示「未登录」。
+            zyhLoggedIn = vm.zyhLoggedIn(),
         )
         is Route.Timetable -> TimetableScreen(vm, onOpen, onBack = onBack)
         is Route.TimetableV1 -> TimetableScreen(vm, onOpen, onBack = onBack)

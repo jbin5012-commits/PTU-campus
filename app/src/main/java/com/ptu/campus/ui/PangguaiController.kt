@@ -17,8 +17,17 @@ import com.ptu.campus.pangguai.PangguaiDeviceSnapshot
 import com.ptu.campus.pangguai.PangguaiFavorite
 import com.ptu.campus.pangguai.PangguaiFavoriteRules
 import com.ptu.campus.pangguai.PangguaiFavoritesStore
+import com.ptu.campus.pangguai.LocationGate
+import com.ptu.campus.pangguai.LocationSnapshot
 import com.ptu.campus.pangguai.PangguaiLoadStatus
 import com.ptu.campus.pangguai.PangguaiLocation
+import com.ptu.campus.pangguai.PangguaiNearbyClient
+import com.ptu.campus.pangguai.PangguaiNearbyDevice
+import com.ptu.campus.pangguai.PangguaiNearbyLookup
+import com.ptu.campus.pangguai.PangguaiNearbyOrigin
+import com.ptu.campus.pangguai.PangguaiNearbyOutcome
+import com.ptu.campus.pangguai.PangguaiNearbyRequest
+import com.ptu.campus.pangguai.PangguaiNearbyRules
 import com.ptu.campus.pangguai.PangguaiOrder
 import com.ptu.campus.pangguai.PangguaiQr
 import com.ptu.campus.pangguai.PangguaiResult
@@ -66,7 +75,54 @@ data class PangguaiUiState(
     val favoritesLoading: Boolean = false,
     /** 解锁 / 下单面板（1.8.2）。 */
     val order: PangguaiOrderUi = PangguaiOrderUi(),
+    /** 「附近设备」（1.8.3）：只读列表，进页面懒加载一次，也可手动刷新。 */
+    val nearby: PangguaiNearbyUi = PangguaiNearbyUi(),
 )
+
+/**
+ * 「附近设备」卡片的界面状态。
+ *
+ * 这里刻意不用一个 `error: String` 打天下：权限被拒、定位失败、凑不出门店、接口格式变了
+ * 是四件不同的事，用户能采取的动作也不同（去设置 / 开定位 / 扫码或手填门店号 / 等接口修复）。
+ * 把它们塞进同一个字符串，界面就只能含糊地说「加载失败」。
+ */
+data class PangguaiNearbyUi(
+    val devices: List<PangguaiNearbyDevice> = emptyList(),
+    /** 本轮实际查询过的门店号，回显让用户知道查的是哪里。 */
+    val shops: List<String> = emptyList(),
+    val status: PangguaiNearbyLoadStatus = PangguaiNearbyLoadStatus.IDLE,
+    /** 空列表 / 部分不全时的说明；非空时界面在列表下方展示。 */
+    val note: String = "",
+    /** 失败原因（权限 / 定位 / 网络），仅 [status] 为 ERROR 时有意义。 */
+    val error: String = "",
+    /** 权限被拒时的档位，决定按钮文案是「重新申请」还是「去设置」。 */
+    val gate: LocationGate = LocationGate.REQUEST_PERMISSION,
+    val origin: PangguaiNearbyOrigin? = null,
+    /** 定位精度文案，如「约 ±35 m」；未定位时为空串。 */
+    val accuracyText: String = "",
+    /** 用户手填的门店号（原始输入，未净化）。 */
+    val manualShop: String = "",
+    val manualShopOpen: Boolean = false,
+    /** 手动门店号输入非法时的提示。 */
+    val manualShopError: String = "",
+) {
+    val loading: Boolean get() = status == PangguaiNearbyLoadStatus.LOADING
+
+    /** 已经跑过一轮（无论成功失败），用于区分「还没加载」和「加载完是空的」。 */
+    val attempted: Boolean
+        get() = status != PangguaiNearbyLoadStatus.IDLE
+}
+
+/** 「附近设备」的加载阶段；与设备详情的 [PangguaiLoadStatus] 分开，避免两套语义互相污染。 */
+enum class PangguaiNearbyLoadStatus {
+    /** 还没触发过（卡片显示「加载附近设备」按钮）。 */
+    IDLE,
+    LOADING,
+    /** 成功拿到结果，`devices` 可能为空。 */
+    LOADED,
+    /** 权限 / 定位 / 网络失败，`error` 说明原因。 */
+    ERROR,
+}
 
 /**
  * 胖乖生活解锁 / 下单面板的状态。
@@ -574,6 +630,146 @@ class PangguaiController(
         onUnauthorized = { expireSession() },
     )
 
+    // ---------------- 附近设备（1.8.3，只读） ----------------
+
+    /**
+     * 附近设备只在卡片可见或用户点刷新时才动，且同一时刻只允许一轮。
+     *
+     * `nearbyJob` 既做去重（重复点刷新不会叠请求），也做取消：退出登录、换账号、
+     * ViewModel 清理时直接 cancel，与设备查询的 generation 语义保持一致——迟到的结果由
+     * `accountEpoch` + job 身份双重校验后丢弃。
+     */
+    private var nearbyJob: Job? = null
+
+    /**
+     * 页面侧注入的定位能力。
+     *
+     * 定位属于 Android 平台细节（权限、LocationManager、Activity 生命周期），控制器只持有
+     * 「怎么拿到一个坐标」的回调，真正的实现留在 [PangguaiScreen] 里，这样纯逻辑可以用 JVM 单测覆盖。
+     * 返回 `null` 表示这次没拿到坐标（权限/超时/无信号），原因由 [nearbyLocateError] 说明。
+     */
+    internal var nearbyLocate: (suspend () -> LocationSnapshot?)? = null
+
+    /** 定位失败/权限被拒的具体原因，与 [nearbyLocate] 配套。 */
+    internal var nearbyLocateError: (() -> PangguaiNearbyOutcome?)? = null
+
+    /** 点「刷新」或首次进入时调用：拉一轮附近设备。重复调用只保留最新一轮。 */
+    fun refreshNearby() {
+        if (!ui.loggedIn || ui.sessionLoading) return
+        if (nearbyJob?.isActive == true) return
+        val epoch = accountEpoch
+        val request = PangguaiNearbyRequest(
+            location = null,
+            manualShopId = ui.nearby.manualShop,
+            lastShopId = ui.nearby.shops.firstOrNull().orEmpty(),
+        )
+        ui = ui.copy(
+            nearby = ui.nearby.copy(
+                status = PangguaiNearbyLoadStatus.LOADING,
+                error = "",
+                note = "",
+                manualShopError = "",
+            ),
+        )
+        val lookup = PangguaiNearbyLookup(
+            api = PangguaiNearbyClient(client),
+            locate = { nearbyLocate?.invoke() },
+            locateError = { nearbyLocateError?.invoke() },
+        )
+        nearbyJob = scope.launch {
+            val outcome = try {
+                lookup.refresh(request)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PangguaiNearbyOutcome.Failed(
+                    e.message?.takeIf { it.isNotBlank() } ?: "附近设备查询未完成，请稍后重试",
+                )
+            }
+            // 账号代次变了（重新登录/过期）或这一轮已被新的一轮取代：整份结果作废。
+            if (epoch != accountEpoch) return@launch
+            applyNearby(outcome)
+        }
+    }
+
+    /** 把一次 [PangguaiNearbyOutcome] 落到 UI 状态上；401 交给会话过期流程，不在这里报错。 */
+    private fun applyNearby(outcome: PangguaiNearbyOutcome) {
+        ui = when (outcome) {
+            is PangguaiNearbyOutcome.Loaded -> ui.copy(
+                nearby = ui.nearby.copy(
+                    devices = outcome.devices,
+                    shops = outcome.shops,
+                    origin = outcome.origin,
+                    accuracyText = "",
+                    status = PangguaiNearbyLoadStatus.LOADED,
+                    note = outcome.note,
+                    error = "",
+                ),
+            )
+
+            is PangguaiNearbyOutcome.NeedShop -> ui.copy(
+                nearby = ui.nearby.copy(
+                    devices = emptyList(),
+                    status = PangguaiNearbyLoadStatus.LOADED,
+                    note = outcome.message,
+                    error = "",
+                ),
+            )
+
+            is PangguaiNearbyOutcome.PermissionDenied -> ui.copy(
+                nearby = ui.nearby.copy(
+                    status = PangguaiNearbyLoadStatus.ERROR,
+                    gate = outcome.gate,
+                    error = "未获取定位权限，无法按位置排序附近设备。授权后会显示距离；不授权也可以手动填门店号。",
+                ),
+            )
+
+            is PangguaiNearbyOutcome.LocationFailed -> ui.copy(
+                nearby = ui.nearby.copy(
+                    status = PangguaiNearbyLoadStatus.ERROR,
+                    error = outcome.message,
+                ),
+            )
+
+            is PangguaiNearbyOutcome.Failed -> {
+                if (outcome.unauthorized) {
+                    // 401 一律走既有流程：清内存会话、清本机凭证、回到登录卡片。
+                    expireSession()
+                    return
+                }
+                ui.copy(
+                    nearby = ui.nearby.copy(
+                        status = PangguaiNearbyLoadStatus.ERROR,
+                        error = outcome.message,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 展开/收起「手动填门店号」。 */
+    fun toggleNearbyManualShop() {
+        if (!ui.loggedIn) return
+        ui = ui.copy(nearby = ui.nearby.copy(manualShopOpen = !ui.nearby.manualShopOpen, manualShopError = ""))
+    }
+
+    /** 手动门店号：只接受数字（`/appointNew/newNearByList` 的 `shopId` 是整数）。 */
+    fun updateNearbyManualShop(value: String) {
+        if (!ui.loggedIn) return
+        val digits = value.filter { it.isDigit() }.take(PangguaiNearbyRules.MAX_MANUAL_SHOP_LENGTH)
+        ui = ui.copy(nearby = ui.nearby.copy(manualShop = digits, manualShopError = ""))
+    }
+
+    /** 用当前手填的门店号刷新；门店号为空时只提示，不发明请求。 */
+    fun applyNearbyManualShop() {
+        if (!ui.loggedIn) return
+        if (ui.nearby.manualShop.isBlank()) {
+            ui = ui.copy(nearby = ui.nearby.copy(manualShopError = "请输入门店号（设备二维码上通常带有）"))
+            return
+        }
+        refreshNearby()
+    }
+
     init {
         startSessionLoad()
     }
@@ -688,6 +884,12 @@ class PangguaiController(
         authJob = null
         cooldownJob?.cancel()
         cooldownJob = null
+    }
+
+    /** 取消在途的附近设备刷新；退出登录/会话过期/清理时调用，迟到的结果会因代次不符被丢弃。 */
+    private fun cancelNearby() {
+        nearbyJob?.cancel()
+        nearbyJob = null
     }
 
     private suspend fun <T> callAuthAsync(block: suspend () -> PangguaiResult<T>): PangguaiResult<T> {
@@ -923,6 +1125,7 @@ class PangguaiController(
         if (!ui.loggedIn) return
         ++accountEpoch
         cancelAuthWork()
+        cancelNearby()
         smsDeadlineElapsed = null
         query.reset()
         client = newClient("")
@@ -949,6 +1152,7 @@ class PangguaiController(
         val previousPhone = currentPhone
         ++accountEpoch
         cancelAuthWork()
+        cancelNearby()
         smsDeadlineElapsed = null
         query.reset()
         client = newClient("")
@@ -1026,6 +1230,27 @@ class PangguaiController(
             return
         }
         ui = ui.copy(lookupInput = trimmed, lookupMode = checkedMode, lookupInputError = "")
+        query.lookup(target)
+    }
+
+    /**
+     * 从「附近设备」列表点进来：用 `goodsId` 走与扫码完全相同的查询流程。
+     *
+     * 之所以复用 `query.lookup()` 而不是新开一条路径：附近设备返回的 `goodsId` 与
+     * `/goods/scan/v2` 的 `id` 同源，`/goods/normal/details` 也要的就是它。
+     * 复用同一条管线意味着代次守卫、401 处理、分区重试全部自动成立，
+     * 不必再维护第二套「这轮结果还算不算数」的逻辑。
+     */
+    fun lookupNearbyDevice(device: PangguaiNearbyDevice) {
+        if (!ui.loggedIn || ui.sessionLoading) return
+        val target = PangguaiQr.explicit("goodsId", device.goodsId) ?: return
+        query.reset()
+        ui = ui.copy(
+            lookupInput = device.goodsId,
+            lookupMode = "goodsId",
+            lookupInputError = "",
+            nearby = ui.nearby.copy(manualShopOpen = false),
+        )
         query.lookup(target)
     }
 
@@ -1163,6 +1388,7 @@ class PangguaiController(
         ++authGeneration
         ++sessionLoadGeneration
         cancelAuthWork()
+        cancelNearby()
         query.reset()
     }
 

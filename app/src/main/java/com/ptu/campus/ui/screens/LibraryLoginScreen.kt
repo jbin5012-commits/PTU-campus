@@ -166,7 +166,9 @@ fun LibraryLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
                             status = "换图书馆会话失败：${r.message}"
                         }
                         is LibtopResult.Ok -> {
-                            val err = vm.library.adoptToken(r.value.token)
+                            // 换票返回的是完整会话（token + 用户身份 + 权限），整份交给控制器落盘：
+                            // 只传 token 的话，后续 /auth/info 一抖动，这次的登录成果就白丢了。
+                            val err = vm.library.adoptToken(r.value.token, known = r.value)
                             busy = false
                             if (err.isEmpty()) {
                                 vm.note("图书馆登录成功")

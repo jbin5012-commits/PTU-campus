@@ -230,6 +230,43 @@ class PangguaiClient(
     override suspend fun deviceSkus(goodsId: String): PangguaiResult<List<PangguaiSku>> =
         callAsync("/goods/normal/skus", listOf("goodsId" to goodsId)) { data -> parseSkus(data) }
 
+    // ---------------- 附近设备（只读） ----------------
+    //
+    // 这三个方法只做「发请求 + 丢给 PangguaiNearby 里的解析器」，不含任何业务判断：
+    // 排序、去重、空列表成因都在 PangguaiNearby.kt 里，方便 JVM 单测直接覆盖。
+
+    /** `/shower/goods/lastOrder`（目录 `last-order`）：用户上一次用过的设备，用来反推门店号。 */
+    suspend fun recentDeviceAsync(): PangguaiResult<PangguaiLastOrder> =
+        callAsync("/shower/goods/lastOrder", emptyList()) { data ->
+            (data as? JSONObject)?.toLastOrder()
+        }
+
+    /**
+     * `/shower/appoint/list`（目录 `appoint-list`，`required_form = [page, pageSize]`）。
+     *
+     * 只取第一页：目的是「用户最近在哪些门店预约过」，用来凑门店号，不是浏览全部订单。
+     * 解析器返回 `null` 表示 `data` 不是对象——结构异常时降级成空列表（没有历史门店可推断），
+     * 不让「附近设备」因为一个附加线索而整体失败。
+     */
+    suspend fun appointmentListAsync(): PangguaiResult<List<PangguaiAppointment>> =
+        callAsync(
+            PangguaiNearbyClient.APPOINT_LIST_PATH,
+            listOf("page" to "1", "pageSize" to PangguaiNearbyClient.APPOINT_PAGE_SIZE.toString()),
+        ) { data -> parseAppointments(data) ?: emptyList() }
+
+    /**
+     * `/appointNew/newNearByList`（目录 `supplementary_endpoints`，group「门店/附近设备」，必填只有 `shopId`）。
+     *
+     * 目录没有登记响应 schema，所以解析交给 [parseNearbyPayload]：它不是失败而是
+     * `recognized = false`，上层据此提示「接口格式可能已更新」，不会把结构变化误报成「该门店没有设备」。
+     * 返回类型是 `internal`，与接口 [PangguaiNearbyApi] 同级——`PangguaiClient` 类本身是 public，
+     * 这个方法也因此只能被同模块调用，正是想要的可见性。
+     */
+    internal suspend fun nearbyDevicesAsync(shopId: String): PangguaiResult<PangguaiNearbyPayload> =
+        callAsync(PangguaiNearbyClient.NEARBY_PATH, listOf("shopId" to shopId)) { data ->
+            parseNearbyPayload(data, shopId)
+        }
+
     override suspend fun unlockWater(
         goodsId: String,
         skuId: String,
