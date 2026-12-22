@@ -196,6 +196,7 @@ private fun AppRoot(vm: AppViewModel, externalRoute: String?, externalPortalUrl:
             "diagnostics", "diag" -> pages.add(Route.Diagnostics)
             "cpdaily" -> pages.add(Route.Cpdaily)
             "secondclass", "second-class", "sc" -> pages.add(Route.SecondClass)
+            "zyh", "volunteer", "志愿汇" -> pages.add(Route.Zyh)
                 "portal" -> pages.add(Route.WebLogin(com.ptu.campus.data.WebLoginKind.PORTAL, externalPortalUrl))
                 else -> when {
                     externalRoute.startsWith("assignment:") -> pages.add(Route.Todo(externalRoute.removePrefix("assignment:")))
@@ -316,6 +317,8 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
             onOpen = onOpen,
             secondClassSummary = com.ptu.campus.data.SecondClassSummary.text(vm.data.secondClass),
             secondClassLoggedIn = vm.data.secondClass.sessionValid == true,
+            zyhSummary = com.ptu.campus.data.ZyhHeadline.text(vm.data.zyh),
+            zyhLoggedIn = vm.data.zyh.synced && vm.data.zyh.sessionValid != false,
         )
         is Route.Timetable -> TimetableScreen(vm, onOpen, onBack = onBack)
         is Route.TimetableV1 -> TimetableScreen(vm, onOpen, onBack = onBack)
@@ -343,6 +346,8 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.PickupCodes -> PickupScreen(onBack)
         is Route.SecondClass -> com.ptu.campus.ui.screens.SecondClassScreen(vm, onBack) { onOpen(Route.SecondClassLogin) }
         is Route.SecondClassLogin -> com.ptu.campus.ui.screens.SecondClassLoginScreen(vm, onBack)
+        is Route.Zyh -> com.ptu.campus.ui.screens.ZyhScreen(vm, onBack, onOpenLogin = { onOpen(Route.ZyhLogin) })
+        is Route.ZyhLogin -> com.ptu.campus.ui.screens.ZyhLoginScreen(vm, onBack, onDone = onBack)
         is Route.Cpdaily -> CpdailyScreen(onBack, vm)
         is Route.Express -> Column(Modifier.fillMaxSize()) { com.ptu.campus.ui.TopBar("快递物流", onBack = onBack); ExpressScreen(vm, onOpen = { onOpen(it) }) }
         is Route.WidgetPreview -> WidgetPreviewScreen(onBack)

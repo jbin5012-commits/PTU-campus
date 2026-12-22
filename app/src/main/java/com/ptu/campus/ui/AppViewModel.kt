@@ -1846,6 +1846,83 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /**
+     * 微信网页授权换到的身份，等学生补齐「学号 + 身份证后六位」后再 bind。
+     *
+     * 官方 H5 是「先授权拿 openId，再在登录表单里填学号」，这里同序：
+     * WebView 回跳拿到 `code` → [loginSecondClassWithWechatCode] 换 openId →
+     * 界面据此提示「已授权，请填写学号」，再走 [loginSecondClassBind]。
+     */
+    var scWechat by mutableStateOf<com.ptu.campus.net.SecondClassWechatOauth.WechatUser?>(null)
+        private set
+
+    /** 微信授权成功后取回的真实 openId；没授权过返回空串。 */
+    fun secondClassWechatOpenId(): String = scStore.openId()
+
+    /**
+     * 上次已完成微信授权（openId 已落盘）但还没绑定：回到登录页时恢复「已授权」状态。
+     * 微信昵称/头像当时没有持久化，这里只恢复 openId，界面据此不再要求重新授权。
+     */
+    fun restoreSecondClassWechat() {
+        val openId = scStore.openId()
+        if (openId.isNotBlank() && com.ptu.campus.net.SecondClassWebSession.looksLikeOpenId(openId)) {
+            scWechat = com.ptu.campus.net.SecondClassWechatOauth.WechatUser(openId = openId)
+        }
+    }
+
+    /**
+     * 用微信授权回跳地址里的 `code` 换 openId 与头像。
+     *
+     * 这是官方 H5 的 `getToken`：`POST /basic/wechat/{appid}/greet {appid, code}`。
+     * 服务端持 AppSecret 完成 code → openId，客户端不需要 AppSecret。
+     * 成功后 openId 立刻落盘（后续 bind 与重登都要用），并保存微信昵称/头像供界面显示。
+     */
+    fun loginSecondClassWithWechatCode(code: String, onResult: (String?) -> Unit) {
+        if (scLoginBusy) return
+        scLoginBusy = true
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { com.ptu.campus.net.SecondClassLoginClient().exchangeWechatCode(code) }
+                    .getOrElse { e ->
+                        com.ptu.campus.net.SecondClassLoginClient.Outcome(
+                            false,
+                            message = "微信授权失败：${e.message ?: e.javaClass.simpleName}",
+                        )
+                    }
+            }
+            scLoginBusy = false
+            val wx = outcome.wechat
+            if (outcome.ok && wx != null) {
+                scWechat = wx
+                scStore.saveOpenId(wx.openId)
+                note("微信授权成功，请填写学号完成绑定")
+                onResult(null)
+            } else {
+                onResult(outcome.message.ifBlank { "微信授权失败，请重试" })
+            }
+        }
+    }
+
+    /**
+     * 用「已授权的微信身份 + 学号 + 身份证后六位」完成绑定（官方 bind 接口）。
+     *
+     * 与 1.9.1 的区别：openId 与 headImg 都来自微信，不再用本机伪标识与占位头像，
+     * 所以服务端能真正核对上这个人。
+     */
+    fun loginSecondClassBind(no: String, idNo: String, onResult: (String?) -> Unit) {
+        val wx = scWechat?.takeIf { it.isUsable }
+            ?: com.ptu.campus.net.SecondClassWechatOauth.WechatUser(openId = scStore.openId()).takeIf { it.isUsable }
+        if (wx == null) {
+            onResult("请先点「微信授权登录」，完成微信授权后再填学号")
+            return
+        }
+        startSecondClassLogin(
+            block = { com.ptu.campus.net.SecondClassLoginClient().bindWithWechat(no, idNo, wx) },
+            onResult = onResult,
+            onSuccess = { scWechat = null },
+        )
+    }
+
+    /**
      * 第二课堂原生登录：学号 + 身份证后六位 → 官方 `/basic/user/student/bind` → token。
      *
      * 成功后把 token 与学生 id 落盘，刷新会话标记并立刻同步一次；
@@ -1902,6 +1979,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun startSecondClassLogin(
         block: () -> com.ptu.campus.net.SecondClassLoginClient.Outcome,
         onResult: (String?) -> Unit,
+        onSuccess: () -> Unit = {},
     ) {
         if (scLoginBusy) return
         scLoginBusy = true
@@ -1922,6 +2000,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     account.userId,
                     account.schoolId.ifBlank { com.ptu.campus.net.SecondClassClient.DEFAULT_SCHOOL_ID },
                 )
+                onSuccess()
                 refreshSecondClassSessionFlag()
                 // 清掉旧快照里的失效状态，随后同步会用新 token 重新签名。
                 set { d -> d.copy(secondClass = d.secondClass.copy(sessionValid = true, error = "")) }
@@ -2305,5 +2384,191 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { CampusNetService.stop(getApplication()) }
         runCatching { JwClient.open(getApplication()).logout() }
         rescheduleReminders()
+    }
+
+    // ---------------- 志愿汇（api.zyh365.com，只读） ----------------
+
+    private var zyhSyncer: com.ptu.campus.net.ZyhSync? = null
+
+    private val zyhStore by lazy { com.ptu.campus.net.ZyhSessionStore(getApplication()) }
+
+    private fun zyhSync(): com.ptu.campus.net.ZyhSync =
+        zyhSyncer ?: com.ptu.campus.net.ZyhSync(getApplication(), zyhStore).also { zyhSyncer = it }
+
+    /** 是否已登录（token/at/zyzid 三件套齐全）。 */
+    var zyhHasSession by mutableStateOf(false)
+        private set
+
+    /** 正在拉数据。 */
+    var zyhBusy by mutableStateOf(false)
+        private set
+
+    /** 正在登录。 */
+    var zyhLoginBusy by mutableStateOf(false)
+        private set
+
+    /** 已登录账号的手机号（打码后展示）。 */
+    var zyhMobile by mutableStateOf("")
+        private set
+
+    /** 当前查看的活动时数年份。 */
+    var zyhYear by mutableStateOf(java.util.Calendar.getInstance().get(java.util.Calendar.YEAR))
+        private set
+
+    fun refreshZyhSessionFlag() {
+        zyhHasSession = zyhStore.hasSession()
+        zyhMobile = zyhStore.mobile()
+    }
+
+    /**
+     * 志愿汇原生登录。
+     *
+     * 走到这里说明用户已经主动填了账号密码：成功后凭据落
+     * [com.ptu.campus.net.ZyhSessionStore]（不进 AppData、不进备份），
+     * 紧接着同步一次，页面不用再点刷新。
+     */
+    fun loginZyh(account: String, password: String, onResult: (String?) -> Unit) {
+        if (zyhLoginBusy) return
+        val user = account.trim()
+        if (user.isEmpty() || password.isEmpty()) {
+            onResult("请输入手机号/账号与密码")
+            return
+        }
+        zyhLoginBusy = true
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { com.ptu.campus.net.ZyhClient().login(user, password) }
+                    .getOrElse { e ->
+                        com.ptu.campus.data.ZyhLoginOutcome(
+                            ok = false,
+                            message = "登录失败：${e.message ?: e.javaClass.simpleName}",
+                        )
+                    }
+            }
+            zyhLoginBusy = false
+            if (outcome.ok) {
+                refreshZyhSessionFlag()
+                note("志愿汇登录成功")
+                syncZyh(silent = true)
+                onResult(null)
+            } else {
+                onResult(outcome.message.ifBlank { "登录失败，请检查账号密码" })
+            }
+        }
+    }
+
+    /** 全量刷新：资料 + 汇总 + 荣誉时数首页 + 当年活动时数。 */
+    fun syncZyh(silent: Boolean = false) {
+        if (zyhBusy) return
+        refreshZyhSessionFlag()
+        val sync = zyhSync()
+        val cached = data.zyh
+        if (!sync.canSync()) {
+            if (!silent) note("还没有志愿汇会话：请先登录")
+            return
+        }
+        zyhBusy = true
+        viewModelScope.launch {
+            val merged = withContext(Dispatchers.IO) {
+                runCatching { sync.refresh(cached, zyhYear) }.getOrElse { e ->
+                    cached.copy(error = "同步失败：${e.message ?: e.javaClass.simpleName}")
+                }
+            }
+            zyhBusy = false
+            set { d -> d.copy(zyh = merged) }
+            if (merged.sessionValid == false) {
+                zyhHasSession = false
+                zyhStore.clearAuth()
+            }
+            if (!silent) {
+                when {
+                    merged.error.isNotBlank() -> note(merged.error)
+                    merged.synced -> note("志愿汇已刷新")
+                }
+            }
+        }
+    }
+
+    /** 进入页面时按需刷新：10 分钟内不重复打接口。 */
+    fun syncZyhIfStale() {
+        refreshZyhSessionFlag()
+        if (!zyhHasSession) return
+        val fresh = System.currentTimeMillis() - data.zyh.updatedAt in 0L until 10 * 60_000L
+        if (data.zyh.synced && fresh) return
+        syncZyh(silent = data.zyh.synced)
+    }
+
+    /** 荣誉时数翻页。 */
+    fun zyhLoadMore() {
+        if (zyhBusy) return
+        val cached = data.zyh
+        if (!cached.hasMore) return
+        val page = cached.history.size / 10 + 1
+        zyhBusy = true
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                runCatching { zyhSync().loadMore(cached, page) }.getOrElse { cached }
+            }
+            zyhBusy = false
+            set { d -> d.copy(zyh = next) }
+        }
+    }
+
+    /** 切换活动时数年份。 */
+    fun zyhSetYear(year: Int) {
+        if (zyhBusy || year == zyhYear) return
+        zyhYear = year
+        val cached = data.zyh
+        zyhBusy = true
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                runCatching { zyhSync().activityYear(cached, year) }
+                    .getOrElse { cached.copy(error = "活动时数加载失败：${it.message}") }
+            }
+            zyhBusy = false
+            set { d -> d.copy(zyh = next) }
+        }
+    }
+
+    /** 退出志愿汇：清凭据与快照。 */
+    fun zyhSignOut() {
+        zyhSync().signOut()
+        zyhHasSession = false
+        zyhMobile = ""
+        set { d -> d.copy(zyh = com.ptu.campus.data.ZyhData()) }
+        note("已退出志愿汇")
+    }
+
+    /**
+     * 设定「我的」页展示的志愿时长（小时）。
+     *
+     * 纯本机展示值：不写进志愿汇快照，也不影响任何同步。传空串清除覆盖，
+     * 回到志愿汇接口返回的真实时长。
+     */
+    fun setVolunteerHours(raw: String) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == ".") {
+            set { d -> d.copy(volunteerHours = "") }
+            note("已恢复为志愿汇实际时长")
+            return
+        }
+        val num = trimmed.toDoubleOrNull()
+        if (num == null || num < 0 || num.isNaN() || num.isInfinite()) {
+            note("请输入不小于 0 的数字")
+            return
+        }
+        // 规范化：去掉前导零与多余小数位，避免 "0128.5" / "128.500" 这类输入原样上屏。
+        val v = if (num == 0.0 || num % 1.0 == 0.0) num.toLong().toString() else String.format("%.1f", num)
+        set { d -> d.copy(volunteerHours = v) }
+        note("志愿时长已更新为 ${v}h（仅本机显示）")
+    }
+
+    /** 「我的」页展示用的志愿时长文本：有手动值用手动值，否则取志愿汇同步的真实值。 */
+    fun volunteerHoursText(): String {
+        val manual = data.volunteerHours
+        if (manual.isNotBlank()) return manual
+        val s = data.zyh.summary
+        val v = s.total
+        return if (v % 1.0 == 0.0) v.toLong().toString() else String.format("%.1f", v)
     }
 }

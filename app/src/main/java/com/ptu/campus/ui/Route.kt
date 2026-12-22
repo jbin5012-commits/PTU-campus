@@ -40,6 +40,10 @@ sealed class Route {
     object SecondClass : Route()
     /** 第二课堂官方 H5 登录（WebView，只用来产出 Authorization 与 Cookie）。 */
     object SecondClassLogin : Route()
+    /** 志愿汇：志愿服务时长 / 益币 / 排行只读浏览（api.zyh365.com）。 */
+    object Zyh : Route()
+    /** 志愿汇账号密码登录。 */
+    object ZyhLogin : Route()
     /** 胖乖生活：短信登录与饮水 / 洗烘设备只读查询。 */
     object Pangguai : Route()
     /** 悠洗：洗衣机 / 烘干机实时状态只读查询。 */

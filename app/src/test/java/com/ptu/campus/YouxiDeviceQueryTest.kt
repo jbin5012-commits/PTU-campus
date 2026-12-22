@@ -13,11 +13,13 @@ import com.ptu.campus.youxi.YouxiResult
 import com.ptu.campus.youxi.YouxiStateDict
 import com.ptu.campus.youxi.YouxiUser
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,40 +43,50 @@ class YouxiDeviceQueryTest {
     }
 
     private class GateApi : YouxiApi {
+        /** 直接在这个调度器挂起等待，默认跟 query 一致；需要与 runBlocking 隔离的用例可换成 IO。 */
+        var dispatcher: CoroutineDispatcher = Dispatchers.Default
         var deviceGates = mutableListOf<Gate<List<YouxiDevice>>>()
         var stateGates = mutableListOf<Gate<Map<Int, String>>>()
         var userGates = mutableListOf<Gate<YouxiUser>>()
         var marketGates = mutableListOf<Gate<YouxiMarketUser>>()
         var deviceTypeRequests = mutableListOf<Int>()
 
-        override suspend fun userInfo(): YouxiResult<YouxiUser> {
+        override suspend fun userInfo(): YouxiResult<YouxiUser> = withContext(dispatcher) {
             val gate = Gate<YouxiUser>()
             userGates.add(gate)
-            return gate.deferred.await()
+            gate.deferred.await()
         }
 
-        override suspend fun marketUser(): YouxiResult<YouxiMarketUser> {
+        override suspend fun marketUser(): YouxiResult<YouxiMarketUser> = withContext(dispatcher) {
             val gate = Gate<YouxiMarketUser>()
             marketGates.add(gate)
-            return gate.deferred.await()
+            gate.deferred.await()
         }
 
-        override suspend fun devices(deviceType: Int): YouxiResult<List<YouxiDevice>> {
+        override suspend fun devices(deviceType: Int): YouxiResult<List<YouxiDevice>> = withContext(dispatcher) {
             deviceTypeRequests.add(deviceType)
             val gate = Gate<List<YouxiDevice>>()
             deviceGates.add(gate)
-            return gate.deferred.await()
+            gate.deferred.await()
         }
 
-        override suspend fun states(): YouxiResult<Map<Int, String>> {
+        override suspend fun states(): YouxiResult<Map<Int, String>> = withContext(dispatcher) {
             val gate = Gate<Map<Int, String>>()
             stateGates.add(gate)
-            return gate.deferred.await()
+            gate.deferred.await()
         }
     }
 
-    private class Harness(val api: GateApi = GateApi()) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private class Harness(
+        val api: GateApi = GateApi(),
+        scopeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+        apiDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ) {
+        init {
+            api.dispatcher = apiDispatcher
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + scopeDispatcher)
         val states = mutableListOf<YouxiDeviceSnapshot>()
         var unauthorizedCount = 0
         val query = YouxiDeviceQuery(
@@ -130,7 +142,10 @@ class YouxiDeviceQueryTest {
         estimatedFinishTime = "",
     )
 
-    private fun awaitUntil(timeoutMs: Long = 15_000, condition: () -> Boolean) = runBlocking {
+    // runBlocking 默认把续体钉在调用线程（= 这里唯一的 Default worker），而协程体（query 的 onState）
+    // 用的也是 Dispatchers.Default：两方抢同一个 worker 时用例永远等不到下一次唤醒，只剩超时。
+    // 显式给 Default 上下文，runBlocking 就会把等待交给事件循环，默认调度器有空线程立刻推进。
+    private fun awaitUntil(timeoutMs: Long = 15_000, condition: () -> Boolean) = runBlocking(Dispatchers.Default) {
         withTimeout(timeoutMs) {
             while (!condition()) kotlinx.coroutines.delay(5)
         }

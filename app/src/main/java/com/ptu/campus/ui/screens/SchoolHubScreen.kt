@@ -52,11 +52,13 @@ fun SchoolHubScreen(
     onOpen: (Route) -> Unit,
     secondClassSummary: String = "",
     secondClassLoggedIn: Boolean = false,
+    zyhSummary: String = "",
+    zyhLoggedIn: Boolean = false,
 ) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     // 第二课堂在合集里也出现，主推位单列，列表里跳过它避免重复。
-    val entries = V2Catalog.school.filter { it.route != Route.SecondClass }
+    val entries = V2Catalog.school.filter { it.route != Route.SecondClass && it.route != Route.Zyh }
 
     Column(Modifier.fillMaxSize()) {
         TopBar("学校功能", onBack)
@@ -106,6 +108,37 @@ fun SchoolHubScreen(
                                 else -> "未登录 · 点此登录后查看学分与活动"
                             },
                             color = if (secondClassLoggedIn || secondClassSummary.isNotBlank()) p.textDim else p.accent,
+                            fontSize = t.type.caption,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            PtuCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { onOpen(Route.Zyh) },
+                padding = PaddingValues(t.spacing.lg),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    HubIconTile(V2Catalog.zyh)
+                    Spacer(Modifier.width(t.spacing.md))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            V2Catalog.zyh.label,
+                            color = p.text,
+                            fontSize = t.type.section,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            when {
+                                zyhSummary.isNotBlank() -> zyhSummary
+                                zyhLoggedIn -> V2Catalog.zyh.subtitle
+                                else -> "未登录 · 点此登录后查看志愿服务时长"
+                            },
+                            color = if (zyhLoggedIn || zyhSummary.isNotBlank()) p.textDim else p.accent,
                             fontSize = t.type.caption,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,

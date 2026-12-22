@@ -93,6 +93,7 @@ fun V2MePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
     var editProfile by remember { mutableStateOf(false) }
     var syncSettings by remember { mutableStateOf(false) }
     var personalize by remember { mutableStateOf(false) }
+    var editHours by remember { mutableStateOf(false) }
     val kd = vm.kdLoggedIn()
 
     val anyBound = data.jwLoggedIn || data.chaoxingLoggedIn || data.wanxiaoLoggedIn || data.identity.loggedIn
@@ -164,6 +165,13 @@ fun V2MePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
                                 contentDescription = if (loggedInAny) "已绑定校园账号" else "未绑定校园账号",
                                 tint = if (loggedInAny) p.accent else p.tertiary.copy(alpha = 0.5f),
                                 modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            // 志愿时长：紧跟认证徽标，点一下即可改成自己填的数字（仅本机显示）。
+                            VolunteerHoursPill(
+                                hours = vm.volunteerHoursText(),
+                                edited = data.volunteerHours.isNotBlank(),
+                                onClick = { editHours = true },
                             )
                         }
                         Spacer(Modifier.height(3.dp))
@@ -351,6 +359,9 @@ fun V2MePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
     if (personalize) {
         PersonalizeDialog(vm, onOpen) { personalize = false }
     }
+    if (editHours) {
+        VolunteerHoursDialog(vm) { editHours = false }
+    }
 }
 
 /**
@@ -358,6 +369,106 @@ fun V2MePage(vm: AppViewModel, onOpen: (Route) -> Unit) {
  * Android 的 ClipData 走 Binder，事务上限约 1MB；超过就只写文件，不进剪贴板。
  */
 private const val CLIPBOARD_SAFE_CHARS = 200_000
+
+/**
+ * 昵称后、认证徽标旁的志愿时长胶囊。
+ *
+ * `edited` 为 true 表示当前值是用户手填的（本机覆盖），用描边样式与接口值区分开，
+ * 视觉上仍然跟徽标同一行，不抢头像和昵称的位置。
+ */
+@Composable
+private fun VolunteerHoursPill(hours: String, edited: Boolean, onClick: () -> Unit) {
+    val p = v2Palette()
+    val ink = if (edited) p.accent else p.tertiary
+    Row(
+        modifier = Modifier
+            .heightIn(min = 22.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(p.accent.copy(alpha = if (p.dark) 0.16f else 0.09f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$hours h",
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = ink,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 手动改志愿时长；留空即清除覆盖，回到志愿汇同步回来的真实时长。 */
+@Composable
+private fun VolunteerHoursDialog(vm: AppViewModel, onDismiss: () -> Unit) {
+    val p = v2Palette()
+    val data = vm.data
+    // 已有手动值时展示它；否则留空并提示「当前为接口值」，避免把真实值预填成一个可被误解的输入。
+    var text by remember { mutableStateOf(data.volunteerHours) }
+    val fieldColors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+        focusedTextColor = p.text,
+        unfocusedTextColor = p.text,
+        focusedBorderColor = p.accent,
+        unfocusedBorderColor = p.hairline,
+        cursorColor = p.accent,
+        focusedLabelColor = p.accent,
+        unfocusedLabelColor = p.secondary,
+    )
+    V2DialogSurface(onDismiss = onDismiss, title = "志愿时长") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "显示在昵称旁的认证徽标后面。只改本机显示，不影响志愿汇里的真实记录。",
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = p.secondary,
+            )
+            OutlinedTextField(
+                value = text,
+                onValueChange = { raw ->
+                    // 只允许「数字 + 至多一个小数点」，并限一位小数。
+                    val cleaned = raw.filter { it.isDigit() || it == '.' }
+                    val dot = cleaned.indexOf('.')
+                    val ok = if (dot < 0) cleaned.take(6) else {
+                        cleaned.substring(0, dot + 1) + cleaned.substring(dot + 1).filter { it.isDigit() }.take(1)
+                    }
+                    text = ok.take(8)
+                },
+                label = { Text(if (data.volunteerHours.isBlank()) "小时（留空 = 志愿汇实际时长）" else "小时") },
+                placeholder = { Text(vm.volunteerHoursText()) },
+                singleLine = true,
+                colors = fieldColors,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                V2PillButtonOutline("取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+                V2PillButton(
+                    "保存",
+                    onClick = { vm.setVolunteerHours(text); onDismiss() },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { vm.setVolunteerHours(""); onDismiss() }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    "恢复为志愿汇实际时长",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = p.accent,
+                )
+            }
+        }
+    }
+}
 
 private fun stamp(epoch: Long): String =
     SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(epoch))

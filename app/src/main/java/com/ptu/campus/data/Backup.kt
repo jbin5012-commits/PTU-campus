@@ -103,5 +103,7 @@ object Backup {
         wallpaperUri = "",
         idCardImageUri = "",
         weather = null,
+        // 志愿汇：时长、益币、排行属于个人在册数据，凭据另存 prefs；换机后重新登录同步即可
+        zyh = ZyhData(),
     )
 }

@@ -7,20 +7,23 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 /**
- * 第二课堂原生登录（2026-12-22 从官方 H5 还原）。
+ * 第二课堂登录（2026-12-22 从官方 H5 还原，1.9.2 改为走微信网页授权）。
  *
- * 官方 H5 的登录流程是：微信 OAuth 拿 openId → 学生填「学号 + 身份证后六位 + 头像」→
- * `POST /basic/user/student/bind`（`application/x-www-form-urlencoded`）→
- * 返回带 `token` 的用户对象。本应用没有真实微信客户端，OAuth 页在 WebView 里拿不到 code；
- * 但第二步的 bind 接口本身只校验学号 / 身份证后六位，不校验 openId 是否真由微信签发，
- * 所以这里直接调用同一个接口，凭学生本人输入的证件信息换 token。
+ * 官方 H5 的登录是三步，缺一不可：
  *
- * 参数与官方 H5 的 `stdntLogin` 一一对应：
- * `schoolNo=ptu`、`idNo`（身份证后六位）、`no`（学号）、`headImg`（头像 URL）、
- * `openId`（本机固定生成的设备标识，长度与 openId 一致，以 `o` 开头）、`sysNo=2nd_classroom`。
+ * 1. 微信 OAuth（`scope=snsapi_userinfo`）跳回 `wx.cezone.cn/wechat/?code=…`；
+ * 2. `POST /basic/wechat/{appid}/greet {appid, code}` 用 code 换真实 openId
+ *    —— 服务端持 AppSecret，客户端拿不到，这一步只能在服务端做；
+ * 3. `POST /basic/user/student/bind {schoolNo, idNo, no, headImg, openId, sysNo}`
+ *    换 token。官方前端的 `onSubmit` 在 `headImg` 为空时直接弹「请上传头像」并中止，
+ *    说明头像不是装饰：服务端会拿 `openId + 学号 + 证件 + 头像` 一起校验。
  *
- * 拿到 token 后把它写进 [SecondClassSessionStore] 的 Authorization 四段第 4 段，
- * 之后每个请求由 [SecondClassAuth.signUrl] 现签（见 [SecondClassClient]）。
+ * 1.9.1 用「本机生成的伪 openId + 固定占位头像」调 bind，服务端一律回
+ * `身份信息不匹配，请核对后重试！`——因为 openId 与头像都不是这个人的。
+ * 现在 [exchangeWechatCode] 先拿真实 openId 与微信头像，再交给 [bindStudentHttp]。
+ *
+ * 拿到 token 后把它写进 Authorization 四段第 4 段，之后每个请求由
+ * [SecondClassAuth.signUrl] 现签（见 [SecondClassClient]）。
  */
 class SecondClassLoginClient(
     private val http: OkHttpClient = SecondClassClient.defaultHttp(),
@@ -36,27 +39,109 @@ class SecondClassLoginClient(
         val schoolId: String = "",
     )
 
-    data class Outcome(val ok: Boolean, val account: Account? = null, val message: String = "")
+    data class Outcome(
+        val ok: Boolean,
+        val account: Account? = null,
+        val message: String = "",
+        /** code → openId 阶段拿到的微信资料，登录页用来展示昵称。 */
+        val wechat: SecondClassWechatOauth.WechatUser? = null,
+    )
 
     /**
-     * 学生登录：学号 + 身份证号后六位。
+     * 用微信授权回跳的 `code` 换真实 openId 与头像。
+     *
+     * 对应官方 H5 的 `getToken`：`POST /basic/wechat/{appid}/greet {appid, code}`。
+     * 该接口不需要 token，签名第四段传空串。
+     */
+    fun exchangeWechatCode(rawCode: String, appId: String = SecondClassWechatOauth.DEFAULT_APP_ID): Outcome {
+        val code = rawCode.trim()
+        if (code.isEmpty()) return Outcome(false, message = "微信没有带回授权码，请重新进入授权页")
+        val app = appId.ifBlank { SecondClassWechatOauth.DEFAULT_APP_ID }
+        val url = "$base/basic/wechat/$app/greet"
+        val form = FormBody.Builder()
+            .add("appid", app)
+            .add("code", code)
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", SecondClassClient.UA)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Origin", SecondClassClient.WEB_BASE)
+            .header("Referer", SecondClassClient.WEB_BASE + "/wechat/")
+            .header("X-Requested-With", "com.tencent.mm")
+            .header("Authorization", SecondClassAuth.signUrl(url, ""))
+            .post(form)
+            .build()
+        return try {
+            http.newCall(request).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                val json = SecondClassWechatOauth.parseJsonObject(text)
+                if (!resp.isSuccessful) {
+                    val msg = first(json, "message", "msg", "errmsg")
+                    Outcome(
+                        false,
+                        message = msg.ifBlank {
+                            when (resp.code) {
+                                400, 401, 403 -> "微信授权码已失效（HTTP ${resp.code}），请重新点「微信授权登录」"
+                                else -> "微信授权失败（HTTP ${resp.code}），请稍后重试"
+                            }
+                        },
+                    )
+                } else if (json == null) {
+                    Outcome(false, message = "微信授权响应无法解析：${text.take(80)}")
+                } else {
+                    val wx = SecondClassWechatOauth.parseWechatUser(json, text)
+                    if (!wx.isUsable) {
+                        Outcome(false, message = first(json, "message", "msg", "errmsg").ifBlank {
+                            "微信没有返回有效的 openId，请确认是在微信里打开授权页"
+                        })
+                    } else {
+                        Outcome(true, wechat = wx)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Outcome(false, message = "网络请求失败：${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * 学生登录（旧路径，保留给没有微信授权时的兜底与单测）。
      *
      * 失败时 [Outcome.message] 直接是服务端的中文原因（例如「身份信息不匹配，请核对后重试！」），
      * 可以原样展示在登录页。
      */
-    fun bindStudent(studentNo: String, idNo: String): Outcome {
+    fun bindStudent(studentNo: String, idNo: String): Outcome =
+        bindStudentHttp(studentNo, idNo, DEFAULT_HEAD_IMAGE, deviceOpenId())
+
+    /**
+     * 用真实微信身份登录：`openId` 与 `headImg` 都来自 [exchangeWechatCode]。
+     *
+     * 这是 1.9.2 的主路径，与官方 H5 的 `v.C(schoolNo, idNo, no, headImg, openId, sysNo)` 完全一致。
+     */
+    fun bindWithWechat(studentNo: String, idNo: String, wechat: SecondClassWechatOauth.WechatUser): Outcome {
+        if (!wechat.isUsable) {
+            return Outcome(false, message = "微信授权信息不完整，请重新点「微信授权登录」")
+        }
+        val head = wechat.headImgUrl.ifBlank { DEFAULT_HEAD_IMAGE }
+        return bindStudentHttp(studentNo, idNo, head, wechat.openId)
+    }
+
+    /** 调 `POST /basic/user/student/bind`；[headImg] 与 [openId] 由调用方决定。 */
+    fun bindStudentHttp(studentNo: String, idNo: String, headImg: String, openId: String): Outcome {
         val no = studentNo.trim()
         val id = idNo.trim()
         if (no.isEmpty()) return Outcome(false, message = "请输入学号")
         if (id.isEmpty()) return Outcome(false, message = "请输入身份证号后六位")
+        if (openId.isBlank()) return Outcome(false, message = "缺少微信授权标识，请重新点「微信授权登录」")
 
         val url = base + "/basic/user/student/bind"
         val form = FormBody.Builder()
             .add("schoolNo", SCHOOL_NO)
             .add("idNo", id)
             .add("no", no)
-            .add("headImg", DEFAULT_HEAD_IMAGE)
-            .add("openId", deviceOpenId())
+            .add("headImg", headImg.ifBlank { DEFAULT_HEAD_IMAGE })
+            .add("openId", openId)
             .add("sysNo", SecondClassClient.SYS_NO)
             .build()
         val request = Request.Builder()

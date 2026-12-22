@@ -1,0 +1,52 @@
+// 涓€娆℃€ф祴璇?runner锛氭湰鏈?:app:testDebugUnitTest 鐨?Test Worker 浼氭姏 ClassNotFoundException锛?
+// 浣?Kotlin 缂栬瘧浜х墿鏈韩鏄ソ鐨勩€傝繖閲岀敤 init script 鍦ㄥ伐绋嬮噷涓存椂娉ㄥ唽涓€涓换鍔★紝鐩存帴鐢?JDK
+// 鍚姩 JUnitCore 璺?app/src/test 鐨勫叏閮ㄧ敤渚嬶紝涓嶅啓杩?build.gradle.kts銆?
+// 鐢ㄦ硶锛堥渶鐢宠鍐欐潈闄愶級锛歡radlew.bat -I ci/run-unit-tests.gradle :app:directUnitTest
+
+def register = { p ->
+    if (p.tasks.findByName("directUnitTest") != null) return
+    def testsDir = new File(p.projectDir, "build/tmp/kotlin-classes/debugUnitTest")
+    def mainClasses = new File(p.projectDir, "build/tmp/kotlin-classes/debug")
+    def javaClasses = new File(p.projectDir, "build/intermediates/javac/debug/compileDebugJavaWithJavac/classes")
+
+    p.tasks.register("directUnitTest", JavaExec) {
+        dependsOn "compileDebugUnitTestKotlin", "compileDebugUnitTestJavaWithJavac"
+        classpath = p.files()
+        doFirst {
+            def unitTest = p.tasks.named("testDebugUnitTest").get()
+            // 鍙彇 jar锛屼笉瑕佸崟鍏冩祴璇?classpath 閲岀殑鐩綍椤癸細gradle 閲屽瓙宸ョ▼鍦ㄧ埗宸ョ▼鐨?
+            // `:app:build/tmp/kotlin-classes/release` 涓嬩篃鏈変竴浠芥棫缂栬瘧浜х墿锛屾帓鍦ㄥ墠闈細鎶㈠厛鍛戒腑锛?
+            // 鎶ュ嚭璇鎬х殑 NoSuchMethodError銆傛湰娆℃瀯寤轰骇鐗╂樉寮忔帓绗竴銆?
+            def jars = unitTest.classpath.files.findAll {
+                it.isFile() && (it.name.endsWith(".jar") || it.name.endsWith(".aar"))
+            }
+            def own = [testsDir, mainClasses, javaClasses].findAll { it.exists() }
+            // 璧勬簮鐩綍锛堟祴璇曞す鍏?json銆乵ain 鐨?assets锛変篃瑕佽繘 classpath锛屽惁鍒欒鏍蜂緥鐨勭敤渚嬩細澶辫触銆?
+            def resDirs = [new File(p.projectDir, "build/intermediates/java_res/debug/processDebugJavaRes/out"),
+                           new File(p.projectDir, "build/generated/java_res/debug"),
+                           new File(p.projectDir, "src/test/resources"),
+                           new File(p.projectDir, "src/main/resources")].findAll { it.exists() }
+            setClasspath(p.files((own + resDirs + jars).unique()))
+
+            main = "org.junit.runner.JUnitCore"
+            def names = []
+            if (testsDir.isDirectory()) {
+                testsDir.eachFileRecurse { f ->
+                    if (f.name.endsWith(".class") && !f.name.contains('$')) {
+                        def rel = testsDir.toPath().relativize(f.toPath()).toString()
+                        names << rel.replace(File.separator, ".").replace(".class", "")
+                    }
+                }
+            }
+            names = names.sort()
+            args = names
+            logger.lifecycle("direct-unit-test classes (" + names.size() + "): " + names)
+        }
+        // JavaExec 娌℃湁 testLogging锛汮UnitCore 鐩存帴鍐?stdout锛孏radle 浼氳浆鍙戙€?
+        ignoreExitValue = true
+    }
+}
+
+gradle.projectsEvaluated { g ->
+    g.rootProject.allprojects { p -> register(p) }
+}

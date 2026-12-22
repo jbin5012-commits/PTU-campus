@@ -103,6 +103,12 @@ object V2Catalog {
         Color(0xFF18A5C4), "第二课堂 学分 活动 排行 素质拓展 素拓 sc",
     )
 
+    /** 志愿汇：志愿服务时长、益币与排行（api.zyh365.com），读 `Zyh` 的缓存。 */
+    val zyh = V2Service(
+        "zyh", "志愿汇", "志愿服务时长、益币与排行", Icons.Rounded.FavoriteBorder, Route.Zyh,
+        Color(0xFFE8503C), "志愿汇 志愿 服务 时长 荣誉时数 活动时数 益币 公益 zyh",
+    )
+
     /** 学校功能合集：校内系统的集中入口页（教务 / 图书馆 / 校园卡 / 第二课堂 …）。 */
     val schoolHub = V2Service(
         "school-hub", "学校功能", "教务、图书馆、校园卡与第二课堂合集", Icons.Rounded.Apartment, Route.SchoolHub,
@@ -126,6 +132,7 @@ object V2Catalog {
         V2Service("school-chaoxing", "学习通", "课程作业与考试同步", Icons.Rounded.MenuBook, Route.Chaoxing, Color(0xFFF2544B), "学习通 超星 作业 网课"),
         V2Service("school-cnet", "校园网", "自动认证与网络守护", Icons.Rounded.Wifi, Route.CampusNet, Color(0xFF1B82F7), "上网 宽带 认证 wifi 网络"),
         secondClass,
+        zyh,
         V2Service("school-calendar", "校历", "学期周次与日期对照", Icons.Rounded.EventNote, Route.Calendar, Color(0xFFF5A00C), "校历 周次 开学"),
         V2Service("school-import", "导入课表 / 考试", "从教务或文件导入", Icons.Rounded.Inventory2, Route.Import, Color(0xFF18A5C4), "导入 课表 考试"),
     )
@@ -139,12 +146,14 @@ object V2Catalog {
         V2Service("energy", "宿舍水电", "余量、账单与充值记录", Icons.Rounded.Bolt, Route.PerfectCampus, Color(0xFF1CB5CF), "水电 电费 水费"),
         V2Service("youxi-query", "洗衣房", "见洗衣机、烘干机有没有空机、还剩多久", Icons.Rounded.DryCleaning, Route.Laundry, Color(0xFF1B82F7), "洗衣 洗衣机 烘干机 洗衣房 空闲 悠洗 胖乖"),
         secondClass,
+        zyh,
     )
 
     /** 其余入口：搜索、编辑与「更多服务」里可访问。 */
     val more: List<V2Service> = listOf(
         laundry,
         secondClass,
+        zyh,
         schoolHub,
         V2Service("identity", "校园身份码", "门禁通行与校园身份凭证", Icons.Rounded.Badge, Route.Identity, Color(0xFF18A5C4), "身份码 门禁 条码"),
         V2Service("payment", "付款二维码", "食堂与校园商户快捷支付", Icons.Rounded.QrCode2, Route.Payment, Color(0xFF1B82F7), "付款码 支付 食堂 消费"),

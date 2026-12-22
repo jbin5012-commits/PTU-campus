@@ -72,6 +72,19 @@ class SecondClassSessionStore(context: Context) {
     fun studentUserId(): String = prefs.getString(KEY_UID, null).orEmpty()
     fun schoolId(): String = prefs.getString(KEY_SCHOOL, null).orEmpty()
 
+    /**
+     * 微信网页授权拿到的真实 openId（1.9.2 起）。
+     *
+     * 它只在登录那一刻有用（bind 时服务端要核对），但会让重复登录免于再走一次微信：
+     * 已经绑过微信的学号可以先用它换 token（见 [SecondClassLoginClient.recoverByOpenId]）。
+     */
+    fun openId(): String = prefs.getString(KEY_OPEN_ID, null).orEmpty()
+
+    fun saveOpenId(openId: String) {
+        val v = openId.trim()
+        prefs.edit().apply { if (v.isBlank()) remove(KEY_OPEN_ID) else putString(KEY_OPEN_ID, v) }.apply()
+    }
+
     fun saveIdentity(studentUserId: String, schoolId: String) {
         prefs.edit()
             .putString(KEY_UID, studentUserId.trim())
@@ -99,6 +112,7 @@ class SecondClassSessionStore(context: Context) {
         private const val KEY_COOKIE = "cookie"
         private const val KEY_UID = "student_user_id"
         private const val KEY_SCHOOL = "school_id"
+        private const val KEY_OPEN_ID = "wechat_open_id"
         private const val KEY_LAST_SYNC = "last_sync_at"
 
         /** 解析 `a=1; b=2` 形式的 Cookie 串；值里带 `=` 也保留。 */

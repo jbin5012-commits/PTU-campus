@@ -413,6 +413,13 @@ data class AppData(
     /** 最近一次成功的首页天气（离线仍显示）。 */
     val weather: WeatherNow? = null,
     /**
+     * 志愿时长的手动值（小时，字符串原样保存，空串表示用接口值）。
+     *
+     * 「我的」页昵称旁的蓝色认证徽标后面展示志愿时长，用户点一下就能改成自己填的数字；
+     * 这是纯本机展示覆盖，不改接口数据、不参与同步，清空即回到志愿汇返回的真实时长。
+     */
+    val volunteerHours: String = "",
+    /**
      * 第二课堂（wx.cezone.cn）快照：学分明细、活动列表、字典与徽标。
      *
      * 只存**展示用**数据；Authorization / Cookie 属于凭据，落在
@@ -420,6 +427,13 @@ data class AppData(
      * 不进 AppData，避免被「导出备份」带走。
      */
     val secondClass: SecondClassData = SecondClassData(),
+    /**
+     * 志愿汇（api.zyh365.com）快照：总时长、荣誉时数明细、按年活动时数。
+     *
+     * 同 [secondClass]，这里只存展示数据；token / at / zyzid 三件套落在
+     * [com.ptu.campus.net.ZyhSessionStore] 自己的 SharedPreferences 里，不进 AppData。
+     */
+    val zyh: ZyhData = ZyhData(),
 ) {
     companion object {
         const val DEFAULT_PORTAL_URL =
@@ -751,8 +765,10 @@ object Codec {
         root.put("ykt", yktToJson(d.ykt))
         root.put("assignmentLeadMinutes", d.assignmentLeadMinutes)
         root.put("examLeadMinutes", d.examLeadMinutes)
+        root.put("volunteerHours", d.volunteerHours)
         d.weather?.let { root.put("weather", weatherToJson(it)) }
         root.put("secondClass", SecondClassCodec.toJson(d.secondClass))
+        root.put("zyh", ZyhCodec.toJson(d.zyh))
         val ov = JSONObject()
         d.classroomOverrides.forEach { (k, v) -> ov.put(k, v) }
         root.put("classroomOverrides", ov)
@@ -870,9 +886,11 @@ object Codec {
             gradesTerm = root.str("gradesTerm", ""),
             ykt = root.optJSONObject("ykt")?.let { yktFromJson(it) } ?: YktAccount(),
             assignmentLeadMinutes = root.optInt("assignmentLeadMinutes", 60).coerceIn(0, 7 * 24 * 60),
-            examLeadMinutes = root.optInt("examLeadMinutes", 60).coerceIn(0, 7 * 24 * 60),
+        examLeadMinutes = root.optInt("examLeadMinutes", 60).coerceIn(0, 7 * 24 * 60),
+        volunteerHours = root.optString("volunteerHours", ""),
             weather = root.optJSONObject("weather")?.let { weatherFromJson(it) },
-            secondClass = root.optJSONObject("secondClass")?.let { SecondClassCodec.fromJson(it) } ?: SecondClassData(),
+        secondClass = root.optJSONObject("secondClass")?.let { SecondClassCodec.fromJson(it) } ?: SecondClassData(),
+        zyh = root.optJSONObject("zyh")?.let { ZyhCodec.fromJson(it) } ?: ZyhData(),
         )
     }
 }

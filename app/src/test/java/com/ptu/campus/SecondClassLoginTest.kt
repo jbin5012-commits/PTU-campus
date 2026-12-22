@@ -2,6 +2,7 @@ package com.ptu.campus
 
 import com.ptu.campus.net.SecondClassAuth
 import com.ptu.campus.net.SecondClassLoginClient
+import com.ptu.campus.net.SecondClassWechatOauth
 import com.ptu.campus.net.SecondClassWebSession
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -188,6 +189,204 @@ class SecondClassLoginTest {
         val outcome = SecondClassLoginClient(base = "http://127.0.0.1:1").recoverByOpenId("x-bad")
         assertNull(outcome.account)
         assertTrue(outcome.message.contains("格式"))
+    }
+
+    // ---------------- 1.9.2 微信网页授权 ----------------
+
+    @Test
+    fun authEntryUrl_isOfficialH5Entry() {
+        // 1.9.2 首版经 s.docx 中转，该域名 2026-12-22 已 NXDOMAIN（ERR_CONNECTION_CLOSED），
+        // 现在直接进官方 H5，由它自己拼授权地址。
+        assertEquals("https://wx.cezone.cn/wechat/#ptu", SecondClassWechatOauth.authEntryUrl())
+        assertEquals("https://wx.cezone.cn/wechat/#ptu", SecondClassWechatOauth.authEntryUrl("ptu"))
+        assertEquals("https://wx.cezone.cn/wechat/", SecondClassWechatOauth.REDIRECT_URI)
+    }
+
+    @Test
+    fun authorizeUrl_matchesOfficialTemplate() {
+        val url = SecondClassWechatOauth.authorizeUrl()
+        assertTrue(url, url.startsWith("https://open.weixin.qq.com/connect/oauth2/authorize?appid=wxaf284e19fd510986"))
+        assertTrue(url, url.contains("&response_type=code&scope=snsapi_userinfo&state=dskt#wechat_redirect"))
+        // redirect_uri 必须与公众号「网页授权域名」同域，且和官方 H5 一致。
+        assertTrue(url, url.contains("redirect_uri=https%3A%2F%2Fwx.cezone.cn%2Fwechat%2F"))
+    }
+
+    @Test
+    fun authorizeUrl_acceptsExplicitRedirect() {
+        val url = SecondClassWechatOauth.authorizeUrl("wx123", "https://example.com/cb")
+        assertTrue(url, url.contains("appid=wx123"))
+        assertTrue(url, url.contains("redirect_uri=https%3A%2F%2Fexample.com%2Fcb"))
+    }
+
+    @Test
+    fun probeScript_isPlainJsExpression() {
+        val js = SecondClassWechatOauth.PROBE_CODE_JS
+        assertTrue(js, js.startsWith("(function()"))
+        assertTrue(js, js.endsWith("})()"))
+        assertTrue(js, !js.contains("\n"))
+        assertTrue(js, js.contains("location.href"))
+        assertTrue(js, js.contains("document.referrer"))
+    }
+
+    @Test
+fun findAuthorizeUrl_minesRelayPage() {
+        // 微信容器里中转页返回一份带 JS 跳转的壳页面；WebView 对脚本跳转不一定回调
+        // shouldOverrideUrlLoading（1.9.2 首版白屏的原因之一），所以要自己把地址抠出来。
+        val refresh =
+            """<html><head><meta http-equiv="refresh" content="0;url=https://open.weixin.qq.com/connect/oauth2/authorize?appid=wxaf&amp;redirect_uri=https%3A%2F%2Fwx.cezone.cn%2Fwechat%2F&amp;state=dskt#wechat_redirect"></head></html>"""
+        assertEquals(
+            "https://open.weixin.qq.com/connect/oauth2/authorize?appid=wxaf&redirect_uri=https%3A%2F%2Fwx.cezone.cn%2Fwechat%2F&state=dskt#wechat_redirect",
+            SecondClassWechatOauth.findAuthorizeUrl(refresh),
+        )
+        val script = """<script>location.replace("https://open.weixin.qq.com/connect/oauth2/authorize?appid=wx1&state=dskt#wechat_redirect")</script>"""
+        assertEquals(
+            "https://open.weixin.qq.com/connect/oauth2/authorize?appid=wx1&state=dskt#wechat_redirect",
+            SecondClassWechatOauth.findAuthorizeUrl(script),
+        )
+        val nested = """<a href="https://s.docx/x?url=https%3A%2F%2Fopen.weixin.qq.com%2Fconnect%2Foauth2%2Fauthorize%3Fappid%3Dwx2">go</a>"""
+        assertTrue(SecondClassWechatOauth.findAuthorizeUrl(nested).contains("open.weixin.qq.com"))
+        assertEquals("", SecondClassWechatOauth.findAuthorizeUrl("<html></html>"))
+        assertEquals("", SecondClassWechatOauth.findAuthorizeUrl(null))
+    }
+
+    @Test
+    fun parseCallback_extractsCode() {
+        val plain = SecondClassWechatOauth.parseCallback(
+            "https://wx.cezone.cn/wechat/?code=0a1B2c3D4e5F6g7H&state=dskt",
+        )
+        assertTrue(plain.isSuccess)
+        assertEquals("0a1B2c3D4e5F6g7H", plain.code)
+
+        // 官方 H5 跳回后会再叠一层 hash 路由。
+        val hash = SecondClassWechatOauth.parseCallback(
+            "https://wx.cezone.cn/wechat/?code=ZZ99&state=dskt#/ptu/stdnt",
+        )
+        assertEquals("ZZ99", hash.code)
+
+        // 微信拒绝授权。
+        val denied = SecondClassWechatOauth.parseCallback(
+            "https://wx.cezone.cn/wechat/?errcode=40029&errmsg=invalid%20code",
+        )
+        assertTrue(denied.errorCode == "40029")
+        assertEquals("invalid code", denied.errorMessage)
+
+        assertTrue(SecondClassWechatOauth.parseCallback(null).code.isEmpty())
+        assertTrue(SecondClassWechatOauth.parseCallback("https://wx.cezone.cn/wechat/").code.isEmpty())
+    }
+
+    @Test
+    fun parseWechatUser_readsOpenIdAndHeadImg() {
+        val json = JSONObject(
+            """
+            {"access_token":{"openId":"o6Zxq9LmNpQrStUvWxYz01201234","accessToken":"ACCESS"},
+             "user":{"nickname":"张三","headImgUrl":"http://thirdwx.qlogo.cn/mmopen/abc/132"}}
+            """.trimIndent(),
+        )
+        val wx = SecondClassWechatOauth.parseWechatUser(json)
+        assertTrue(wx.isUsable)
+        assertEquals("ACCESS", wx.accessToken)
+        assertEquals("张三", wx.nickname)
+        assertEquals("http://thirdwx.qlogo.cn/mmopen/abc/132", wx.headImgUrl)
+
+        // 再包一层 data、字段写成 openid 的变体。
+        val nested = JSONObject(
+            """
+            {"data":{"access_token":{"openid":"o6Zxq9LmNpQrStUvWxYz34501234"},"user":{"headimgurl":"http://h/1"}}}
+            """.trimIndent(),
+        )
+        val wx2 = SecondClassWechatOauth.parseWechatUser(nested)
+        assertTrue(wx2.isUsable)
+        assertEquals("http://h/1", wx2.headImgUrl)
+
+        assertTrue(!SecondClassWechatOauth.parseWechatUser(JSONObject("""{"message":"boom"}""")).isUsable)
+    }
+
+    @Test
+    fun exchangeWechatCode_postsAppidAndCode() {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {"access_token":{"openId":"o6Zxq9LmNpQrStUvWxYz012","accessToken":"ACCESS"},
+                 "user":{"nickname":"张三","headImgUrl":"http://thirdwx.qlogo.cn/mmopen/abc/132"}}
+                """.trimIndent(),
+            ),
+        )
+        server.start()
+        try {
+            val base = server.url("/").toString().trimEnd('/')
+            val outcome = SecondClassLoginClient(base = base).exchangeWechatCode("CODE123")
+            assertTrue(outcome.message, outcome.ok)
+            val wx = outcome.wechat
+            assertNotNull(wx)
+            assertEquals("o6Zxq9LmNpQrStUvWxYz012", wx!!.openId)
+
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/basic/wechat/wxaf284e19fd510986/greet", request.path)
+            val body = request.body.readUtf8()
+            assertTrue(body, body.contains("appid=wxaf284e19fd510986"))
+            assertTrue(body, body.contains("code=CODE123"))
+            val parts = SecondClassAuth.parse(request.getHeader("Authorization").orEmpty())
+            assertNotNull(parts)
+            assertEquals("", parts!!.salt)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun exchangeWechatCode_rejectsEmptyCodeWithoutNetwork() {
+        val outcome = SecondClassLoginClient(base = "http://127.0.0.1:1").exchangeWechatCode("  ")
+        assertTrue(!outcome.ok)
+        assertTrue(outcome.message.contains("授权码"))
+    }
+
+    @Test
+    fun bindWithWechat_sendsRealOpenIdAndHeadImg() {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {"token":"834fe7e61ea3421f9a37113fb4e049c3",
+                 "id":"0123456789abcdef0123456789abcdef",
+                 "schoolId":"2c59acbb385d11eb9ded00163e0e0cc2",
+                 "studentFile":{"name":"张三","no":"202613205321"}}
+                """.trimIndent(),
+            ),
+        )
+        server.start()
+        try {
+            val base = server.url("/").toString().trimEnd('/')
+            val wx = SecondClassWechatOauth.WechatUser(
+                openId = "o6Zxq9LmNpQrStUvWxYz012",
+                headImgUrl = "http://thirdwx.qlogo.cn/mmopen/abc/132",
+            )
+            val outcome = SecondClassLoginClient(base = base).bindWithWechat("202613205321", "000000", wx)
+            assertTrue(outcome.message, outcome.ok)
+
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/basic/user/student/bind", request.path)
+            val body = request.body.readUtf8()
+            assertTrue(body, body.contains("openId=o6Zxq9LmNpQrStUvWxYz012"))
+            // 1.9.1 的 bug：这里原本是固定占位头像；现在必须是微信返回的真实头像。
+            assertTrue(body, body.contains("headImg=http%3A%2F%2Fthirdwx.qlogo.cn%2Fmmopen%2Fabc%2F132"))
+            assertTrue(body, body.contains("no=202613205321"))
+            assertTrue(body, body.contains("idNo=000000"))
+            assertTrue(body, body.contains("sysNo=2nd_classroom"))
+            assertTrue(body, body.contains("schoolNo=ptu"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun bindWithWechat_rejectsUnusableOpenIdWithoutNetwork() {
+        val outcome = SecondClassLoginClient(base = "http://127.0.0.1:1")
+            .bindWithWechat("202613205321", "000000", SecondClassWechatOauth.WechatUser())
+        assertTrue(!outcome.ok)
+        assertTrue(outcome.message.contains("重新"))
     }
 
     private fun md5Hex(text: String): String {
