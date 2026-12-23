@@ -57,6 +57,9 @@ class PtuApp : Application() {
         runCatching { CpdailyAutoService.sync(this) }
         // 完美校园：恢复用户本人独立账号的加密会话与可选前台续期
         runCatching { WanxiaoAutoManager.init(this) }
+        // 远程配置：同步读一次本地缓存（毫秒级），让首屏直接拿到上一份有效配置；
+        // 真正的网络拉取在下面那个后台线程里跑，同一进程只拉一次，失败静默。
+        runCatching { com.ptu.campus.remote.RemoteConfigStore.warmUp(this) }
         // 冷启动只保留 UI 首帧必需任务。桌面小组件重绘、本地提醒重排、后台同步调度、
         // 守护服务恢复和整库读取都放到单线程后台顺序执行，避免在 Application.onCreate 阻塞首帧。
         val app = this
@@ -71,6 +74,9 @@ class PtuApp : Application() {
             runCatching { RealtimeSyncService.sync(app) }
             // 已开启自动认证/后台守护的，进程拉起后恢复前台守护（系统限制后台启动时静默失败，回到 App 保存配置即恢复）
             runCatching { CampusNetService.sync(app, repository.load().net) }
+            // 远程配置：后台拉一次（不含任何随机参数），拿到后写缓存 + 更新进程内快照。
+            // 页面下次重组时自然生效；拉取失败 / 超时 / 404 / 坏 JSON 都静默沿用缓存或默认值。
+            runCatching { com.ptu.campus.remote.RemoteConfigStore.fetchOnce(app) }
         }
     }
 

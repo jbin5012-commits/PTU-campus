@@ -78,6 +78,8 @@ fun ZyhScreen(
     var confirmSignOut by remember { mutableIntStateOf(0) }
 
     // 进入页面 / 登录成功后各恢复一次会话并决定要不要打接口；登录页返回时 key 变了会重跑。
+    // 注意：这里依赖的 `zyhEpoch` 只在「同步完成且快照变化」或「登录成功」时才递增
+    // （见 ZyhSyncPlan），否则数据新鲜时 effect 会被自己重启成无限循环。
     LaunchedEffect(vm.zyhEpoch) { vm.syncZyhIfStale() }
 
     val loggedIn = ZyhUiGate.loggedIn(vm.zyhHasSession, d)

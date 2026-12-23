@@ -3,6 +3,8 @@ package com.ptu.campus.ui
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -34,6 +36,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 /** 从相册选一张图（OpenDocument，可持久读取权限），返回 URI 字符串。 */
 @Composable
@@ -52,22 +56,105 @@ fun rememberImagePicker(onPicked: (String) -> Unit): () -> Unit {
 /** 采样解码本地/相册图片，长边不超过 maxPx，避免 OOM。 */
 suspend fun decodeUriBitmap(ctx: Context, uri: String, maxPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
     if (uri.isBlank()) return@withContext null
-    runCatching {
-        val u = Uri.parse(uri)
+    runCatching { decodeUprightBitmap(ctx, Uri.parse(uri), maxPx, maxPx <= 512)?.asImageBitmap() }.getOrNull()
+}
+
+private fun decodeUprightBitmap(ctx: Context, uri: Uri, maxPx: Int, rgb565: Boolean): android.graphics.Bitmap? {
+    val sourceFile = if (uri.scheme == "file") File(uri.path.orEmpty()) else null
+    var tempFile: File? = null
+    val local = sourceFile ?: File.createTempFile("id-card-source-", ".img", ctx.cacheDir).also { tempFile = it }.apply {
+        ctx.contentResolver.openInputStream(uri)?.use { input -> outputStream().use(input::copyTo) } ?: error("图片无法读取")
+    }
+    try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        ctx.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        val longSide = maxOf(bounds.outWidth, bounds.outHeight)
-        if (longSide <= 0) return@runCatching null
+        BitmapFactory.decodeFile(local.path, bounds)
+        val longestSide = maxOf(bounds.outWidth, bounds.outHeight)
+        require(longestSide > 0) { "图片无法读取或格式无效" }
         var sample = 1
-        while (longSide / sample > maxPx) sample *= 2
-        // 头像等小尺寸目标用 RGB_565 减半内存带宽；壁纸保持 ARGB_8888 画质。
-        val opts = BitmapFactory.Options().apply {
+        while (longestSide / sample > maxPx) sample *= 2
+        val decoded = BitmapFactory.decodeFile(local.path, BitmapFactory.Options().apply {
             inSampleSize = sample
-            if (maxPx <= 512) inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+            if (rgb565) inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        }) ?: error("图片无法解码")
+        val orientation = ExifInterface(local.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        return orientDecoded(decoded, orientation, maxPx)
+    } finally {
+        tempFile?.delete()
+    }
+}
+
+private fun orientDecoded(decoded: android.graphics.Bitmap, orientation: Int, maxPx: Int): android.graphics.Bitmap {
+    if (IdCardCropGeometry.orientationAction(orientation) == ExifOrientationAction.IDENTITY) return decoded
+    val matrix = Matrix()
+    when (IdCardCropGeometry.orientationAction(orientation)) {
+        ExifOrientationAction.FLIP_H -> matrix.setValues(floatArrayOf(-1f, 0f, decoded.width.toFloat(), 0f, 1f, 0f, 0f, 0f, 1f))
+        ExifOrientationAction.ROTATE_180 -> matrix.setValues(floatArrayOf(-1f, 0f, decoded.width.toFloat(), 0f, -1f, decoded.height.toFloat(), 0f, 0f, 1f))
+        ExifOrientationAction.FLIP_V -> matrix.setValues(floatArrayOf(1f, 0f, 0f, 0f, -1f, decoded.height.toFloat(), 0f, 0f, 1f))
+        ExifOrientationAction.TRANSPOSE -> matrix.setValues(floatArrayOf(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f))
+        ExifOrientationAction.ROTATE_90 -> matrix.setValues(floatArrayOf(0f, -1f, decoded.height.toFloat(), 1f, 0f, 0f, 0f, 0f, 1f))
+        ExifOrientationAction.TRANSVERSE -> matrix.setValues(floatArrayOf(0f, -1f, decoded.height.toFloat(), -1f, 0f, decoded.width.toFloat(), 0f, 0f, 1f))
+        ExifOrientationAction.ROTATE_270 -> matrix.setValues(floatArrayOf(0f, 1f, 0f, -1f, 0f, decoded.width.toFloat(), 0f, 0f, 1f))
+        ExifOrientationAction.IDENTITY -> return decoded
+    }
+    val upright = android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+    val largest = maxOf(upright.width, upright.height)
+    if (largest > maxPx) {
+        val ratio = maxPx.toFloat() / largest
+        val bounded = android.graphics.Bitmap.createScaledBitmap(upright, (upright.width * ratio).toInt().coerceAtLeast(1), (upright.height * ratio).toInt().coerceAtLeast(1), true)
+        if (bounded !== upright) upright.recycle()
+        if (decoded !== upright) decoded.recycle()
+        return bounded
+    }
+    if (upright !== decoded) decoded.recycle()
+    return upright
+}
+
+/** Saves the same crop viewport shown by the editor, with offsets expressed as viewport fractions. */
+fun cropPreviewUri(
+    ctx: Context,
+    uri: String,
+    scale: Float,
+    offsetXFraction: Float,
+    offsetYFraction: Float,
+    targetW: Int = 1200,
+    targetH: Int = 500,
+): String {
+    require(scale.isFinite() && scale in IdCardCropGeometry.MIN_SCALE..IdCardCropGeometry.MAX_SCALE)
+    require(offsetXFraction.isFinite() && offsetYFraction.isFinite())
+    val source = decodeUprightBitmap(ctx, Uri.parse(uri), 2048, false) ?: error("图片无法解码")
+    require(targetW > 0 && targetH > 0)
+    val offset = IdCardCropGeometry.clampTranslation(
+        source.width.toFloat(), source.height.toFloat(), targetW.toFloat(), targetH.toFloat(), scale,
+        offsetXFraction * targetW, offsetYFraction * targetH,
+    )
+    val factor = maxOf(targetW.toFloat() / source.width, targetH.toFloat() / source.height) * scale
+    val result = android.graphics.Bitmap.createBitmap(targetW, targetH, android.graphics.Bitmap.Config.ARGB_8888)
+    return try {
+        val matrix = Matrix().apply {
+            setValues(floatArrayOf(factor, 0f, (targetW - source.width * factor) / 2f + offset.x, 0f, factor, (targetH - source.height * factor) / 2f + offset.y, 0f, 0f, 1f))
         }
-        val bmp = ctx.contentResolver.openInputStream(u)?.use { BitmapFactory.decodeStream(it, null, opts) }
-        bmp?.asImageBitmap()
-    }.getOrNull()
+        android.graphics.Canvas(result).drawBitmap(source, matrix, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        val file = File.createTempFile("id-card-crop-", ".jpg", ctx.filesDir)
+        try {
+            FileOutputStream(file).use { require(result.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)) }
+            Uri.fromFile(file).toString()
+        } catch (error: Throwable) {
+            file.delete()
+            throw error
+        }
+    } finally {
+        source.recycle()
+        result.recycle()
+    }
+}
+
+fun deleteGeneratedIdCardCrop(ctx: Context, uri: String) {
+    val file = runCatching { File(Uri.parse(uri).path.orEmpty()).canonicalFile }.getOrNull() ?: return
+    val root = ctx.filesDir.canonicalFile
+    if (file.parentFile == root && file.name.startsWith("id-card-crop-") && file.extension == "jpg") {
+        UriImageCache.remove(uri)
+        file.delete()
+    }
 }
 
 @Composable
@@ -91,6 +178,11 @@ private object UriImageCache {
     }
     fun get(key: String): ImageBitmap? = cache.get(key)
     fun put(key: String, value: ImageBitmap) { cache.put(key, value) }
+    fun removeUri(uri: String) {
+        val prefix = "$uri|"
+        cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach(cache::remove)
+    }
+    fun remove(uri: String) = removeUri(uri)
 }
 
 /** 用户头像：有自定义图片则显示图片，否则用昵称首字 + 渐变底。 */

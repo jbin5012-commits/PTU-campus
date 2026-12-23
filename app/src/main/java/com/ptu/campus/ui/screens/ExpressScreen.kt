@@ -334,7 +334,7 @@ private fun TrackCard(vm: AppViewModel) {
 
 /**
  * 快递100 账号同步：手机号 + 图形验证码 + 短信验证码登录（官方 m 站协议），
- * 登录后一键把账号下「我的查件」里的全平台包裹（淘宝 / 拼多多 / 京东 / 抖音 / 顺丰…）拉到本机并刷新轨迹。
+ * 登录后同步账号「我的查件」中已保存/添加的单号；不按手机号搜索平台订单。
  * 未登录时仍可用上面的单号查询；顺丰等需收件人手机后四位的单号，查轨迹时在 TrackCard 里填后四位即可。
  */
 @Composable
@@ -402,7 +402,7 @@ private fun KdAccountCard(vm: AppViewModel) {
             busy = false
             if (r.ok) {
                 logged = true
-                status = "登录成功，正在同步账号下的全平台包裹…"
+                status = "登录成功，正在同步快递100“我的查件”中已保存的记录…"
                 vm.kdSyncAccount()
             } else {
                 status = "登录失败：${r.message}"
@@ -424,7 +424,7 @@ private fun KdAccountCard(vm: AppViewModel) {
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            "登录后自动拉取「我的查件」里的全平台包裹（淘宝 / 拼多多 / 京东 / 抖音 / 顺丰…）并刷新轨迹；顺丰等需收件人手机后四位验证的单号，仍可在上方单号查询里填后四位补全。",
+            "仅同步快递100账号“我的查件”中已保存/添加的单号，并刷新本地在途及待取记录的物流轨迹。请先在快递100中添加查件记录；不会按手机号自动搜索各平台订单或未保存的包裹。",
             fontSize = 11.sp, color = p.textDim, lineHeight = 16.sp,
         )
         Spacer(Modifier.height(8.dp))
@@ -432,12 +432,12 @@ private fun KdAccountCard(vm: AppViewModel) {
         if (logged) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
-                    onClick = { if (!syncing) { syncing = true; vm.kdSyncAccount(); status = "已请求同步，完成后会有提示" } },
+                    onClick = { if (!syncing) { syncing = true; vm.kdSyncAccount(); status = "正在同步快递100“我的查件”中已保存的记录" } },
                     enabled = !syncing,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                     modifier = Modifier.weight(1f),
-                ) { Text(if (syncing) "同步中…" else "同步账号包裹", fontSize = 13.sp) }
+                ) { Text(if (syncing) "同步已保存查件…" else "同步已保存查件", fontSize = 13.sp) }
                 OutlinedButton(
                     onClick = { vm.kdLogout(); logged = false; captchaBytes = null; status = "已退出快递100 账号" },
                     shape = RoundedCornerShape(12.dp),

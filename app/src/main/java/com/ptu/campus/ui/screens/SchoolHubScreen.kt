@@ -28,6 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ptu.campus.remote.RemoteFeatureGate
+import com.ptu.campus.remote.remoteConfig
 import com.ptu.campus.ui.GlassDivider
 import com.ptu.campus.ui.PtuCard
 import com.ptu.campus.ui.PtuTheme
@@ -45,6 +47,12 @@ import com.ptu.campus.ui.v2.V2Service
  *
  * 顶部单独列出「第二课堂」：它是本版新接入的模块，需要比其它项更显眼，
  * 且未登录时要给出明确的一键登录路径。
+ *
+ * 功能开关：本页与服务页 / 今天页共用 [RemoteFeatureGate] 的同一份判定——
+ * `second_class` 关掉后主推位与列表里都不再有第二课堂（列表里本来就会跳过它），
+ * `volunteer` 同理管志愿汇，`library` / `today_campus` 管列表里的图书馆与今日校园。
+ * 过滤后的列表、主推卡片与点击回调都从同一个 `entries` / 同一组布尔值来，
+ * 不会出现「列表里没了、主推卡片还在」这种半隐藏状态。
  */
 @Composable
 fun SchoolHubScreen(
@@ -57,8 +65,13 @@ fun SchoolHubScreen(
 ) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
-    // 第二课堂在合集里也出现，主推位单列，列表里跳过它避免重复。
-    val entries = V2Catalog.school.filter { it.route != Route.SecondClass && it.route != Route.Zyh }
+    // 功能开关与其它页面同源：读同一份远程配置状态，配置更新时本页一起重组。
+    val config = remoteConfig()
+    // 第二课堂 / 志愿汇在合集里也出现，主推位单列，列表里跳过它们避免重复。
+    val secondClassVisible = RemoteFeatureGate.isVisible(config, V2Catalog.secondClass)
+    val zyhVisible = RemoteFeatureGate.isVisible(config, V2Catalog.zyh)
+    val entries = RemoteFeatureGate.visible(config, V2Catalog.school) { it.id }
+        .filter { it.route != Route.SecondClass && it.route != Route.Zyh }
 
     Column(Modifier.fillMaxSize()) {
         TopBar("学校功能", onBack)
@@ -85,72 +98,78 @@ fun SchoolHubScreen(
                 )
             }
 
-            PtuCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onOpen(Route.SecondClass) },
-                padding = PaddingValues(t.spacing.lg),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    HubIconTile(V2Catalog.secondClass)
-                    Spacer(Modifier.width(t.spacing.md))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            V2Catalog.secondClass.label,
-                            color = p.text,
-                            fontSize = t.type.section,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            when {
-                                secondClassSummary.isNotBlank() -> secondClassSummary
-                                secondClassLoggedIn -> V2Catalog.secondClass.subtitle
-                                else -> "未登录 · 点此登录后查看学分与活动"
-                            },
-                            color = if (secondClassLoggedIn || secondClassSummary.isNotBlank()) p.textDim else p.accent,
-                            fontSize = t.type.caption,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+            if (secondClassVisible) {
+                PtuCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onOpen(Route.SecondClass) },
+                    padding = PaddingValues(t.spacing.lg),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        HubIconTile(V2Catalog.secondClass)
+                        Spacer(Modifier.width(t.spacing.md))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                V2Catalog.secondClass.label,
+                                color = p.text,
+                                fontSize = t.type.section,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                when {
+                                    secondClassSummary.isNotBlank() -> secondClassSummary
+                                    secondClassLoggedIn -> V2Catalog.secondClass.subtitle
+                                    else -> "未登录 · 点此登录后查看学分与活动"
+                                },
+                                color = if (secondClassLoggedIn || secondClassSummary.isNotBlank()) p.textDim else p.accent,
+                                fontSize = t.type.caption,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
 
-            PtuCard(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onOpen(Route.Zyh) },
-                padding = PaddingValues(t.spacing.lg),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    HubIconTile(V2Catalog.zyh)
-                    Spacer(Modifier.width(t.spacing.md))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            V2Catalog.zyh.label,
-                            color = p.text,
-                            fontSize = t.type.section,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            when {
-                                zyhSummary.isNotBlank() -> zyhSummary
-                                zyhLoggedIn -> V2Catalog.zyh.subtitle
-                                else -> "未登录 · 点此登录后查看志愿服务时长"
-                            },
-                            color = if (zyhLoggedIn || zyhSummary.isNotBlank()) p.textDim else p.accent,
-                            fontSize = t.type.caption,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+            if (zyhVisible) {
+                PtuCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onOpen(Route.Zyh) },
+                    padding = PaddingValues(t.spacing.lg),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        HubIconTile(V2Catalog.zyh)
+                        Spacer(Modifier.width(t.spacing.md))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                V2Catalog.zyh.label,
+                                color = p.text,
+                                fontSize = t.type.section,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                when {
+                                    zyhSummary.isNotBlank() -> zyhSummary
+                                    zyhLoggedIn -> V2Catalog.zyh.subtitle
+                                    else -> "未登录 · 点此登录后查看志愿服务时长"
+                                },
+                                color = if (zyhLoggedIn || zyhSummary.isNotBlank()) p.textDim else p.accent,
+                                fontSize = t.type.caption,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
 
-            PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
-                entries.forEachIndexed { index, svc ->
-                    if (index > 0) GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
-                    SchoolHubRow(svc) { onOpen(svc.route) }
+            if (entries.isNotEmpty()) {
+                PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
+                    entries.forEachIndexed { index, svc ->
+                        if (index > 0) GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
+                        SchoolHubRow(svc) { onOpen(svc.route) }
+                    }
                 }
             }
 

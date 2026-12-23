@@ -691,7 +691,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setWallpaperScrim(v: Float) = set { it.copy(wallpaperScrim = if (v < 0f) -1f else v.coerceIn(0f, 1f)) }
 
     /** 身份卡背景图（相册图片 URI，空则恢复内置波浪图）。 */
-    fun setIdCardImageUri(uri: String) = set { it.copy(idCardImageUri = uri) }
+    fun setIdCardImageUri(uri: String) {
+        val previous = data.idCardImageUri
+        set { it.copy(idCardImageUri = uri) }
+        if (previous != uri) deleteGeneratedIdCardCrop(getApplication(), previous)
+    }
     /** 身份卡压暗强度 0f..1f：越高白字越清楚，越低越能看清背景图。 */
     fun setIdCardScrim(v: Float) = set { it.copy(idCardScrim = v.coerceIn(0f, 1f)) }
     /** 身份卡背景图显示方式：crop 铺满 / fit 完整显示。 */
@@ -1474,19 +1478,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- 成绩查询（正方教务 N305005） ----------------
 
     /** 拉取当前学期成绩并写入本地缓存；失败时保留上次成绩。 */
-    fun jwLoadGrades() {
+    fun jwLoadGrades(xnm: String = "", xqm: String = "") {
         if (!data.jwLoggedIn) { note("还没有登录教务系统"); return }
         if (jw.busy) return
         val app = getApplication<Application>()
         val d0 = data
-        val xnm = d0.jwXnm.ifBlank { JwParser.termOptions().first().first }
-        val xqm = d0.jwXqm.ifBlank { JwParser.termOptions().first().second }
+        val selected = JwParser.termOptions().firstOrNull { it.first == xnm && it.second == xqm }
+        val termXnm = selected?.first ?: d0.jwXnm.ifBlank { JwParser.termOptions().first().first }
+        val termXqm = selected?.second ?: d0.jwXqm.ifBlank { JwParser.termOptions().first().second }
         jw = jw.copy(busy = true, stage = "正在查询成绩…", error = "", hint = "")
         viewModelScope.launch {
             val res: Pair<JwParser.ParseResult<JwParser.JwGradeRow>, String> = withContext(Dispatchers.IO) {
                 runCatching {
                     val client = JwClient.open(app)
-                    var raw = client.grades(xnm, xqm)
+                    var raw = client.grades(termXnm, termXqm)
                     var parsed = JwParser.parseGrades(raw)
                     if (parsed.rows.isEmpty()) {
                         // 会话可能过期：用本机保存的账号密码重登一次再查
@@ -1494,7 +1499,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (d0.jwUser.isNotBlank() && pwd.isNotBlank()) {
                             val relogin = client.login(d0.jwUser, pwd)
                             if (relogin.ok) {
-                                raw = client.grades(xnm, xqm)
+                                raw = client.grades(termXnm, termXqm)
                                 parsed = JwParser.parseGrades(raw)
                             }
                         }
@@ -1504,6 +1509,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val rows = res.first.rows
             if (rows.isEmpty()) {
+                // Single-cache policy: an empty result replaces the cache with an explicitly tagged
+                // empty result for the requested term, never leaving another term's grades visible.
+                if (GradeCachePolicy.shouldReplaceOnEmptyResponse(res.second.isNotBlank())) set { d -> d.copy(
+                    grades = emptyList(), gradesUpdatedAt = System.currentTimeMillis(),
+                    gradesTerm = "", gradesXnm = termXnm, gradesXqm = termXqm,
+                ) }
                 jw = jw.copy(busy = false, stage = "", error = res.second.ifBlank { "本学期暂无成绩，或成绩尚未公布" })
                 return@launch
             }
@@ -1513,14 +1524,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     gpa = it.gpa, category = it.category, nature = it.nature, term = it.term, examType = it.examType,
                 )
             }
-            set { d -> d.copy(grades = grades, gradesUpdatedAt = System.currentTimeMillis(), gradesTerm = grades.firstOrNull()?.term.orEmpty()) }
+            set { d -> d.copy(
+                grades = grades,
+                gradesUpdatedAt = System.currentTimeMillis(),
+                gradesTerm = grades.firstOrNull()?.term.orEmpty(),
+                gradesXnm = termXnm,
+                gradesXqm = termXqm,
+            ) }
             jw = jw.copy(busy = false, stage = "", error = "", hint = "成绩已更新：共 ${grades.size} 门")
             note("成绩查询完成：${grades.size} 门课程")
         }
     }
 
     /** 清空本地成绩缓存（不影响教务系统数据）。 */
-    fun clearGrades() = set { d -> d.copy(grades = emptyList(), gradesUpdatedAt = 0L, gradesTerm = "") }
+    fun clearGrades() = set { d -> d.copy(
+        grades = emptyList(), gradesUpdatedAt = 0L, gradesTerm = "", gradesXnm = "", gradesXqm = "",
+    ) }
 
     // ---------------- 一卡通（完美校园 YKT 接口，只读） ----------------
 
@@ -2509,6 +2528,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 zyhHasSession = false
                 zyhStore.clearAuth()
             }
+            // 只有「同步真的把快照变成新鲜可渲染」才递增 epoch。否则页面上的
+            // LaunchedEffect(vm.zyhEpoch) 会再调一次 syncZyhIfStale()，而失败时 needsSync()
+            // 仍为真 —— 又是一轮同步，弱网下就是死循环。
+            if (com.ptu.campus.data.ZyhSyncPlan.bumpsEpochAfterSync(cached, merged)) zyhEpoch += 1
             if (!silent) {
                 when {
                     merged.error.isNotBlank() -> note(merged.error)
@@ -2521,14 +2544,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 进入页面时按需刷新：10 分钟内不重复打接口。
      *
-     * `zyhEpoch` 一变（进入页面、登录成功）就会重跑，登录成功后页面不用退回上一级再点进来。
+     * 1.9.4 的 bug：这里原来是 `zyhEpoch += 1` 打头，页面又是
+     * `LaunchedEffect(vm.zyhEpoch) { vm.syncZyhIfStale() }` —— effect 重启后再进来一次，
+     * 又加一，数据新鲜时也会无限循环请求。现在先判定再决定动不动 epoch：
+     *  - 没有凭据 / 凭据已作废：只刷新登录态，不动 epoch、不打网络；
+     *  - 数据新鲜：直接返回，**不动 epoch**，effect 只执行这一次；
+     *  - 需要同步：打一次接口，同步完成后由 [syncZyh] 递增 epoch，页面据此渲染结果。
      */
     fun syncZyhIfStale() {
         refreshZyhSessionFlag()
-        if (!zyhHasSession) return
-        zyhEpoch += 1
-        if (!com.ptu.campus.data.ZyhUiGate.needsSync(zyhHasSession, data.zyh, System.currentTimeMillis())) return
-        syncZyh(silent = data.zyh.synced)
+        when (com.ptu.campus.data.ZyhSyncPlan.next(zyhHasSession, data.zyh)) {
+            com.ptu.campus.data.ZyhSyncPlan.Kind.NO_SESSION -> return
+            com.ptu.campus.data.ZyhSyncPlan.Kind.FRESH -> return
+            com.ptu.campus.data.ZyhSyncPlan.Kind.SYNC -> syncZyh(silent = data.zyh.synced)
+        }
     }
 
     /** 荣誉时数翻页。 */

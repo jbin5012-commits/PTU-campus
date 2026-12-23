@@ -2,6 +2,7 @@ package com.ptu.campus.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,11 +40,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ptu.campus.data.IdentityInfo
 import com.ptu.campus.ui.AppViewModel
@@ -87,6 +93,9 @@ fun IdentityBody(
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
     val id = vm.data.identity
+    // 两个官方入口的地址统一走远程配置（service_links）：远程合法覆盖优先，否则包内默认。
+    val officialSiteUrl = com.ptu.campus.remote.rememberServiceUrl(com.ptu.campus.remote.ServiceLinks.OFFICIAL_SITE)
+    val payPlatformUrl = com.ptu.campus.remote.rememberServiceUrl(com.ptu.campus.remote.ServiceLinks.PAY_PLATFORM)
     var page by remember { mutableStateOf(if (initialOnPayment) 1 else 0) }
     var fullCode by remember { mutableStateOf<String?>(null) }
     var fullLabel by remember { mutableStateOf("") }
@@ -110,9 +119,9 @@ fun IdentityBody(
     val hasOfficial = id.loggedIn && campusCode.isNotBlank()
     // 身份卡背景：与 V2 服务页顶部那张卡共用同一份 AppData 字段。
     val data = vm.data
+    var pendingBackgroundUri by remember { mutableStateOf<String?>(null) }
     val pickIdCardBg = rememberImagePicker { uri ->
-        vm.setIdCardImageUri(uri)
-        vm.note("身份卡背景已更新为自定义图片")
+        pendingBackgroundUri = uri
     }
 
     Column(
@@ -177,7 +186,7 @@ fun IdentityBody(
                 PtuCard(Modifier.fillMaxWidth()) {
                     Text("官方入口", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.text)
                     Spacer(Modifier.height(8.dp))
-                    OfficialLinkButton("打开莆田学院官网", "https://www.ptu.edu.cn/")
+                    if (officialSiteUrl != null) OfficialLinkButton("打开莆田学院官网", officialSiteUrl)
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -192,6 +201,95 @@ fun IdentityBody(
                     },
                     onScrim = vm::setIdCardScrim,
                     onFit = vm::setIdCardFit,
+                )
+            }
+            pendingBackgroundUri?.let { uri ->
+                var cropScale by remember(uri) { mutableStateOf(1f) }
+                var cropOffset by remember(uri) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                var cropError by remember(uri) { mutableStateOf(false) }
+                var cropViewport by remember(uri) { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
+                val preview = com.ptu.campus.ui.rememberUriImage(uri, 2048)
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { pendingBackgroundUri = null },
+                    title = { Text("预览身份卡背景") },
+                    text = {
+                        if (preview != null) {
+                            Box(
+                                Modifier.fillMaxWidth().aspectRatio(2.4f).clip(RoundedCornerShape(12.dp))
+                                    .onSizeChanged { cropViewport = androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) }
+                                    .pointerInput(uri) {
+                                        detectDragGestures { change, drag ->
+                                            change.consume()
+                                            cropOffset = com.ptu.campus.ui.IdCardCropGeometry.clampTranslation(
+                                                preview.width.toFloat(), preview.height.toFloat(), size.width.toFloat(), size.height.toFloat(),
+                                                cropScale, cropOffset.x + drag.x, cropOffset.y + drag.y,
+                                            ).let { androidx.compose.ui.geometry.Offset(it.x, it.y) }
+                                        }
+                                    }
+                            ) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = preview,
+                                    contentDescription = "待保存身份卡背景，拖动调整裁剪位置",
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                                        scaleX = cropScale
+                                        scaleY = cropScale
+                                        translationX = cropOffset.x
+                                        translationY = cropOffset.y
+                                    },
+                                )
+                                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                                    drawRoundRect(color = androidx.compose.ui.graphics.Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()))
+                                }
+                                Text(
+                                    "拖动调整框选区域 · 缩放 ${"%.1f".format(cropScale)}×",
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+                                    color = Color.White, fontSize = 10.sp,
+                                )
+                            }
+                            androidx.compose.material3.Slider(
+                                value = cropScale,
+                                onValueChange = {
+                                    cropScale = it
+                                    if (cropViewport.width > 0f && cropViewport.height > 0f) {
+                                        cropOffset = com.ptu.campus.ui.IdCardCropGeometry.clampTranslation(
+                                            preview.width.toFloat(), preview.height.toFloat(), cropViewport.width, cropViewport.height,
+                                            it, cropOffset.x, cropOffset.y,
+                                        ).let { bounded -> androidx.compose.ui.geometry.Offset(bounded.x, bounded.y) }
+                                    }
+                                },
+                                valueRange = 1f..2.5f,
+                            )
+                            if (cropError) Text("图片保存失败，请重新选择其他图片。", color = Color(0xFFB3261E), fontSize = 12.sp)
+                        } else Text("图片无法读取或格式无效，请重新选择。")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            runCatching {
+                                val normalized = com.ptu.campus.ui.IdCardCropGeometry.clampTranslation(
+                                    preview?.width?.toFloat() ?: error("图片无法解码"), preview.height.toFloat(),
+                                    cropViewport.width, cropViewport.height, cropScale, cropOffset.x, cropOffset.y,
+                                )
+                                com.ptu.campus.ui.cropPreviewUri(
+                                    ctx, uri, cropScale,
+                                    com.ptu.campus.ui.IdCardCropGeometry.normalizedOffset(normalized.x, cropViewport.width),
+                                    com.ptu.campus.ui.IdCardCropGeometry.normalizedOffset(normalized.y, cropViewport.height),
+                                    targetW = (cropViewport.width * 2f).toInt().coerceAtLeast(2),
+                                    targetH = (cropViewport.height * 2f).toInt().coerceAtLeast(2),
+                                )
+                            }.onSuccess { croppedUri ->
+                                val previous = vm.data.idCardImageUri
+                                vm.setIdCardImageUri(croppedUri)
+                                if (previous != croppedUri) com.ptu.campus.ui.deleteGeneratedIdCardCrop(ctx, previous)
+                                vm.setIdCardFit("crop")
+                                pendingBackgroundUri = null
+                                vm.note("身份卡背景已更新")
+                            }.onFailure { cropError = true }
+                        }, enabled = preview != null && cropViewport.width > 0f && cropViewport.height > 0f) { Text("保存裁剪预览") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingBackgroundUri = null }) { Text("取消") }
+                    },
                 )
             }
         } else {
@@ -266,9 +364,9 @@ fun IdentityBody(
             PtuCard(Modifier.fillMaxWidth()) {
                 Text("莆田学院缴费平台", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.text)
                 Spacer(Modifier.height(4.dp))
-                Text("sfpt.ptu.edu.cn（官方缴费入口）", fontSize = 12.sp, color = p.textDim)
+                Text(payPlatformUrl.orEmpty(), fontSize = 12.sp, color = p.textDim, maxLines = 2)
                 Spacer(Modifier.height(8.dp))
-                OfficialLinkButton("打开官方缴费平台", "https://sfpt.ptu.edu.cn/")
+                if (payPlatformUrl != null) OfficialLinkButton("打开官方缴费平台", payPlatformUrl)
             }
         }
 

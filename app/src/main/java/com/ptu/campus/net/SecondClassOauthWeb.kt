@@ -121,6 +121,41 @@ object SecondClassOauthWeb {
     }
 
     /**
+     * 这一页是不是微信的「请在微信客户端打开」拦截页（`open.weixin.qq.com` 上的壳页）。
+     *
+     * 2026-12-23 实测：`open.weixin.qq.com/connect/oauth2/authorize?...` 在**任何**非微信内核的
+     * 浏览器/WebView 里都会先 301 到带 `connect_redirect=1` 的地址，再回一段 1 KB 左右的 HTML，
+     * 里面的脚本判断 `navigator.userAgent` 不含 `micromessenger` 就把整页换成「请在微信客户端打开」。
+     * 即使把 UA 补成 `MicroMessenger`（[applyWechatUa]），微信侧也不会因此发放授权页——
+     * 它依赖微信客户端会话，而这个会话第三方 App 造不出来：
+     *  - 第三方 App 无法把 https 链接送进微信内置浏览器（`weixin://dl/businessWebview/link`
+     *    被微信的来源校验拒绝，返回 invalid_source，见 [com.ptu.campus.wechat.WechatLauncher]）；
+     *  - 微信开放平台 `SendAuth.Req` 需要「移动应用」AppID，本仓库没有（只有一个公众号 AppID）。
+     *
+     * 所以识别出这一页时**不能**继续干等 180 秒，而应立即告诉用户发生了什么、还能怎么走。
+     */
+    fun isWechatClientGate(url: String?): Boolean {
+        val raw = url?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        if (hostOf(raw) != AUTHORIZE_HOST) return false
+        return raw.contains("/connect/oauth2/authorize") ||
+            raw.contains("/connect/confirm") ||
+            raw.contains("connect_redirect")
+    }
+
+    /**
+     * 命中 [isWechatClientGate] 时给用户的说明。
+     *
+     * 必须说清三件事：这不是密码错了、微信授权只能在微信里点、以及现在仍能用的替代路径
+     * （用学号+密码登录），否则用户只会以为 App 坏了。
+     */
+    fun wechatGateHint(url: String?): String {
+        if (!isWechatClientGate(url)) return ""
+        return "微信只允许在微信客户端内完成这个公众号的网页授权，第三方 App 里的页面拿不到授权页。" +
+            "请改用下面的「学号 + 密码」登录（功能完全一样，绑定后同样能同步第二课堂）。"
+    }
+
+    /**
      * `wx.cezone.cn/wechat/` 这一类页面是不是「空白文档」。
      *
      * `evaluateJavascript` 交回来的是 JSON 字面量（带引号、可能带 `\uXXXX`），

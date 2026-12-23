@@ -95,10 +95,15 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
     // 网格与快捷查询的清单都按「用户保存的顺序」渲染，改完立刻重排并落盘。
     var pinnedIds by remember { mutableStateOf(loadPinnedIds(ctx)) }
     var quickIds by remember { mutableStateOf(loadQuickIds(ctx)) }
+    // 远程功能开关：关掉的服务在这里统一过滤，服务页网格 / 快捷查询 / 更多服务三处一起隐藏。
+    // 读的是 Compose 状态，冷启动网络拉取完成后本页自动重组。
+    val remoteConfig = com.ptu.campus.remote.remoteConfig()
     val pinned = pinnedIds.mapNotNull { V2Catalog.byId(it) }
+        .filter { com.ptu.campus.remote.RemoteFeatureGate.isVisible(remoteConfig, it) }
     // 快捷查询的候选池含目录外的补充入口，所以用池子按 id 取，而不是只查 V2Catalog.byId。
     val quickPoolIds = remember { quickPool().associateBy { it.id } }
     val quick = quickIds.mapNotNull { quickPoolIds[it] }
+        .filter { com.ptu.campus.remote.RemoteFeatureGate.isVisible(remoteConfig, it) }
     // 身份卡换背景：卡面上的小按钮直接打开相册，选完立即回写并提示；恢复默认走同一套 vm 方法。
     val pickIdCard = rememberImagePicker { uri ->
         vm.setIdCardImageUri(uri)
@@ -149,7 +154,9 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
 
         if (searchOpen) {
             item(key = "svc_search_list") {
-                val results = if (query.isBlank()) V2Catalog.all() else V2Catalog.search(query)
+                val results = (if (query.isBlank()) V2Catalog.all() else V2Catalog.search(query))
+                    // 搜索也不能把已经关掉的服务找出来。
+                    .filter { com.ptu.campus.remote.RemoteFeatureGate.isVisible(remoteConfig, it) }
                 Column {
                     Text(
                         if (query.isBlank()) "全部服务 · ${results.size} 项" else "找到 ${results.size} 项服务",
@@ -292,7 +299,8 @@ fun V2ServicesPage(vm: AppViewModel, onOpen: (Route) -> Unit) {
         V2DialogSurface(onDismiss = { moreOpen = false }, title = "更多服务") {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 Text("常用入口之外的其它功能，全部保留在这里。", fontSize = 12.sp, color = p.secondary, modifier = Modifier.padding(bottom = 6.dp))
-                V2Catalog.more.forEach { svc ->
+                // 同一个开关也管「更多服务」里的重复入口（洗衣房 / 第二课堂 / 志愿汇都在这里再来一次）。
+                V2Catalog.more.filter { com.ptu.campus.remote.RemoteFeatureGate.isVisible(remoteConfig, it) }.forEach { svc ->
                     V2ListRow(
                         title = svc.label,
                         subtitle = svc.subtitle,

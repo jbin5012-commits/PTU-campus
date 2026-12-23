@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ptu.campus.net.SecondClassClient
+import com.ptu.campus.net.SecondClassOauthProbe
 import com.ptu.campus.net.SecondClassOauthWeb
 import com.ptu.campus.net.SecondClassWechatOauth
 import com.ptu.campus.ui.AppViewModel
@@ -59,6 +61,7 @@ import com.ptu.campus.ui.PtuTextField
 import com.ptu.campus.ui.PtuTheme
 import com.ptu.campus.ui.TopBar
 import com.ptu.campus.wechat.WechatLauncher
+import kotlinx.coroutines.delay
 
 /**
  * 第二课堂登录页（1.9.2 改为走微信网页授权）。
@@ -92,7 +95,10 @@ fun SecondClassLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
     var idNo by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var authorizing by remember { mutableStateOf(false) }
+    var authPhase by remember { mutableStateOf(AuthPhase.IDLE) }
+    // 每一次「开始授权」都换一个新代号：取消、重试、换一条路之后，旧的延迟回调必须失效。
+    var authAttempt by remember { mutableIntStateOf(0) }
+    var authTimeout by remember { mutableStateOf("") }
     var authWebView by remember { mutableStateOf<WebView?>(null) }
     var recovering by remember { mutableStateOf(false) }
     var recoveryStage by remember { mutableStateOf("") }
@@ -101,6 +107,37 @@ fun SecondClassLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
     // LocalContext.current 只能在 @Composable 里读，工厂 lambda 不是 composable 作用域。
     val activityCtx = LocalContext.current
 
+    /** 放弃当前这次授权（取消 / 重试 / 换一条路都走它）：换代号 + 停文档 + 清超时。 */
+    fun abandonAttempt() {
+        authAttempt += 1
+        authTimeout = ""
+        authWebView?.let { view ->
+            view.stopLoading()
+            view.loadUrl("about:blank")
+        }
+    }
+
+    /**
+     * 超时保护：只有**真的超时**才判定失败，并给出重试入口。
+     *
+     * 1.9.4 之前「跳到 weixin:// 就 fail」把常态当成了失败；现在深链只是交接，
+     * 用户可能在微信里停留很久，所以改成一次性的总超时（[SecondClassOauthProbe.AUTHORIZE_TIMEOUT_SECONDS]）。
+     */
+    LaunchedEffect(authAttempt, authPhase) {
+        if (!AuthPhasePolicy.isWaiting(authPhase)) return@LaunchedEffect
+        val armed = authAttempt
+        delay(SecondClassOauthProbe.authorizeTimeoutMs)
+        // 期间用户取消 / 重试 / 换入口：这次超时已经不属于当前尝试。
+        if (armed != authAttempt) return@LaunchedEffect
+        if (!AuthPhasePolicy.shouldTimeOut(authPhase)) return@LaunchedEffect
+        authPhase = AuthPhase.TIMEOUT
+        authTimeout = SecondClassOauthProbe.probeTimeoutMessage()
+    }
+
+    val authorizing = AuthPhasePolicy.isWaiting(authPhase) || authPhase == AuthPhase.TIMEOUT
+    val working = busy || vm.scLoginBusy || recovering || (authorizing && authPhase != AuthPhase.TIMEOUT)
+
+
     LaunchedEffect(Unit) {
         vm.refreshSecondClassSessionFlag()
         // 上次授权已成功、但学生还没填学号就退出了页面：恢复成「已授权」状态。
@@ -108,7 +145,6 @@ fun SecondClassLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
             vm.restoreSecondClassWechat()
         }
     }
-    val working = busy || vm.scLoginBusy || recovering || authorizing
     val wechat = vm.scWechat
 
     Column(Modifier.fillMaxSize().background(p.bg)) {
@@ -222,13 +258,16 @@ fun SecondClassLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
                 // 一旦回跳地址里出现 code，就立刻取走（官方 H5 紧接着会把 ?code 从地址栏删掉）。
                 GlassButton(
                     when {
+                        authPhase == AuthPhase.TIMEOUT -> "重新微信授权"
                         authorizing -> "等待微信授权…"
                         wechat != null -> "重新微信授权"
                         else -> "微信授权登录"
                     },
                     onClick = {
                         error = ""
-                        authorizing = true
+                        authTimeout = ""
+                        abandonAttempt()
+                        authPhase = AuthPhase.WAITING
                     },
                     enabled = !working && !vm.scLoginBusy,
                     modifier = Modifier.fillMaxWidth(),
@@ -244,25 +283,39 @@ fun SecondClassLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = p.accent)
+                            if (authPhase != AuthPhase.TIMEOUT) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = p.accent)
+                            }
                             Text(
-                                "正在官方页面里打开微信授权；看到「允许」点一下，成功后会自动回到本页",
-                                color = p.textDim,
+                                when (authPhase) {
+                                    AuthPhase.HANDOFF -> SecondClassOauthProbe.HANDOFF_HINT
+                                    AuthPhase.TIMEOUT -> authTimeout
+                                    else -> "正在官方页面里打开微信授权；看到「允许」点一下，成功后会自动回到本页"
+                                },
+                                color = if (authPhase == AuthPhase.TIMEOUT) p.danger else p.textDim,
                                 fontSize = 12.sp,
                                 lineHeight = 18.sp,
                             )
                         }
                         Box(Modifier.fillMaxWidth().height(360.dp).clip(RoundedCornerShape(10.dp))) {
+                            // key 绑定每次授权尝试：取消 / 重试 / 换入口都会换掉 WebView 本身，
+                            // 旧 WebView 里还在飞的探针回调随之彻底作废。
+                            androidx.compose.runtime.key(authAttempt) {
                             AndroidView(
                                 modifier = Modifier.fillMaxSize(),
                                 factory = { _ ->
+                                    // 这个 WebView 绑定的代次。取消 / 重试 / 换入口都会让
+                                    // authAttempt 前进，于是它的所有在飞回调自动作废。
+                                    val armed = authAttempt
                                     // 必须用 Activity 上下文：applicationContext 起 WebView 时
                                     // 既没有能弹授权的窗口，也读不到微信内嵌的账号态。
                                     createAuthWebView(
                                         ctx = activityCtx,
                                         entryUrl = entryUrl[0],
+                                        isCurrentGeneration = { armed == authAttempt },
                                         onCode = { code ->
-                                            authorizing = false
+                                            authPhase = AuthPhase.DONE
+                                            authTimeout = ""
                                             busy = true
                                             vm.loginSecondClassWithWechatCode(code) { message ->
                                                 busy = false
@@ -270,14 +323,34 @@ fun SecondClassLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
                                             }
                                         },
                                         onError = { message ->
-                                            authorizing = false
+                                            authPhase = AuthPhase.FAILED
                                             error = message
                                         },
-                                        onStarted = { url -> shownUrl[0] = url },
+                                        onStarted = { url ->
+                                            val handoff = SecondClassOauthProbe.isHandoffSignal(url)
+                                            if (handoff) {
+                                                // 深链交接：保持等待，不判失败（1.9.4 的 bug 就在这里）。
+                                                authPhase = AuthPhasePolicy.afterHandoff()
+                                            } else {
+                                                shownUrl[0] = url
+                                                // 用户从微信回来，继续等官方回调。
+                                                authPhase = AuthPhasePolicy.afterReturn(authPhase)
+                                            }
+                                        },
                                     ).also { authWebView = it }
                                 },
                                 update = { authWebView = it },
+                                onRelease = { view ->
+                                    // 只靠 key() 换实例是不够的：旧 WebView 仍可能持有在飞的
+                                    // evaluateJavascript / postDelayed 回调并调用 onError。
+                                    // 离开组合时主动停机 + 清空文档 + 销毁。
+                                    if (authWebView === view) authWebView = null
+                                    runCatching { view.stopLoading() }
+                                    runCatching { view.loadUrl("about:blank") }
+                                    runCatching { view.destroy() }
+                                },
                             )
+                            }
                         }
                         if (busy || vm.scLoginBusy) {
                             Text(
@@ -294,16 +367,14 @@ fun SecondClassLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
                                 "重试",
                                 onClick = {
                                     error = ""
-                                    authWebView?.let { view ->
-                                        // 上一跳本身失败（网络/证书）时 reload 最省事；
-                                        // 否则从官方入口重来，避免复用已被消费的 state。
-                                        if (SecondClassOauthWeb.shouldReenterFromEntry(shownUrl[0])) {
-                                            entryUrl[0] = ""
-                                            view.loadUrl(SecondClassWechatOauth.authEntryUrl())
-                                        } else {
-                                            view.reload()
-                                        }
-                                    }
+                                    authTimeout = ""
+                                    // 上一跳本身失败（网络/证书）时 reload 最省事；
+                                    // 否则从官方入口重来，避免复用已被消费的 state。
+                                    val reenter = SecondClassOauthWeb.shouldReenterFromEntry(shownUrl[0])
+                                    abandonAttempt()
+                                    authPhase = AuthPhase.WAITING
+                                    if (reenter) entryUrl[0] = ""
+                                    // WebView 由 key(authAttempt) 重建，新的一次会自己加载入口页。
                                 },
                                 modifier = Modifier.weight(1f),
                             )
@@ -311,9 +382,11 @@ fun SecondClassLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
                                 "换一条路重试",
                                 onClick = {
                                     error = ""
+                                    authTimeout = ""
+                                    abandonAttempt()
                                     // 直接进官方授权页，绕开 H5 自己的第一跳（入口页脚本没跑起来时用）。
                                     entryUrl[0] = SecondClassWechatOauth.authorizeUrl()
-                                    authWebView?.loadUrl(entryUrl[0])
+                                    authPhase = AuthPhase.WAITING
                                 },
                                 modifier = Modifier.weight(1f),
                             )
@@ -321,12 +394,9 @@ fun SecondClassLoginScreen(vm: AppViewModel, onBack: () -> Unit) {
                         GlassButton(
                             "取消授权",
                             onClick = {
-                                authorizing = false
+                                abandonAttempt()
+                                authPhase = AuthPhase.IDLE
                                 entryUrl[0] = ""
-                                authWebView?.apply {
-                                    stopLoading()
-                                    loadUrl("about:blank")
-                                }
                             },
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -507,8 +577,46 @@ private fun createAuthWebView(
     onCode: (String) -> Unit,
     onError: (String) -> Unit,
     onStarted: (String) -> Unit = {},
+    /**
+     * 外部代次校验：这个 WebView 是否还是「当前这一次授权」。
+     *
+     * 1.9.4 的漏洞：内部拿 attempt 自己身上的代次去和它自己比，
+     * 「自己校验自己」永远为 true。
+     * 用户取消 / 重试 / 换入口之后，旧 WebView 的 `evaluateJavascript`、`postDelayed`
+     * 回调仍然会跑完，把 `fail` 打到新的授权上，或者交付旧的 code。
+     *
+     * 现在由 Composable 侧注入一个只有它知道答案的判断：`authAttempt` 变了（或页面已经
+     * 结束这次授权）就返回 false。默认值 `{ true }` 只服务于不关心代次的调用方。
+     */
+    isCurrentGeneration: () -> Boolean = { true },
 ): WebView {
-    val settled = arrayOf(false)
+    /**
+     * 出厂时带着的那次授权尝试的代号。
+     *
+     * 1.9.4 的问题：`probeBlank` 用了 `postDelayed(1.5s)`，`evaluateJavascript` 的回调也是异步的。
+     * 用户在这 1.5 秒里点「取消授权」「重试」「换一条路」之后，旧回调照样跑完，
+     * 把 `fail()` 打到**新的**那次授权上——新授权直接被判死，或者旧 code 被交付。
+     *
+     * 现在：Composable 侧每次「开始 / 重试 / 换一条路 / 取消」都会 `key(authAttempt)` 重建
+     * WebView，旧 View 连同它所有在飞的回调一起被丢弃；再加上这里的代号比对，
+     * 回调一定落在它自己那一次尝试上。
+     */
+    val attempt = SecondClassOauthProbe.Attempt.start()
+
+    /**
+     * 这个 WebView 的回调还有效吗？
+     *
+     * 两个条件同时成立才算数：本次尝试没有被交付/报错过，并且外部仍然认为
+     * 「当前代次」就是它（[isCurrentGeneration]）。判定逻辑在
+     * [SecondClassOauthProbe.GenerationGuard] 里，单测可以直接覆盖。
+     * 旧 generation 失效后：不更新 UI、不提交 code、不触发错误提示。
+     */
+    val guard = SecondClassOauthProbe.GenerationGuard(attempt.generation) {
+        if (isCurrentGeneration()) attempt.generation else Long.MIN_VALUE
+    }
+
+    fun stillCurrent(): Boolean = guard.stillCurrent()
+
     return WebView(ctx).apply {
         settings.apply {
             javaScriptEnabled = true
@@ -524,26 +632,42 @@ private fun createAuthWebView(
         webChromeClient = object : WebChromeClient() {}
 
         fun deliver(code: String) {
-            if (settled[0] || code.isBlank()) return
-            settled[0] = true
+            // 旧 generation 的回调不能交付 code；同代也只能交付一次。
+            if (code.isBlank() || !guard.settle()) return
             stopLoading()
             onCode(code)
         }
 
         fun fail(message: String) {
-            if (settled[0]) return
-            settled[0] = true
+            // 旧 generation 的回调不能把新授权判死；同代也只能报一次错。
+            if (!guard.settle()) return
             stopLoading()
             onError(message)
         }
 
-        /** 返回 true 表示这个 URL 已经被处理（授权完成 / 授权被拒）。 */
+        /**
+         * 返回 true 表示这个 URL 已经被处理（授权完成 / 授权被拒）。
+         *
+         * 判定统一走 [SecondClassOauthProbe.accept] → [SecondClassOauthWeb.callbackMark]：
+         * 官方域名 + `state=dskt` + code/state 同一 URL。旧 code（比如 referrer 里上一个会话的）
+         * 因为过不了这道闸，会被安静地忽略掉，而不是锁死本次授权。
+         */
         fun grab(url: String?): Boolean {
-            val mark = SecondClassOauthWeb.callbackMark(url) ?: return false
+            val mark = SecondClassOauthProbe.accept(url) ?: return false
             if (mark.errorCode.isNotBlank()) {
                 fail("微信未完成授权（${mark.errorCode}）：${mark.errorMessage.ifBlank { "可能已取消授权" }}")
                 return true
             }
+            deliver(mark.code)
+            return true
+        }
+
+        /** 探针回报的候选：同样必须过严格校验才交付。 */
+        fun grabProbe(raw: String?): Boolean {
+            if (!stillCurrent()) return false
+            val candidate = SecondClassWechatOauth.parseProbe(raw) ?: return false
+            val mark = SecondClassOauthProbe.accept(listOf(candidate)) ?: return false
+            if (mark.errorCode.isNotBlank()) return false
             deliver(mark.code)
             return true
         }
@@ -558,11 +682,14 @@ private fun createAuthWebView(
          */
         fun probeBlank(view: WebView, url: String?) {
             view.evaluateJavascript(BLANK_DOCUMENT_JS) { raw ->
+                if (!stillCurrent()) return@evaluateJavascript
                 if (!SecondClassOauthWeb.looksBlank(raw)) return@evaluateJavascript
+                val gen = attempt.generation
                 view.postDelayed({
-                    if (settled[0]) return@postDelayed
+                    // 用户可能已经取消 / 重试 / 换一条路：这次延迟回调整体作废。
+                    if (!stillCurrent() || !attempt.accepts(gen)) return@postDelayed
                     view.evaluateJavascript(BLANK_DOCUMENT_JS) { again ->
-                        if (settled[0]) return@evaluateJavascript
+                        if (!stillCurrent() || !attempt.accepts(gen)) return@evaluateJavascript
                         if (SecondClassOauthWeb.looksBlank(again)) {
                             fail(SecondClassOauthWeb.blankPageHint(url))
                         }
@@ -573,20 +700,20 @@ private fun createAuthWebView(
 
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                // 旧代次的 WebView 即使还被系统回调到，也不许再驱动新授权（不改 phase、不交付 code）。
+                if (!stillCurrent()) return true
                 val url = request.url.toString()
                 if (grab(url)) return true
                 // 微信自己的 scheme（`wx…://`、`weixin://`）只有微信客户端认得：交给系统打开，
                 // 本 WebView 不加载它，否则只剩一个白页 + `ERR_UNKNOWN_URL_SCHEME`。
                 // 其它 scheme 一律放行给 WebView 自己判断（`javascript:` / `data:` 要靠它执行）。
                 if (WechatLauncher.isWechatScheme(url)) {
-                    val opened = WechatLauncher.openUrl(ctx, url)
-                    fail(
-                        if (opened) {
-                            "微信正在接管这一步；完成后回到本页即可。如果微信没有打开授权页，请点「重试」。"
-                        } else {
-                            "这一步需要微信客户端，但手机上没找到微信。请装好微信后再点「重试」。"
-                        },
-                    )
+                    // 1.9.4：原来这里无论微信能不能打开都 `fail()`，于是用户刚被送去微信、
+                    // App 这边已经把授权判死，回来时探针也早就 settled 了。现在只做「交接」：
+                    // 保持等待状态，用户从微信返回后继续等官方回调（带 code 的回跳那一跳）。
+                    onStarted(SecondClassOauthProbe.handoffSignal())
+                    if (!SecondClassOauthProbe.isWechatHandoff(url)) return false
+                    WechatLauncher.openUrl(ctx, url)
                     return true
                 }
                 return false
@@ -597,6 +724,7 @@ private fun createAuthWebView(
                 shouldOverrideUrlLoading(view, FakeRequest(url.orEmpty()))
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                if (!stillCurrent()) return
                 if (grab(url)) return
                 // 只有带授权结果的回调页才停文档：code 已在地址里取走，再让官方 H5 跑起来只会
                 // 把它 replace 掉。入口页 / 授权页停了就是白屏（1.9.2 的 bug）。
@@ -609,21 +737,24 @@ private fun createAuthWebView(
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                if (settled[0]) return
+                if (!stillCurrent()) return
                 if (grab(url)) return
+                // 微信的「请在微信客户端打开」壳页：第三方 App 里永远走不过去，
+                // 与其等 180 秒超时，不如当场说清楚并指向密码登录。
+                // 判定放在 grab 之后：真有 code 的地址仍然优先被当成授权结果。
+                if (SecondClassOauthWeb.isWechatClientGate(url)) {
+                    fail(SecondClassOauthWeb.wechatGateHint(url))
+                    return
+                }
+                val gen = attempt.generation
                 view.evaluateJavascript(SecondClassWechatOauth.PROBE_CODE_JS) { raw ->
-                    val code = SecondClassOauthWeb.unquote(raw).trim()
-                    if (code.isNotBlank()) {
-                        deliver(code)
-                        return@evaluateJavascript
-                    }
+                    // 授权可能已被用户取消 / 重开：旧探针的结果一律丢弃，不 fail、不交付 code。
+                    if (!stillCurrent() || !attempt.accepts(gen)) return@evaluateJavascript
+                    if (grabProbe(raw)) return@evaluateJavascript
                     // 官方 H5 自己把 code 交给后端后，会把 `?code=…` 的地址渲染在页面上。
-                    view.evaluateJavascript(GREP_RENDERED_CODE_JS) { rawUrl ->
-                        val found = SecondClassOauthWeb.unquote(rawUrl).trim()
-                        if (found.isNotBlank()) {
-                            deliver(found)
-                            return@evaluateJavascript
-                        }
+                    view.evaluateJavascript(GREP_RENDERED_CODE_JS) { rendered ->
+                        if (!stillCurrent() || !attempt.accepts(gen)) return@evaluateJavascript
+                        if (grabProbe(rendered)) return@evaluateJavascript
                         probeBlank(view, url)
                     }
                 }
@@ -634,6 +765,7 @@ private fun createAuthWebView(
                 request: WebResourceRequest,
                 err: WebResourceError,
             ) {
+                if (!stillCurrent()) return
                 if (!request.isForMainFrame) return
                 fail(describeLoadError(request.url.toString(), err.errorCode, err.description?.toString().orEmpty()))
             }
@@ -644,6 +776,7 @@ private fun createAuthWebView(
                 request: WebResourceRequest,
                 errorResponse: WebResourceResponse,
             ) {
+                if (!stillCurrent()) return
                 if (!request.isForMainFrame) return
                 val reason = errorResponse.reasonPhrase.orEmpty()
                 fail(
@@ -656,6 +789,9 @@ private fun createAuthWebView(
             /** 证书不对就停下：绝不 `proceed()`，否则等于在自己的登录流程里接受一次中间人。 */
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
+                // 证书错误即便发生在旧代次也要把 handler 关掉（安全）；
+                // 但只有当前代次才允许把新授权改成 FAILED。
+                if (!stillCurrent()) return
                 fail("授权页的 HTTPS 证书校验失败（${error.primaryError}），为安全起见已中止。请换一个网络后重试。")
             }
         }
@@ -674,6 +810,41 @@ private class FakeRequest(private val url: String) : WebResourceRequest {
     override fun hasGesture(): Boolean = false
     override fun getMethod(): String = "GET"
     override fun getRequestHeaders(): MutableMap<String, String> = HashMap()
+}
+
+/**
+ * 微信授权这一步的状态机（单测见 `SecondClassOauthProbeTest`）。
+ *
+ * 1.9.4 用一个 `authorizing: Boolean` 表达四种情况，于是「交给微信」与「失败」分不开，
+ * 深链一跳就判死；也没有超时，用户点完「允许」回来发现页面早就停在错误上。
+ *
+ *  - [IDLE]：还没开始（或用户取消）；
+ *  - [WAITING]：正在官方页里等微信回调；
+ *  - [HANDOFF]：已把这一步交给微信客户端，用户从微信返回后继续等官方回调——**不是失败**；
+ *  - [TIMEOUT]：真的超时了，给出重试入口；
+ *  - [DONE] / [FAILED]：拿到 code / 明确失败。
+ */
+internal enum class AuthPhase { IDLE, WAITING, HANDOFF, TIMEOUT, DONE, FAILED }
+
+/**
+ * 状态机的判定规则，全部集中在这里，方便 JVM 单测钉死「深链不是失败」。
+ */
+internal object AuthPhasePolicy {
+
+    /** 交给微信之后应该进入的状态：保持等待，不判失败。 */
+    fun afterHandoff(): AuthPhase = AuthPhase.HANDOFF
+
+    /** 是否应该显示「失败」并结束这次授权。只有超时才成立（errcode / 证书 / HTTP 由别的分支处理）。 */
+    fun isFailure(phase: AuthPhase): Boolean = phase == AuthPhase.TIMEOUT || phase == AuthPhase.FAILED
+
+    /** 是否还在等官方回调（超时计时器只在这两个状态下生效）。 */
+    fun isWaiting(phase: AuthPhase): Boolean = phase == AuthPhase.WAITING || phase == AuthPhase.HANDOFF
+
+    /** 用户从微信回到页面：从 [AuthPhase.HANDOFF] 继续等，其它状态保持不动。 */
+    fun afterReturn(phase: AuthPhase): AuthPhase = if (phase == AuthPhase.HANDOFF) AuthPhase.WAITING else phase
+
+    /** 超时到点时是否要真的判定失败（用户已经取消 / 已拿到 code 就不再判）。 */
+    fun shouldTimeOut(phase: AuthPhase): Boolean = isWaiting(phase)
 }
 
 /**
@@ -712,11 +883,17 @@ private const val BLANK_DOCUMENT_JS: String =
 /** 等待异步渲染的时间：官方 H5 是 Vue 应用，首帧可能晚于 `onPageFinished`。 */
 private const val BLANK_RECHECK_MS = 1_500L
 
-/** 在已渲染的官方 H5 页面里认出 `?code=…&state=dskt` 形式的地址（兜底用）。 */
+/** 在已渲染的官方 H5 页面里认出 `?code=…&state=dskt` 形式的地址（兜底用）。
+ *
+ * 与 [SecondClassWechatOauth.PROBE_CODE_JS] 一样，**只回报整条地址**，
+ * 由 [com.ptu.campus.net.SecondClassOauthProbe.accept] 走严格校验（官方域名 + state=dskt + 同源）。
+ * 1.9.4 之前这里直接返回 code 本身，跳过了 state 与域名校验。
+ */
 private const val GREP_RENDERED_CODE_JS: String =
     "(function(){try{var a=document.querySelectorAll('a,input,textarea,code,pre');" +
         "for(var i=0;i<a.length;i++){var v=(a[i].value||a[i].getAttribute('href')||a[i].textContent||'');" +
-        "var m=v.match(/[?&]code=([^&#\\s]+)/);if(m&&/state=dskt/.test(v))return m[1];}" +
+        "if(/[?&]code=/.test(v)&&/state=dskt/.test(v))" +
+        "return JSON.stringify({src:'rendered',url:v});}" +
         "return '';}catch(e){return '';}})()"
 
 /**

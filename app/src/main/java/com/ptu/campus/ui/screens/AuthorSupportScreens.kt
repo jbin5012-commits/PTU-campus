@@ -1,4 +1,4 @@
-﻿package com.ptu.campus.ui.screens
+package com.ptu.campus.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -39,7 +39,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +77,10 @@ fun AuthorScreen(onBack: () -> Unit, onSponsor: () -> Unit) {
     }
     // 赞助码直接摊在作者简介页上：不必再点一层「赞助作者」才看得到图。
     val sponsorCode = rememberSponsorCodeBitmap()
+    // 远程配置里的群号（空 / 非法时回落到包内默认）。读组合里的远程配置状态，
+    // 冷启动网络拉取完成后本页自动重组，不需要重进页面。
+    val remoteConfig = com.ptu.campus.remote.remoteConfig()
+    val qqGroup = com.ptu.campus.remote.RemoteConfigPolicy.effectiveQqGroup(remoteConfig)
     // 应用图标不能走 Compose 的 painterResource：R.mipmap.ic_launcher 在 API 26+ 解析成
     // mipmap-anydpi-v26/ic_launcher.xml（adaptive-icon），painterResource 只接受矢量或位图，
     // 会对它抛 IllegalArgumentException: Only VectorDrawables and rasterized asset types are supported。
@@ -104,7 +112,9 @@ fun AuthorScreen(onBack: () -> Unit, onSponsor: () -> Unit) {
             PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(vertical = t.spacing.xs)) {
                 CopyRow("项目 GitHub", AuthorSupportConfig.GITHUB_URL, Icons.AutoMirrored.Outlined.OpenInNew) { copy("GitHub 地址", AuthorSupportConfig.GITHUB_URL) }
                 GlassDivider(Modifier.padding(start = t.spacing.xxl + t.spacing.lg))
-                CopyRow("QQ 交流群", AuthorSupportConfig.QQ_GROUP, Icons.Outlined.Groups) { copy("QQ 群号", AuthorSupportConfig.QQ_GROUP) }
+                // QQ 群号是作者页唯一受远程配置影响的文案：远程有非空群号就用远程，否则用包内默认。
+                // 其它文案（作者名、简介、GitHub 地址）保持包内值不变。
+                CopyRow("QQ 交流群", qqGroup, Icons.Outlined.Groups) { copy("QQ 群号", qqGroup) }
             }
 
             if (sponsorCode != null) {
@@ -250,12 +260,40 @@ private fun rememberAppIconBitmap(): Bitmap? {
 }
 
 /**
- * 把 [AuthorSupportConfig.SPONSOR_CODE_DRAWABLE] 读成位图。
- * 作者简介页与赞助页共用，避免两处重复解码。
+ * 赞助码位图：先给包内的 [AuthorSupportConfig.SPONSOR_CODE_DRAWABLE]，
+ * 远程地址可用时再异步替换。
+ *
+ * 1.9.5 起的规则：
+ * - 首屏立刻显示包内图，**不等网络**、不转圈；
+ * - 远程图加载成功才替换；失败 / 超时 / 不是图片 / 太大都静默保留包内图；
+ * - 内存缓存，同一进程同一地址只请求一次（[com.ptu.campus.remote.RemoteSponsorImage] 负责）；
+ * - 长按保存、点击放大等交互挂在同一个 bitmap 上，所以远程图自动继承这些交互。
  */
 @Composable
 private fun rememberSponsorCodeBitmap(): Bitmap? {
     val context = LocalContext.current
+    val local = rememberLocalSponsorBitmap(context)
+    // 远程地址每次都从当前配置算：配置一发布，remember/LaunchedEffect 的 key 就变了，
+    // 页面会重新尝试加载新地址（旧图先在，加载成功再替换，不闪白）。
+    val remoteConfig = com.ptu.campus.remote.remoteConfig()
+    val remoteUrl = com.ptu.campus.remote.RemoteConfigPolicy.effectiveSponsorUrl(remoteConfig)
+    // 命中内存缓存时直接用，避免闪一下包内图。
+    var remote by remember(remoteUrl) { mutableStateOf(com.ptu.campus.remote.RemoteSponsorImage.peek(remoteUrl)) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    LaunchedEffect(remoteUrl) {
+        if (remote != null) return@LaunchedEffect
+        com.ptu.campus.remote.RemoteSponsorImage.load(remoteUrl) { bitmap ->
+            // 回调在后台线程：成功就切回主线程写状态；失败（null）时什么都不做，
+            // 页面继续显示包内图，不弹提示也不留 loading。
+            if (bitmap != null) mainHandler.post { remote = bitmap }
+        }
+    }
+    return remote ?: local
+}
+
+/** 包内那张赞助码的位图（远程图没到位之前、以及远程失败之后显示的都是它）。 */
+@Composable
+private fun rememberLocalSponsorBitmap(context: android.content.Context): Bitmap? {
     val qrId = AuthorSupportConfig.SPONSOR_CODE_DRAWABLE
     return remember(qrId) {
         if (qrId == 0) null else runCatching {

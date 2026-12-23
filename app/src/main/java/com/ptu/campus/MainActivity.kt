@@ -352,7 +352,11 @@ private fun PageHost(route: Route, vm: AppViewModel, onBack: () -> Unit, onOpen:
         is Route.Cpdaily -> CpdailyScreen(onBack, vm)
         is Route.Express -> Column(Modifier.fillMaxSize()) { com.ptu.campus.ui.TopBar("快递物流", onBack = onBack); ExpressScreen(vm, onOpen = { onOpen(it) }) }
         is Route.WidgetPreview -> WidgetPreviewScreen(onBack)
-        is Route.About -> AboutScreen(vm, onBack, onOpenLicenses = { onOpen(Route.Licenses) })
+        is Route.About -> AboutScreen(
+            vm, onBack,
+            onOpenAuthor = { onOpen(Route.Author) },
+            onOpenLicenses = { onOpen(Route.Licenses) },
+        )
         is Route.Author -> com.ptu.campus.ui.screens.AuthorScreen(onBack, onSponsor = { onOpen(Route.Sponsor) })
         is Route.Sponsor -> com.ptu.campus.ui.screens.SponsorScreen(onBack)
         is Route.Agreement -> AgreementFullScreen(com.ptu.campus.ui.Agreement.ASSET_AGREEMENT, "用户协议", onBack)

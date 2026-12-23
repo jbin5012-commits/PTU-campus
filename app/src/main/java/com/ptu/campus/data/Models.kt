@@ -405,6 +405,8 @@ data class AppData(
     val grades: List<Grade> = emptyList(),
     val gradesUpdatedAt: Long = 0L,
     val gradesTerm: String = "",
+    val gradesXnm: String = "",
+    val gradesXqm: String = "",
     /** 完美校园一卡通余额与近期消费。 */
     val ykt: YktAccount = YktAccount(),
     /** 作业 / 考试提醒提前量（分钟）；0 表示关闭该类提醒。 */
@@ -762,6 +764,8 @@ object Codec {
         root.put("grades", JSONArray().apply { d.grades.forEach { put(gradeToJson(it)) } })
         root.put("gradesUpdatedAt", d.gradesUpdatedAt)
         root.put("gradesTerm", d.gradesTerm)
+        root.put("gradesXnm", d.gradesXnm)
+        root.put("gradesXqm", d.gradesXqm)
         root.put("ykt", yktToJson(d.ykt))
         root.put("assignmentLeadMinutes", d.assignmentLeadMinutes)
         root.put("examLeadMinutes", d.examLeadMinutes)
@@ -884,6 +888,8 @@ object Codec {
             } ?: emptyList(),
             gradesUpdatedAt = root.optLong("gradesUpdatedAt", 0L),
             gradesTerm = root.str("gradesTerm", ""),
+            gradesXnm = root.str("gradesXnm", ""),
+            gradesXqm = root.str("gradesXqm", ""),
             ykt = root.optJSONObject("ykt")?.let { yktFromJson(it) } ?: YktAccount(),
             assignmentLeadMinutes = root.optInt("assignmentLeadMinutes", 60).coerceIn(0, 7 * 24 * 60),
         examLeadMinutes = root.optInt("examLeadMinutes", 60).coerceIn(0, 7 * 24 * 60),

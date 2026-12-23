@@ -50,6 +50,8 @@ data class LibStoredSession(
         permissions = session.permissions.ifEmpty { permissions },
         savedAt = if (savedAt > 0L) savedAt else nowMs,
         verifiedAt = nowMs,
+        // 服务端在新响应里给了过期时间就用新的，没给就清掉旧的（0 = 服务端没说，不本地猜）。
+        expiresAt = LibtopSessionCodec.refreshedExpiry(this, session),
         unauthorizedStrikes = 0,
     )
 
@@ -194,9 +196,14 @@ object LibtopSessionCodec {
     /**
      * 是否到了该重新校验的时刻。
      *
-     * - 从未校验过（[LibStoredSession.verifiedAt] == 0）→ 校验；
+     * - 从未校验过（[LibStoredSession.verifiedAt] == 0）→ 校验；但「刚被 401 判过一次」
+     *   的会话在 [SUSPECT_RECHECK_MS] 内例外，这就是那个可疑令牌复查窗口；
      * - 刚被 401 判过一次（[LibStoredSession.unauthorizedStrikes] > 0）→ 1 分钟内不信任缓存；
      * - 其余情况 N 分钟内不重复校验。
+     *
+     * 服务端的 `expiresAt` **不参与**这里的判断：`assert` 已经过去了，但本地刚确认过有效
+     * （`verifiedAt` 很新）时也该按 verifiedAt 节流，否则每次进页面都强制打 /auth/info。
+     * 过期与否交给 [expiredByServer] 单独决定「要不要清凭证/续期」。
      */
     fun dueForVerify(
         session: LibStoredSession?,
@@ -204,18 +211,44 @@ object LibtopSessionCodec {
         intervalMs: Long = VERIFY_INTERVAL_MS,
     ): Boolean {
         if (session == null || !looksUsable(session.token)) return false
-        if (session.verifiedAt <= 0L) return true
         val since = nowMs - session.verifiedAt
+        val suspect = session.unauthorizedStrikes > 0
+        if (session.verifiedAt <= 0L) {
+            // 从未校验过 → 当然要校验。**但被 401 判过一次**的会话例外：
+            // 这就是那个 60 秒可疑令牌复查窗口。这类会话（含 1.9.4 遗留的
+            // 「401 之后 verifiedAt 被清成 0」的盘上数据）的判定时刻未知，
+            // 一律按「刚刚判过」处理，窗口内不打网络；修复后的新数据由
+            // [applyVerdict] 把 verifiedAt 写成 now，走下面的常规分支。
+            return !suspect
+        }
         // 本机时间被往回拨（或系统刚开机）时 since 为负：这种情况按「还需要校验」处理，
         // 否则一次时钟回拨会把会话永久冻结在「刚校验过」。
         if (since < 0L) return true
-        val window = if (session.unauthorizedStrikes > 0) minOf(intervalMs, SUSPECT_RECHECK_MS) else intervalMs
+        val window = if (suspect) minOf(intervalMs, SUSPECT_RECHECK_MS) else intervalMs
         return since >= window
     }
 
-    /** 服务端给了过期时间且已经过了：不必再打网络，直接当作失效（但仍不清凭证，留给换票）。 */
+    /** 服务端给了过期时间且已经过了：不必再打网络，直接当作「需要重新确认」（但仍不清凭证，留给换票）。 */
     fun expiredByServer(session: LibStoredSession, nowMs: Long): Boolean =
         session.expiresAt > 0L && nowMs >= session.expiresAt
+
+    /**
+     * 一次成功校验之后，这份会话新的过期时刻。
+     *
+     * 之前 `withIdentity()` 保留旧的 `expiresAt`：服务端已经给的过期时间一旦过去，
+     * `expiredByServer()` 每次都为真，[com.ptu.campus.ui.LibraryController.refreshSession]
+     * 就每次进页面都强制 `/auth/info`——即使刚刚才校验成功过。
+     * 现在：同 token 且服务端重新给了期限就用新的；否则清成 0（= 服务端没说，不本地猜），
+     * 由 `verifiedAt + VERIFY_INTERVAL_MS` 决定下一次校验。
+     */
+    fun refreshedExpiry(previous: LibStoredSession, session: LibSession): Long =
+        if (session.token == previous.token) session.expiresAt.takeIf { it > 0L } ?: 0L else session.expiresAt
+
+    /** 校验成功后要落盘的会话：新身份 + 新校验时间 + 新的过期时刻（不会是「已过期」）。 */
+    fun verified(previous: LibStoredSession?, session: LibSession, nowMs: Long): LibStoredSession {
+        val base = previous ?: LibStoredSession.fromSession(session, nowMs)
+        return base.withIdentity(session, nowMs).copy(expiresAt = refreshedExpiry(base, session))
+    }
 
     // ---------------- 失效与保留 ----------------
 
@@ -249,9 +282,17 @@ object LibtopSessionCodec {
     /**
      * 记录一次判定结果，返回应该保存的新状态。
      *
-     * [clearBoundaryMs]：401 前多久之内的「有效校验」不算数。
-     * 例如 10 秒前刚确认有效、现在同一个令牌 401 了，这更可能是局部故障；
-     * 距离上一次成功校验超过 30 分钟，则 401 极可能就是真的过期了。
+     * 关于 strike 计数：这里**只做纯计数**，不再按「距离上次校验多久」去压缩结果。
+     * 1.9.4 曾把「刚刚验过」的 401 强制压回 1 次，结果 30 分钟内的第二次 401
+     * 永远到不了 [MAX_STRIKES]，会话被真删了也发现不了。
+     * 「同一次网关抖动产生的并行 401 只算一次」由调用方的
+     * [LibSessionGeneration.UnauthorizedTracker] + 令牌代次守卫负责。
+     * [clearBoundaryMs] 仅为签名兼容保留。
+     *
+     * 关于 `verifiedAt`：401 之后要作废旧校验（迫使下次真问服务端），
+     * 但「作废」**不能变成 0**——0 的语义是「从没校验过 / 需要立刻校验」，
+     * 那会让 60 秒可疑令牌复查窗口直接失效、并行请求轮番打网络。
+     * 这里改写成 `now`、保留 strike：`dueForVerify()` 会按 SUSPECT_RECHECK_MS 节流。
      */
     fun applyVerdict(
         session: LibStoredSession,
@@ -264,13 +305,12 @@ object LibtopSessionCodec {
         Verdict.TRANSIENT -> LibSessionDecision.Keep(session)
 
         Verdict.UNAUTHORIZED -> {
-            // 刚刚才确认有效：这次 401 按瞬时故障处理，只把验证时间作废（迫使下次真校验）。
-            val recentlyVerified = session.verifiedAt > 0L && nowMs - session.verifiedAt in 0 until clearBoundaryMs
-            val strikes = if (recentlyVerified) 1 else session.unauthorizedStrikes + 1
+            // 一次 401 就是一次：并行去重在 tracker 层完成，这里保持纯计数。
+            val strikes = session.unauthorizedStrikes + 1
             if (strikes >= MAX_STRIKES) {
                 LibSessionDecision.Drop(strikes)
             } else {
-                LibSessionDecision.Keep(session.copy(verifiedAt = 0L, unauthorizedStrikes = strikes))
+                LibSessionDecision.Keep(session.copy(verifiedAt = nowMs, unauthorizedStrikes = strikes))
             }
         }
     }

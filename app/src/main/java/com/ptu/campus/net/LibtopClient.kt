@@ -32,6 +32,9 @@ class LibtopClient(
 ) {
     // ---------------- 登录 / 会话 ----------------
 
+    /** 这个客户端当前携带的令牌（`Bearer …`）；[com.ptu.campus.ui.LibraryController] 用它判断迟到的响应是否还属于当前会话。 */
+    fun token(): String = token
+
     /** 用登录票据换取会话；返回的 token 已带 "Bearer " 前缀，可直接存起来复用。 */
     fun exchangeTicket(code: String): LibtopResult<LibSession> =
         call("GET", "/auth/login/code", params = mapOf("code" to code)) { text ->
@@ -392,12 +395,11 @@ class LibtopClient(
 
         /**
          * 用服务端确认过的会话更新身份信息，并记下「刚刚校验过」。
-         * 调用方保证已经确认有效，所以这里顺手把 401 连击清零。
+         * 调用方保证已经确认有效，所以这里顺手把 401 连击清零；
+         * 旧的 `/auth/info` 若已给出过期时间，校验成功后一律作废（见 [LibtopSessionCodec.verified]）。
          */
         fun markVerified(ctx: Context, session: LibSession, nowMs: Long = System.currentTimeMillis()) {
-            val old = storedSession(ctx)
-            val base = old ?: LibStoredSession.fromSession(session, nowMs)
-            writeStored(ctx, base.withIdentity(session, nowMs))
+            writeStored(ctx, LibtopSessionCodec.verified(storedSession(ctx), session, nowMs))
         }
 
         fun clearSession(ctx: Context) {
@@ -427,13 +429,20 @@ class LibtopClient(
             writeStored(ctx, LibStoredSession.fromSession(session, nowMs))
         }
 
-        /** 记录一次结果，返回「留着」的新状态或「该清掉」——纯逻辑见 [LibtopSessionCodec.applyVerdict]。 */
+        /**
+         * 记录一次结果，返回「留着」的新状态或「该清掉」——纯逻辑见 [LibtopSessionCodec.applyVerdict]。
+         *
+         * [expectedToken] 非空时只在「本机当前令牌仍是它」才记账：退出登录后 / 续期成功之后，
+         * 在途的旧请求带回来的迟到 401 一律不能改动新会话（返回 null，调用方什么都不做）。
+         */
         fun recordVerdict(
             ctx: Context,
             verdict: LibtopSessionCodec.Verdict,
             nowMs: Long = System.currentTimeMillis(),
-        ): LibSessionDecision {
+            expectedToken: String? = null,
+        ): LibSessionDecision? {
             val current = storedSession(ctx) ?: return LibSessionDecision.Drop(0)
+            if (expectedToken != null && current.token != expectedToken) return null
             return when (val d = LibtopSessionCodec.applyVerdict(current, verdict, nowMs)) {
                 is LibSessionDecision.Keep -> {
                     writeStored(ctx, d.session)

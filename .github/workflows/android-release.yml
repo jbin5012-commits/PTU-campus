@@ -96,7 +96,10 @@ jobs:
           rc=0
           # 走 ci/run-unit-tests.gradle 的 JUnitCore runner：AGP 自带的 :app:testDebugUnitTest 会让
           # Test Worker 拿空类路径起 JVM，61 个用例全报 ClassNotFoundException（见脚本头部说明）。
+          # 注意：只统计 :app 的 JVM 单测（shared 不在本步骤范围内，别把它的数量当 app 结果）。
           ./gradlew -I ci/run-unit-tests.gradle :app:directUnitTest --no-daemon --stacktrace --console=plain > "$RUNNER_TEMP/android-tests.log" 2>&1 || rc=$?
+          echo "[scope] app JVM unit tests only (:app:directUnitTest)" > "$RUNNER_TEMP/android-tests.scope"
+          grep -E '^(direct-unit-test classes|Tests run:|OK \()' "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | head -n 3
           # directUnitTest 设了 ignoreExitValue，JUnit 失败要自己看日志判定。
           if [ "$rc" -eq 0 ] && grep -qE '^(FAILURES!!!|There (was|were) [0-9]+ failure)' "$RUNNER_TEMP/android-tests.log"; then
             rc=1
@@ -109,7 +112,15 @@ jobs:
         run: |
           rc=$(cat "$RUNNER_TEMP/android-tests.rc" 2>/dev/null || echo 0)
           [ "$rc" = "0" ] && exit 0
-          MSG=$(grep -E "Could not|Couldn't|What went wrong|^> |error:" "$RUNNER_TEMP/android-tests.log" | tail -n 15 | tr -d '\r' | sed 's/%/%25/g' | awk 'NR>1{printf "%s", "%0A"} {printf "%s", $0}')
+          # 只抓最后 15 行会把真正的失败测试名挤掉（JUnit 的失败摘要在最前面）。
+          # 这里优先取「N) 测试名(类名)」这类失败条目，再退回编译/构建错误行。
+          FAILS=$(grep -E '^[0-9]+\) ' "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | head -n 30)
+          if [ -z "$FAILS" ]; then
+            FAILS=$(grep -E "Could not|What went wrong|^> |^e: |error:" "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | head -n 30)
+          fi
+          TOTALS=$(grep -E '^(Tests run:|OK \()' "$RUNNER_TEMP/android-tests.log" | tr -d '\r' | tail -n 2)
+          MSG=$(printf '%s\n%s\n' "$FAILS" "$TOTALS" | sed 's/%/%25/g' | awk 'NF{printf "%s", (NR>1?"%0A":""); printf "%s", $0}')
+          [ -n "$MSG" ] || MSG="见 unit-test-reports 制品里的 android-tests.log"
           echo "::error title=Android JVM unit tests failed::$MSG"
       - name: Fail when the JVM unit tests failed
         shell: bash
@@ -125,6 +136,7 @@ jobs:
             app/build/reports/tests/
             shared/build/reports/tests/
             ${{ runner.temp }}/android-tests.log
+            ${{ runner.temp }}/android-tests.rc
           if-no-files-found: ignore
 
   release:

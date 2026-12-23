@@ -39,6 +39,10 @@ def register = { p ->
                 }
             }
             names = names.sort()
+            def selected = project.findProperty("directUnitTestClasses")
+            if (selected != null && !selected.toString().trim().isEmpty()) {
+                names = selected.toString().split(",").collect { it.trim() }.findAll { !it.isEmpty() }
+            }
             args = names
             logger.lifecycle("direct-unit-test classes (" + names.size() + "): " + names)
         }

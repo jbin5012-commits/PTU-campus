@@ -86,7 +86,12 @@ fun V2TodayPage(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) ->
     val upcomingExams = remember(data.exams, now) { V2Logic.upcomingExams(data, epochOf(now)) }
     val nearestExam = remember(data.exams, now) { V2Logic.nearestExam(data, epochOf(now)) }
     val q = query.trim()
-    val searchServices = remember(q) { V2Catalog.search(q) }
+    // 远程配置读在组合里（Compose 状态）：冷启动网络拉取完成后本页自动重组。
+    val remoteConfig = com.ptu.campus.remote.remoteConfig()
+    // 首页搜索同样受功能开关约束：被关掉的服务不能被搜出来。
+    val searchServices = remember(q, remoteConfig) {
+        V2Catalog.search(q).filter { com.ptu.campus.remote.RemoteFeatureGate.isVisible(remoteConfig, it) }
+    }
     val searchCourses = remember(q, data.courses) {
         if (q.isEmpty()) emptyList() else data.courses.filter {
             it.name.contains(q, ignoreCase = true) || it.teacher.contains(q, ignoreCase = true) || it.room.contains(q, ignoreCase = true)
@@ -209,7 +214,12 @@ fun V2TodayPage(vm: AppViewModel, onOpen: (Route) -> Unit, onSelectTab: (Int) ->
                     )
                     V2Card(padding = PaddingValues(vertical = 14.dp, horizontal = 2.dp)) {
                         Row(Modifier.fillMaxWidth()) {
-                            V2Catalog.homeRow.forEach { svc ->
+                            // 首页入口与服务页共用同一份功能开关：服务页隐藏的这里也隐藏。
+                            V2Catalog.homeRow
+                                .filter {
+                                    com.ptu.campus.remote.RemoteFeatureGate.isVisible(remoteConfig, it)
+                                }
+                                .forEach { svc ->
                                 TodayServiceItem(svc, Modifier.weight(1f)) { onOpen(svc.route) }
                             }
                         }

@@ -247,6 +247,8 @@ object AutoSync {
                 },
                 gradesUpdatedAt = now,
                 gradesTerm = gradeRows.firstOrNull()?.term.orEmpty(),
+                gradesXnm = attempt.xnm,
+                gradesXqm = attempt.xqm,
             )
         }
         return Result("正方教务", true, "${attempt.rows.size} 个课表条目，${attempt.exams.size} 场考试，${attempt.practice.size} 门实践课$gradeNote")

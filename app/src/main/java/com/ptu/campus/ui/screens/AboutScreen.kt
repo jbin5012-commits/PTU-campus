@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.ptu.campus.BuildConfig
+import com.ptu.campus.remote.ServiceLinks
+import com.ptu.campus.remote.rememberServiceUrl
 import com.ptu.campus.ui.DemoNote
 import com.ptu.campus.ui.GlassDivider
 import com.ptu.campus.ui.OfficialLinkButton
@@ -38,6 +40,10 @@ fun AboutScreen(
 ) {
     val p = PtuTheme.palette
     val t = PtuTheme.tokens
+    // 两个官方入口的地址来自远程配置（service_links），非法/缺失时回退包内默认；
+    // 配置在冷启动网络拉取完成后发布新状态，这一页当前帧就会换地址，不需要重进。
+    val smartCampusUrl = rememberServiceUrl(ServiceLinks.SMART_CAMPUS)
+    val officialSiteUrl = rememberServiceUrl(ServiceLinks.OFFICIAL_SITE)
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader(
@@ -94,14 +100,14 @@ fun AboutScreen(
             SectionLabel("官方入口")
             PtuCard(Modifier.fillMaxWidth(), padding = PaddingValues(t.spacing.lg)) {
                 Text("智慧校园服务平台", fontSize = t.type.body, color = p.text, fontWeight = FontWeight.Medium)
-                Text("https://oss.ptu.edu.cn/", fontSize = t.type.caption, color = p.textDim, maxLines = 2)
+                Text(smartCampusUrl.orEmpty(), fontSize = t.type.caption, color = p.textDim, maxLines = 2)
                 Spacer(Modifier.height(t.spacing.sm))
-                OfficialLinkButton("打开智慧校园服务平台", "https://oss.ptu.edu.cn/")
+                if (smartCampusUrl != null) OfficialLinkButton("打开智慧校园服务平台", smartCampusUrl)
                 Spacer(Modifier.height(t.spacing.lg))
                 Text("学校官网", fontSize = t.type.body, color = p.text, fontWeight = FontWeight.Medium)
-                Text("https://www.ptu.edu.cn/", fontSize = t.type.caption, color = p.textDim, maxLines = 2)
+                Text(officialSiteUrl.orEmpty(), fontSize = t.type.caption, color = p.textDim, maxLines = 2)
                 Spacer(Modifier.height(t.spacing.sm))
-                OfficialLinkButton("打开莆田学院官网", "https://www.ptu.edu.cn/")
+                if (officialSiteUrl != null) OfficialLinkButton("打开莆田学院官网", officialSiteUrl)
             }
 
             Spacer(Modifier.height(t.spacing.lg))

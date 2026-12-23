@@ -115,8 +115,12 @@ class LibrarySessionKeepAliveTest {
         val kept = (decision as LibSessionDecision.Keep).session
         assertEquals(1, kept.unauthorizedStrikes)
         assertEquals("Bearer synthetic-token-0001", kept.token)
-        // 校验时间被作废：下一次进页面必须真去问一次服务端，而不是继续用可疑令牌。
-        assertEquals(0L, kept.verifiedAt)
+        // 校验时间必须「作废」（变成刚刚，而不是保持一小时前）但**不能回到 0**：
+        // 0 的语义是「从没校验过」，那会让 dueForVerify 立刻为真，
+        // 并行请求轮番打网络、60 秒可疑令牌复查窗口直接失效（1.9.4 的现场）。
+        assertEquals(now + 3_600_000L, kept.verifiedAt)
+        assertFalse(LibtopSessionCodec.dueForVerify(kept, now + 3_600_000L))
+        assertTrue(LibtopSessionCodec.dueForVerify(kept, now + 3_600_000L + LibtopSessionCodec.SUSPECT_RECHECK_MS))
     }
 
     @Test
@@ -137,16 +141,17 @@ class LibrarySessionKeepAliveTest {
     @Test
     fun `b - two consecutive 401s clear the session`() {
         val prefs = FakePrefs()
-        prefs.write(session(verifiedAt = now))
+        // 两次 401 相隔一小时：超出「刚刚验过」的瞬时故障窗口，各自都是独立的一击。
+        prefs.write(session(verifiedAt = now - 3_600_000L))
 
         val first = LibtopSessionCodec.applyVerdict(
-            prefs.stored()!!, LibtopSessionCodec.Verdict.UNAUTHORIZED, nowMs = now + 3_600_000L,
+            prefs.stored()!!, LibtopSessionCodec.Verdict.UNAUTHORIZED, nowMs = now,
         )
         prefs.write((first as LibSessionDecision.Keep).session)
         assertTrue(prefs.stored()!!.hasToken)
 
         val second = LibtopSessionCodec.applyVerdict(
-            prefs.stored()!!, LibtopSessionCodec.Verdict.UNAUTHORIZED, nowMs = now + 3_660_000L,
+            prefs.stored()!!, LibtopSessionCodec.Verdict.UNAUTHORIZED, nowMs = now + 3_600_000L,
         )
         assertTrue(second is LibSessionDecision.Drop)
         assertEquals(2, (second as LibSessionDecision.Drop).strikes)
@@ -278,6 +283,18 @@ class LibrarySessionKeepAliveTest {
         assertEquals(now, loaded.verifiedAt)
     }
 
+    @Test
+    fun `d6 - an expired expiry is cleared after a successful check`() {
+        // 服务端早先给的过期时间已经过去，但这次 /auth/info 明确成功。
+        // 1.9.4：withIdentity 原样保留 expiresAt → expiredByServer 恒真 → 每次进页面都强制校验。
+        // 这里直接走纯逻辑层（LibtopClient.markVerified 需要 Android Context，属设备侧行为）。
+        val expired = session(verifiedAt = now - 60_000L).copy(expiresAt = now - 30_000L)
+        val loaded = LibtopSessionCodec.verified(expired, expired.toSession(), now)
+        assertEquals("校验成功后不再保留已过去的期限", 0L, loaded.expiresAt)
+        assertFalse(LibtopSessionCodec.expiredByServer(loaded, now))
+        assertFalse("刚校验过就不该再打 /auth/info", LibtopSessionCodec.dueForVerify(loaded, now + 1_000L))
+    }
+
     // ---------------- 节流：不要每次进页面都打网络 ----------------
 
     @Test
@@ -292,14 +309,28 @@ class LibrarySessionKeepAliveTest {
     fun `a suspect token is rechecked quickly instead of waiting a full interval`() {
         val s = session(verifiedAt = 0L, strikes = 1)
         // 被 401 判过一次：不能继续相信缓存，但也有个下限，避免每次窗口切回来都打网络。
-        // 注意必须从「刚校验过」开始计时——verifiedAt = 0 表示从未校验，那本来就该立刻校验，
-        // 用它当基准会让这条断言恒假，测不到「60 秒下限」这件事本身。
         val fresh = s.copy(verifiedAt = now)
         assertFalse(LibtopSessionCodec.dueForVerify(fresh, now))
         assertFalse(LibtopSessionCodec.dueForVerify(fresh, now + LibtopSessionCodec.SUSPECT_RECHECK_MS - 1))
         assertTrue(LibtopSessionCodec.dueForVerify(fresh, now + LibtopSessionCodec.SUSPECT_RECHECK_MS))
-        // 从没校验过的会话（verifiedAt = 0）无论如何都要校验一次。
-        assertTrue(LibtopSessionCodec.dueForVerify(s, now))
+        // verifiedAt = 0 且**没有** strike：从未校验过，立刻校验。
+        assertTrue(LibtopSessionCodec.dueForVerify(s.copy(unauthorizedStrikes = 0), now))
+        // verifiedAt = 0 但有 strike（1.9.4 遗留数据）：判定时刻未知，按「刚判过」处理，
+        // 不要把并行请求/重进页面变成轮番打网络。
+        assertFalse(
+            "1.9.4：这里恒为 true，60 秒复查窗口形同不存在",
+            LibtopSessionCodec.dueForVerify(s, now),
+        )
+        // 修复后的真实路径：401 之后 verifiedAt 被写成「现在」，窗口在 60 秒内生效，过了就必须复查。
+        val afterStrike = (LibtopSessionCodec.applyVerdict(
+            s.copy(verifiedAt = now, unauthorizedStrikes = 0),
+            LibtopSessionCodec.Verdict.UNAUTHORIZED,
+            nowMs = now,
+        ) as LibSessionDecision.Keep).session
+        assertEquals("401 之后 verifiedAt 不能回到 0", now, afterStrike.verifiedAt)
+        assertFalse(LibtopSessionCodec.dueForVerify(afterStrike, now))
+        assertFalse(LibtopSessionCodec.dueForVerify(afterStrike, now + LibtopSessionCodec.SUSPECT_RECHECK_MS - 1))
+        assertTrue(LibtopSessionCodec.dueForVerify(afterStrike, now + LibtopSessionCodec.SUSPECT_RECHECK_MS))
     }
 
     @Test

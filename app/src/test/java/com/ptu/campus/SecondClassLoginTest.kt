@@ -8,6 +8,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -197,9 +198,61 @@ class SecondClassLoginTest {
     fun authEntryUrl_isOfficialH5Entry() {
         // 1.9.2 首版经 s.docx 中转，该域名 2026-12-22 已 NXDOMAIN（ERR_CONNECTION_CLOSED），
         // 现在直接进官方 H5，由它自己拼授权地址。
-        assertEquals("https://wx.cezone.cn/wechat/#ptu", SecondClassWechatOauth.authEntryUrl())
-        assertEquals("https://wx.cezone.cn/wechat/#ptu", SecondClassWechatOauth.authEntryUrl("ptu"))
+        //
+        // 1.9.4 修正：入口 hash 必须是能匹配官方路由表 `/:no/stdnt` 的 **路径**，
+        // 不能把学校号裸挂在 `#` 后面。`#ptu` 会落到 `path:"*"` 的 error_404，
+        // 全局守卫 `beforeEach` 于是把 `undefined` 写进 `localStorage.schoolNo`，
+        // H5 再用它请求 `/basic/sys_info/school/wechat` 就会拿到
+        // HTTP 500「未找到对应编号的学校信息！」（2026-12-23 带签名头实测复现）。
+        assertEquals(
+            "https://wx.cezone.cn/wechat/#/ptu/stdnt?schoolNo=ptu",
+            SecondClassWechatOauth.authEntryUrl(),
+        )
+        assertEquals(
+            "https://wx.cezone.cn/wechat/#/ptu/stdnt?schoolNo=ptu",
+            SecondClassWechatOauth.authEntryUrl("ptu"),
+        )
+        // 学校号同时出现在路径段与 query 里，两者必须一致。
+        val url = SecondClassWechatOauth.authEntryUrl("2nd_classroom")
+        assertTrue(url, url.contains("#/2nd_classroom/stdnt"))
+        assertTrue(url, url.contains("schoolNo=2nd_classroom"))
         assertEquals("https://wx.cezone.cn/wechat/", SecondClassWechatOauth.REDIRECT_URI)
+    }
+
+    @Test
+    fun authEntryUrl_matchesRouteTableInsteadOfBareHash() {
+        // 回归护栏：`#ptu` 这种裸 hash 一定匹配不上 `/:no/…`，会 404 并把 schoolNo 写成 undefined。
+        val url = SecondClassWechatOauth.authEntryUrl()
+        assertFalse(url, url.contains("/wechat/#ptu"))
+        assertTrue(url, url.contains("/wechat/#/ptu/"))
+        // hash 必须是 `/` 开头的路径段，否则 Vue Router 的 `/:no` 取不到 `params.no`。
+        val hash = url.substringAfter("#", "")
+        assertTrue(hash, hash.startsWith("/ptu/"))
+    }
+
+    @Test
+    fun authEntryUrl_rejectsUnsafeSchoolNo() {
+        // 学校号只允许字母/数字/下划线：拒绝路径穿越、查询串注入与空值。
+        for (bad in listOf("", " ", "../admin", "ptu?x=1", "ptu#y", "ptu/stdnt", "ptu&z", "学校", "a b")) {
+            assertFalse(bad, SecondClassWechatOauth.isSafeSchoolNo(bad))
+            val url = SecondClassWechatOauth.authEntryUrl(bad)
+            assertEquals(
+                "https://wx.cezone.cn/wechat/#/ptu/stdnt?schoolNo=ptu",
+                url,
+            )
+        }
+        assertTrue(SecondClassWechatOauth.isSafeSchoolNo("ptu"))
+        assertTrue(SecondClassWechatOauth.isSafeSchoolNo("2nd_classroom"))
+    }
+
+    @Test
+    fun callbackUrl_sharesEntryWithAuthEntry() {
+        // 官方 H5 把 `window.location.href` 当 redirect_uri，App 构造同一份地址才不会回到 404。
+        assertEquals(SecondClassWechatOauth.authEntryUrl(), SecondClassWechatOauth.callbackUrl())
+        assertEquals(
+            SecondClassWechatOauth.authEntryUrl("2nd_classroom"),
+            SecondClassWechatOauth.callbackUrl("2nd_classroom"),
+        )
     }
 
     @Test
@@ -208,7 +261,8 @@ class SecondClassLoginTest {
         assertTrue(url, url.startsWith("https://open.weixin.qq.com/connect/oauth2/authorize?appid=wxaf284e19fd510986"))
         assertTrue(url, url.contains("&response_type=code&scope=snsapi_userinfo&state=dskt#wechat_redirect"))
         // redirect_uri 必须与公众号「网页授权域名」同域，且和官方 H5 一致。
-        assertTrue(url, url.contains("redirect_uri=https%3A%2F%2Fwx.cezone.cn%2Fwechat%2F"))
+        // 官方 H5 用的是当前页 href（含 hash 路由），不是裸的 `/wechat/`。
+        assertTrue(url, url.contains("redirect_uri=https%3A%2F%2Fwx.cezone.cn%2Fwechat%2F%23%2Fptu%2Fstdnt%3FschoolNo%3Dptu"))
     }
 
     @Test

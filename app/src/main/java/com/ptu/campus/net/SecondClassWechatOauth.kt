@@ -49,8 +49,53 @@ object SecondClassWechatOauth {
     /** 官方 H5 的授权回调落点（`redirect_uri`）。 */
     const val REDIRECT_URI = "$AUTH_HOST/wechat/"
 
-    /** 官方 H5 入口，`#/` 后面挂学校号（前端用 `getSchoolNo()` 取）。 */
-    fun authEntryUrl(schoolNo: String = "ptu"): String = "$REDIRECT_URI#$schoolNo"
+    /**
+     * 官方 H5 路由里学校号的落点：`#/:no/stdnt`（首页组件）。
+     *
+     * 2026-12-23 实测结论：H5 是 `mode: "hash"` 的 Vue Router，路由表写的是 `path:"/:no/stdnt"`，
+     * 全局守卫 `router.beforeEach` 只做一件事——`localStorage.setItem("schoolNo", to.params.no)`。
+     * 1.9.4 之前这里拼的是 `$REDIRECT_URI#$schoolNo`（即 `…/wechat/#ptu`），hash 只有 `ptu`，
+     * 匹配不上 `/:no/…`，直接落到 `path:"*"` 的 `error_404`，`to.params.no` 是 `undefined`，
+     * 于是 `schoolNo` 被写成字符串 `"undefined"`；H5 随后请求
+     * `/basic/sys_info/school/wechat?no=2nd_classroom&schoolNo=undefined` 拿到
+     * HTTP 500「未找到对应编号的学校信息！」，拼不出授权地址，页面就停在等待态。
+     * 所以入口必须写成**能匹配到 `/:no` 的真实路由**，而不是把学校号裸挂在 `#` 后面。
+     */
+    const val ENTRY_ROUTE_PREFIX = "/"
+
+    /** 学校号默认值（`/basic/school/no?no=ptu` → 莆田学院）。 */
+    const val DEFAULT_SCHOOL_NO = "ptu"
+
+    /**
+     * 学校号字符集：官方 `no` 全是小写字母/数字/下划线（`ptu`、`2nd_classroom`）。
+     * 入口地址来自常量，但仍要挡住把 `../`、`?`、`#` 拼进 hash 的调用方。
+     */
+    private val SCHOOL_NO = Regex("""[A-Za-z0-9_]{1,32}""")
+
+    /** 学校号是否可直接拼进 H5 路由。 */
+    fun isSafeSchoolNo(raw: String?): Boolean = SCHOOL_NO.matches(raw?.trim().orEmpty())
+
+    /**
+     * 官方 H5 入口：`https://wx.cezone.cn/wechat/#/ptu/stdnt`。
+     *
+     * 学校号同时以 **路径段**（供 `router.beforeEach` 写 `localStorage`）和 **query**
+     * （`?schoolNo=ptu`，供 H5 里 `b()` 那段「从域名推学校号」的兜底分支之外显式取值）出现，
+     * 两者一致；非法学校号一律退回 [DEFAULT_SCHOOL_NO]，不把未校验的串拼进 URL。
+     */
+    fun authEntryUrl(schoolNo: String = DEFAULT_SCHOOL_NO): String {
+        val no = if (isSafeSchoolNo(schoolNo)) schoolNo.trim() else DEFAULT_SCHOOL_NO
+        return "$REDIRECT_URI#$ENTRY_ROUTE_PREFIX$no/stdnt?schoolNo=$no"
+    }
+
+    /**
+     * 与 [authEntryUrl] 同源的 `redirect_uri`。
+     *
+     * 官方 H5 是把 `encodeURIComponent(window.location.href)` 塞进 `redirect_uri` 的，
+     * 也就是「当前这一页」。App 侧要构造同一份地址，就必须用同一个入口，
+     * 否则微信带回来的 `code` 落在 404 页上，H5 的 `code` 读取逻辑（`href.match(/code=/)`）
+     * 虽然还是能取到，但页面自身会先报错。
+     */
+    fun callbackUrl(schoolNo: String = DEFAULT_SCHOOL_NO): String = authEntryUrl(schoolNo)
 
     /**
      * 微信网页授权地址，逐字对齐官方 H5 的 `codePath`（`app.js` 模块 `6+u4`）。
@@ -59,12 +104,15 @@ object SecondClassWechatOauth {
      */
     fun authorizeUrl(
         appId: String = DEFAULT_APP_ID,
-        redirectUri: String = REDIRECT_URI,
+        redirectUri: String = "",
+        schoolNo: String = DEFAULT_SCHOOL_NO,
     ): String {
         val app = appId.ifBlank { DEFAULT_APP_ID }
+        // 空串表示「跟入口保持同一页」，显式传值时才用调用方的地址。
+        val target = redirectUri.ifBlank { callbackUrl(schoolNo) }
         return "https://open.weixin.qq.com/connect/oauth2/authorize" +
             "?appid=$app" +
-            "&redirect_uri=${java.net.URLEncoder.encode(redirectUri, "UTF-8")}" +
+            "&redirect_uri=${java.net.URLEncoder.encode(target, "UTF-8")}" +
             "&response_type=code&scope=snsapi_userinfo&state=$STATE#wechat_redirect"
     }
 
@@ -93,13 +141,44 @@ object SecondClassWechatOauth {
     /**
      * 页面里残留 `code` 的探针：官方 H5 拿到 code 就 `location.replace` 把 `?code` 抹掉，
      * 所以要从 `location.href`、`document.referrer`、`meta[name=referrer]` 里找。
-     * 返回空串表示没有 code。
+     *
+     * **只回报候选 URL，不在这里判定「这是不是授权结果」**：判定的唯一出口是
+     * [SecondClassOauthWeb.callbackMark]（官方域名 + `state=dskt` + code/state 同源），
+     * 见 [SecondClassOauthProbe.accept]。1.9.4 之前这里直接返回第一个匹配到的 code，
+     * 于是 `document.referrer` 里的旧 code（或站点自己的 `?code=` 统计参数）会被当成
+     * 本次授权结果交给后端，一次授权就被一个死码锁死。
+     *
+     * 返回值形如 `{"src":"location","url":"…"}`（`evaluateJavascript` 会再编码一层 JSON 字符串），
+     * 没有候选时返回空串。
      */
     const val PROBE_CODE_JS: String =
-        "(function(){try{var u=[location.href,document.referrer," +
-            "(document.querySelector('meta[name=referrer]')||{}).content||''];" +
-            "for(var i=0;i<u.length;i++){var m=(u[i]||'').match(/[?&#]code=([^&#]+)/);if(m)return m[1];}" +
+        "(function(){try{var o={src:'',url:''};var h=location.href||'';" +
+            "if(/[?&#](code|errcode)=/.test(h)){o.src='location';o.url=h;return JSON.stringify(o);}" +
+            "var r=document.referrer||'';" +
+            "if(/[?&#](code|errcode)=/.test(r)){o.src='referrer';o.url=r;return JSON.stringify(o);}" +
+            "var m=(document.querySelector('meta[name=referrer]')||{}).content||'';" +
+            "if(/[?&#](code|errcode)=/.test(m)){o.src='referrer';o.url=m;return JSON.stringify(o);}" +
             "return '';}catch(e){return '';}})()"
+
+    /**
+     * 解析 [PROBE_CODE_JS] 的回报。
+     *
+     * 只负责拆包（`evaluateJavascript` 的返回值可能是「JSON 字符串的 JSON 字面量」），
+     * **不做任何信任判定**：结果统一交给 [SecondClassOauthProbe.accept]。
+     */
+    fun parseProbe(raw: String?): SecondClassOauthProbe.Candidate? {
+        val text = SecondClassOauthWeb.unquote(raw).trim()
+        if (text.isEmpty() || text == "null" || text == "\"\"") return null
+        val obj = parseJsonObject(text) ?: return null
+        val url = obj.optString("url").trim()
+        if (url.isEmpty()) return null
+        val source = when (obj.optString("src").lowercase()) {
+            "referrer" -> SecondClassOauthProbe.Candidate.Source.REFERRER
+            "rendered" -> SecondClassOauthProbe.Candidate.Source.RENDERED
+            else -> SecondClassOauthProbe.Candidate.Source.LOCATION
+        }
+        return SecondClassOauthProbe.Candidate(source, url)
+    }
 
     private fun decodeEntities(s: String): String = s
         .replace("&amp;", "&")

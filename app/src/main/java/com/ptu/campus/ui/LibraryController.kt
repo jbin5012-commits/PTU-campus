@@ -18,6 +18,7 @@ import com.ptu.campus.net.LibRule
 import com.ptu.campus.net.LibRules
 import com.ptu.campus.net.LibSession
 import com.ptu.campus.net.LibSessionDecision
+import com.ptu.campus.net.LibSessionGeneration
 import com.ptu.campus.net.LibSlotPlanner
 import com.ptu.campus.net.LibSpace
 import com.ptu.campus.net.LibtopClient
@@ -101,6 +102,18 @@ class LibraryController(private val app: Application, private val scope: Corouti
     private var busyJob: Job? = null
     private var spacesJob: Job? = null
 
+    /**
+     * 会话代次：退出登录、换票成功、重新登录都要换代。
+     *
+     * 在途请求回来时带着「自己是哪一代发出去的」，代次对不上就整体作废——
+     * 这既挡住「退出登录后迟到的 401 把会话复活」，也挡住旧令牌的成功响应覆盖新会话。
+     */
+    private val generations = LibSessionGeneration.Counter()
+
+    /** 当前有效的会话身份（token + 代次）。 */
+    @Volatile
+    private var session: LibSessionGeneration.SessionToken = LibSessionGeneration.SessionToken("", 0L)
+
     /** 正在续期的令牌：并发请求同时 401 时只续一次，避免重复换票把新令牌覆盖掉。 */
     @Volatile
     private var renewingFor: String = ""
@@ -109,12 +122,16 @@ class LibraryController(private val app: Application, private val scope: Corouti
     @Volatile
     private var verifying = false
 
+    /** 同一 token 的并行 401 只记一次 strike（空间 + 预约同时 401 是常态）。 */
+    private val unauthorized = LibSessionGeneration.UnauthorizedTracker()
+
     init {
         // 启动时恢复完整会话（token + 用户 id/身份 + 校验时间），不自动打网络；
         // 首次进入页面时再按「距离上次校验多久」决定要不要真的问一次服务端。
         val session = LibtopClient.restoreSession(app)
         if (session != null && session.token.isNotBlank()) {
             library = library.copy(loggedIn = true, user = session.user)
+            this.session = LibSessionGeneration.SessionToken(session.token, generations.next())
         }
     }
 
@@ -123,6 +140,26 @@ class LibraryController(private val app: Application, private val scope: Corouti
         opacJob?.cancel()
         busyJob?.cancel()
         spacesJob?.cancel()
+        generations.next()
+        session = LibSessionGeneration.SessionToken("", generations.current())
+    }
+
+    /**
+     * 这个 token 的回调还有没有资格改动当前会话。
+     *
+     * 条件有三个：代次没变、token 还是当前那个、本机仍登录着。
+     * 退出登录后代次会变、本机 token 为空，迟到的 401 一律 false。
+     */
+    private fun isCurrent(token: String, generation: Long): Boolean {
+        if (!library.loggedIn && LibtopClient.token(app).isBlank()) return false
+        return LibSessionGeneration.isCurrent(session, token, generation)
+    }
+
+    /** 换一份会话：更新代次、清空「同批次 401」判定与续期闸门。 */
+    private fun adopt(sessionToken: LibSessionGeneration.SessionToken) {
+        this.session = sessionToken
+        unauthorized.reset()
+        renewingFor = ""
     }
 
     // ---------------- 登录态 ----------------
@@ -139,6 +176,10 @@ class LibraryController(private val app: Application, private val scope: Corouti
         if (!token.startsWith("Bearer ") || token.length < 16) return "未获取到有效的图书馆登录凭证，请重试"
         // 换票接口本身就是权威应答：先落盘，避免紧接着的校验失败把这枚新 token 扔掉。
         if (known != null && known.token == token) LibtopClient.saveSession(app, known)
+        // 新 token 落地就换代：换票之前发出去的在途请求（旧 token）回来也不能再改状态。
+        generations.next()
+        adopt(LibSessionGeneration.SessionToken(token, generations.current()))
+        val generation = generations.current()
         val client = LibtopClient(token = token)
         return when (val r = withContext(Dispatchers.IO) { client.authInfo() }) {
             is LibtopResult.Err -> {
@@ -152,6 +193,8 @@ class LibraryController(private val app: Application, private val scope: Corouti
                 }
             }
             is LibtopResult.Ok -> {
+                // 期间用户可能已经退出或又换了一次票：旧结果不写盘、不改界面。
+                if (!isCurrent(token, generation)) return ""
                 LibtopClient.saveSession(app, r.value)
                 library = library.copy(loggedIn = true, user = r.value.user, spacesError = "", tab = 1)
                 loadSpacesInternal()
@@ -179,9 +222,13 @@ class LibraryController(private val app: Application, private val scope: Corouti
             }
             return
         }
+        if (session.token != stored.token) {
+            // 冷启动恢复 / 本机换过令牌：同步代次，之后所有回调都按新代次判定。
+            adopt(LibSessionGeneration.SessionToken(stored.token, generations.next()))
+        }
         library = library.copy(loggedIn = true, user = stored.toSession().user)
         val nowMs = System.currentTimeMillis()
-        if (!LibtopSessionCodec.dueForVerify(stored, nowMs) && !LibtopSessionCodec.expiredByServer(stored, nowMs)) {
+        if (!LibtopSessionCodec.dueForVerify(stored, nowMs)) {
             // 最近刚校验过：不再打网络，直接刷新列表（失败也不会清凭证）。
             loadSpacesInternal()
             loadReservesInternal(reset = true)
@@ -189,9 +236,15 @@ class LibraryController(private val app: Application, private val scope: Corouti
         }
         if (verifying) return
         verifying = true
+        val token = stored.token
+        val generation = session.generation
         scope.launch {
             try {
-                val outcome = withContext(Dispatchers.IO) { verifyAndHeal(stored.token) }
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) { verifyAndHeal(token, generation) }
+                }.getOrElse { LibtopResult.Err("网络请求失败：${it.message ?: it.javaClass.simpleName}") }
+                // 期间退出登录 / 又换了一次票：这次校验的结果已经不属于当前会话。
+                if (!isCurrent(token, generation)) return@launch
                 when (outcome) {
                     is LibtopResult.Ok -> {
                         LibtopClient.markVerified(app, outcome.value)
@@ -204,10 +257,16 @@ class LibraryController(private val app: Application, private val scope: Corouti
                             // 续期也失败了：这一次不清凭证，只把界面切到登录卡片并保留令牌，
                             // 让下一次进入页面（或换票成功）还能继续用。
                             val decision = withContext(Dispatchers.IO) {
-                                LibtopClient.recordVerdict(app, LibtopSessionCodec.Verdict.UNAUTHORIZED)
+                                LibtopClient.recordVerdict(
+                                    app,
+                                    LibtopSessionCodec.Verdict.UNAUTHORIZED,
+                                    expectedToken = token,
+                                )
                             }
+                            if (!isCurrent(token, generation)) return@launch
                             if (decision is LibSessionDecision.Drop) {
                                 library = LibraryUiState(spacesError = "登录已过期，请重新登录")
+                                clearLocalSession()
                             } else {
                                 library = library.copy(loggedIn = true, spacesError = "图书馆会话需要重新校验，请稍后重试或重新登录")
                             }
@@ -230,11 +289,11 @@ class LibraryController(private val app: Application, private val scope: Corouti
      * 能从站点再拿回一个 ticket 就能换一段新 Bearer——用户完全感觉不到。
      * Cookie 续期本身也要打网络，所以只在 401 之后才做，不增加正常路径的延迟。
      */
-    private fun verifyAndHeal(token: String): LibtopResult<LibSession> {
+    private fun verifyAndHeal(token: String, generation: Long): LibtopResult<LibSession> {
         val client = LibtopClient(token = token)
         val r = client.authInfo()
         if (!(r is LibtopResult.Err && r.unauthorized)) return r
-        val renewed = renewWithCookie(token) ?: return r
+        val renewed = renewWithCookie(token, generation) ?: return r
         return LibtopResult.Ok(renewed)
     }
 
@@ -243,18 +302,29 @@ class LibraryController(private val app: Application, private val scope: Corouti
      *
      * 只读 Cookie、不发账号密码：WebView / 原生登录成功一次后 CAS Cookie 会长期保留，
      * 这正是「长期保活」能成立的前提。失败原因不做静默处理——调用方会给出中文提示。
+     *
+     * [generation] / [staleToken] 是发出的那一刻的会话身份：退出登录（代次变了）之后
+     * 绝不拿 Cookie 去换票，否则用户刚点完退出又被自动登回去。
      */
-    private fun renewWithCookie(staleToken: String): LibSession? {
+    private fun renewWithCookie(staleToken: String, generation: Long): LibSession? {
+        if (staleToken.isBlank()) return null
+        if (!isCurrent(staleToken, generation)) return null
         if (cookieHeader().isBlank()) return null
         if (renewingFor == staleToken) return null
         renewingFor = staleToken
         return try {
             val r = LibtopClient().renewWithCookie(cookieHeader())
+            // 换票期间用户可能已经退出 / 换了账号：结果一律丢弃，不写盘也不改界面。
+            if (!isCurrent(staleToken, generation)) return null
             val session = (r as? LibtopResult.Ok)?.value ?: return null
             if (session.token.isBlank()) return null
             LibtopClient.saveRenewed(app, session)
+            // 新令牌 = 新代次：续期之前发出去的在途请求回来也不能再改状态。
+            adopt(LibSessionGeneration.SessionToken(session.token, generations.next()))
             library = library.copy(loggedIn = true, user = session.user, spacesError = "")
             session
+        } catch (e: Exception) {
+            null
         } finally {
             renewingFor = ""
         }
@@ -269,9 +339,19 @@ class LibraryController(private val app: Application, private val scope: Corouti
     }.getOrDefault("")
 
     fun logout() {
+        // 先换代再清盘：这一刻起，所有在途请求（包括随后的 401）都已被判为过期回调。
+        generations.next()
+        adopt(LibSessionGeneration.SessionToken("", generations.current()))
+        verifying = false
         LibtopClient.clearSession(app)
         library = LibraryUiState()
         lastNotice = "已退出图书馆登录"
+    }
+
+    /** 会话被判定失效时同步本机的代次状态（凭证由调用方按判定结果清除）。 */
+    private fun clearLocalSession() {
+        generations.next()
+        adopt(LibSessionGeneration.SessionToken("", generations.current()))
     }
 
     /**
@@ -283,12 +363,29 @@ class LibraryController(private val app: Application, private val scope: Corouti
      *  - 提交/取消预约时网关抖动 → 凭证消失。
      * 三种都是「用户什么都没做错，却要重新登录」。网络错误从不走这里。
      *
+     * 1.9.4 的修正：
+     *  - 空间和预约并行 401 是**同一次**网关抖动：同一 token 在极短窗口内的第二个 401 不再加 strike
+     *    （[LibSessionGeneration.UnauthorizedTracker]）；
+     *  - 退出登录后迟到的 401 不能续期、不能记账（代次/令牌校验），否则会「复活」刚退出的会话；
+     *  - 无论续期成功、保留还是一次 Drop，**所有 401 出口都先把对应的 loading / cancelling 状态收掉**，
+     *    否则页面会一直转圈。
+     *
      * 顺带尝试一次 Cookie 续期：能续上就继续用，界面不闪。
      */
-    private fun expireSession() {
-        val token = LibtopClient.token(app)
+    private fun expireSession(token: String, generation: Long) {
+        // 迟到的旧令牌 401：只收掉自己那一路的 loading，不碰会话。
+        if (!isCurrent(token, generation)) {
+            clearAllLoading()
+            return
+        }
+        clearAllLoading()
         scope.launch {
-            val healed = withContext(Dispatchers.IO) { renewWithCookie(token) }
+            val healed = try {
+                withContext(Dispatchers.IO) { renewWithCookie(token, generation) }
+            } catch (e: Exception) {
+                null
+            }
+            if (!isCurrent(token, generation)) return@launch
             if (healed != null) {
                 library = library.copy(loggedIn = true, user = healed.user, spacesError = "")
                 lastNotice = "图书馆登录已自动续期"
@@ -296,19 +393,54 @@ class LibraryController(private val app: Application, private val scope: Corouti
                 loadReservesInternal(reset = true)
                 return@launch
             }
-            val decision = withContext(Dispatchers.IO) {
-                LibtopClient.recordVerdict(app, LibtopSessionCodec.Verdict.UNAUTHORIZED)
+            // 同一批并行请求的第二个 401 不再计数：它就是同一次网关抖动的回声。
+            if (!unauthorized.shouldCount(token, generation, System.currentTimeMillis())) return@launch
+            val decision = try {
+                withContext(Dispatchers.IO) {
+                    LibtopClient.recordVerdict(
+                        app,
+                        LibtopSessionCodec.Verdict.UNAUTHORIZED,
+                        expectedToken = token,
+                    )
+                }
+            } catch (e: Exception) {
+                null
             }
+            if (!isCurrent(token, generation)) return@launch
             when (decision) {
                 is LibSessionDecision.Drop -> {
+                    clearLocalSession()
                     library = LibraryUiState(spacesError = "登录已过期，请重新登录")
                 }
                 is LibSessionDecision.Keep -> {
                     // 只保留一次「可能是网络抖动」的判断：令牌留着，下次重试。
-                    library = library.copy(loggedIn = true, spacesError = "图书馆登录状态暂时无法确认，请稍后重试")
+                    library = library.copy(
+                        loggedIn = true,
+                        spacesError = "图书馆登录状态暂时无法确认，请稍后重试",
+                        spacesLoading = false,
+                        roomsLoading = false,
+                        reservesLoading = false,
+                        busyLoading = false,
+                        cancellingId = "",
+                        submitting = false,
+                    )
                 }
+                // 判定过程中的会话已换（退出/续期）：什么都不做。
+                null -> Unit
             }
         }
+    }
+
+    /** 所有 401 路径共用的收尾：任何一条加载/取消状态都不能永久挂住（转圈）。 */
+    private fun clearAllLoading() {
+        library = library.copy(
+            spacesLoading = false,
+            roomsLoading = false,
+            reservesLoading = false,
+            busyLoading = false,
+            cancellingId = "",
+            submitting = false,
+        )
     }
 
     // ---------------- 空间 / 房间 ----------------
@@ -321,16 +453,27 @@ class LibraryController(private val app: Application, private val scope: Corouti
     private fun loadSpacesInternal() {
         spacesJob?.cancel()
         library = library.copy(spacesLoading = true, spacesError = "")
+        val generation = session.generation
         spacesJob = scope.launch {
             val client = LibtopClient.open(app)
             if (client == null) {
                 library = library.copy(spacesLoading = false, loggedIn = false)
                 return@launch
             }
-            when (val r = withContext(Dispatchers.IO) { client.spaces() }) {
+            val token = client.token()
+            val r = runCatching { withContext(Dispatchers.IO) { client.spaces() } }
+                .getOrElse { LibtopResult.Err("网络请求失败：${it.message ?: it.javaClass.simpleName}") }
+            // 期间换了会话（退出/换票/续期）：这份结果已经没有意义。
+            if (!isCurrent(token, generation)) {
+                library = library.copy(spacesLoading = false)
+                return@launch
+            }
+            when (r) {
                 is LibtopResult.Err -> {
-                    if (r.unauthorized) expireSession()
-                    else library = library.copy(spacesLoading = false, spacesError = r.message)
+                    // 401 也要先把 loading 收掉，否则 401 之后页面永久转圈。
+                    library = library.copy(spacesLoading = false)
+                    if (r.unauthorized) expireSession(token, generation)
+                    else library = library.copy(spacesError = r.message)
                 }
                 is LibtopResult.Ok -> {
                     val spaceId = library.selectedSpaceId
@@ -387,16 +530,28 @@ class LibraryController(private val app: Application, private val scope: Corouti
         val nextPage = if (reset) 0 else library.roomsPage + 1
         val query = library.roomsQuery
         library = library.copy(roomsLoading = true, roomsError = "")
+        val generation = session.generation
         scope.launch {
             val client = LibtopClient.open(app)
             if (client == null) {
                 library = library.copy(roomsLoading = false, loggedIn = false)
                 return@launch
             }
-            when (val r = withContext(Dispatchers.IO) { client.rooms(icId = spaceId, page = nextPage, size = ROOM_PAGE_SIZE, name = query) }) {
+            val token = client.token()
+            val r = runCatching {
+                withContext(Dispatchers.IO) {
+                    client.rooms(icId = spaceId, page = nextPage, size = ROOM_PAGE_SIZE, name = query)
+                }
+            }.getOrElse { LibtopResult.Err("网络请求失败：${it.message ?: it.javaClass.simpleName}") }
+            if (!isCurrent(token, generation)) {
+                library = library.copy(roomsLoading = false)
+                return@launch
+            }
+            when (r) {
                 is LibtopResult.Err -> {
-                    if (r.unauthorized) expireSession()
-                    else library = library.copy(roomsLoading = false, roomsError = r.message)
+                    library = library.copy(roomsLoading = false)
+                    if (r.unauthorized) expireSession(token, generation)
+                    else library = library.copy(roomsError = r.message)
                 }
                 is LibtopResult.Ok -> {
                     // 期间用户可能已切换空间或改了关键词：丢弃过期响应。
@@ -423,28 +578,40 @@ class LibraryController(private val app: Application, private val scope: Corouti
     private fun loadReservesInternal(reset: Boolean) {
         val nextPage = if (reset) 0 else library.reservesPage + 1
         library = library.copy(reservesLoading = true, reservesError = "")
+        val generation = session.generation
         scope.launch {
             val client = LibtopClient.open(app)
             if (client == null) {
                 library = library.copy(reservesLoading = false, loggedIn = false)
                 return@launch
             }
+            val token = client.token()
             if (library.statusLabels.isEmpty()) {
-                when (val d = withContext(Dispatchers.IO) { client.dict("handling_status") }) {
+                when (val d = callQuietly { client.dict("handling_status") }) {
                     is LibtopResult.Ok -> if (d.value.isNotEmpty()) library = library.copy(statusLabels = d.value)
                     is LibtopResult.Err -> Unit
                 }
             }
             if (library.campusLabels.isEmpty()) {
-                when (val d = withContext(Dispatchers.IO) { client.dict("campus") }) {
+                when (val d = callQuietly { client.dict("campus") }) {
                     is LibtopResult.Ok -> if (d.value.isNotEmpty()) library = library.copy(campusLabels = d.value)
                     is LibtopResult.Err -> Unit
                 }
             }
-            when (val r = withContext(Dispatchers.IO) { client.reserves(page = nextPage, size = RESERVE_PAGE_SIZE) }) {
+            if (!isCurrent(token, generation)) {
+                library = library.copy(reservesLoading = false)
+                return@launch
+            }
+            val r = callQuietly { client.reserves(page = nextPage, size = RESERVE_PAGE_SIZE) }
+            if (!isCurrent(token, generation)) {
+                library = library.copy(reservesLoading = false)
+                return@launch
+            }
+            when (r) {
                 is LibtopResult.Err -> {
-                    if (r.unauthorized) expireSession()
-                    else library = library.copy(reservesLoading = false, reservesError = r.message)
+                    library = library.copy(reservesLoading = false, reservesError = "")
+                    if (r.unauthorized) expireSession(token, generation)
+                    else library = library.copy(reservesError = r.message)
                 }
                 is LibtopResult.Ok -> {
                     val merged = if (reset) r.value.items else (library.reserves + r.value.items).distinctBy { it.id }
@@ -458,6 +625,14 @@ class LibraryController(private val app: Application, private val scope: Corouti
         }
     }
 
+    /** 网络调用一律包一层：任何异常都变成 [LibtopResult.Err]，绝不让协程把异常抛到 App。 */
+    private suspend fun <T> callQuietly(block: suspend () -> LibtopResult<T>): LibtopResult<T> =
+        try {
+            block()
+        } catch (e: Exception) {
+            LibtopResult.Err("网络请求失败：${e.message ?: e.javaClass.simpleName}")
+        }
+
     fun loadMoreReserves() {
         if (library.reservesLoading || library.reservesFinished) return
         loadReservesInternal(reset = false)
@@ -468,16 +643,25 @@ class LibraryController(private val app: Application, private val scope: Corouti
         if (library.cancellingId.isNotBlank()) return
         val target = library.reserves.firstOrNull { it.id == reserveId } ?: return
         library = library.copy(cancellingId = reserveId, reservesError = "")
+        val generation = session.generation
         scope.launch {
             val client = LibtopClient.open(app)
             if (client == null) {
                 library = library.copy(cancellingId = "", loggedIn = false)
                 return@launch
             }
-            when (val r = withContext(Dispatchers.IO) { client.cancelReserve(target) }) {
+            val token = client.token()
+            val r = callQuietly { client.cancelReserve(target) }
+            if (!isCurrent(token, generation)) {
+                library = library.copy(cancellingId = "")
+                return@launch
+            }
+            when (r) {
                 is LibtopResult.Err -> {
-                    if (r.unauthorized) expireSession()
-                    else library = library.copy(cancellingId = "", reservesError = r.message)
+                    // 401 分支也必须把 cancellingId 收掉：否则「取消中」按钮永远转圈。
+                    library = library.copy(cancellingId = "")
+                    if (r.unauthorized) expireSession(token, generation)
+                    else library = library.copy(reservesError = r.message)
                 }
                 is LibtopResult.Ok -> {
                     library = library.copy(cancellingId = "", notice = r.value.ifBlank { "已取消预约" })
@@ -494,18 +678,27 @@ class LibraryController(private val app: Application, private val scope: Corouti
         val key = date.toString()
         busyJob?.cancel()
         library = library.copy(busyRoomId = room.id, busyDate = key, busy = emptyList(), busyError = "", busyLoading = true)
+        val generation = session.generation
         busyJob = scope.launch {
             val client = LibtopClient.open(app)
             if (client == null) {
                 library = library.copy(busyLoading = false, loggedIn = false)
                 return@launch
             }
+            val token = client.token()
             val spaceName = library.spaces.firstOrNull { it.id == room.icId }?.name ?: room.icName
-            when (val r = withContext(Dispatchers.IO) { client.busySlots(spaceName, room.name, date) }) {
+            val r = callQuietly { client.busySlots(spaceName, room.name, date) }
+            if (!isCurrent(token, generation)) {
+                library = library.copy(busyLoading = false)
+                return@launch
+            }
+            when (r) {
                 is LibtopResult.Err -> {
                     if (library.busyRoomId != room.id || library.busyDate != key) return@launch
-                    if (r.unauthorized) expireSession()
-                    else library = library.copy(busyLoading = false, busyError = r.message)
+                    // 401 也要先收掉 busyLoading，再走会话判定。
+                    library = library.copy(busyLoading = false)
+                    if (r.unauthorized) expireSession(token, generation)
+                    else library = library.copy(busyError = r.message)
                 }
                 is LibtopResult.Ok -> {
                     if (library.busyRoomId != room.id || library.busyDate != key) return@launch
@@ -542,6 +735,7 @@ class LibraryController(private val app: Application, private val scope: Corouti
             return
         }
         library = library.copy(submitting = true, notice = "")
+        val generation = session.generation
         scope.launch {
             val client = LibtopClient.open(app)
             if (client == null) {
@@ -549,10 +743,17 @@ class LibraryController(private val app: Application, private val scope: Corouti
                 onDone("登录已失效，请重新登录")
                 return@launch
             }
-            when (val r = withContext(Dispatchers.IO) { client.createReserve(room.id, library.user.id, date, startMinutes, endMinutes) }) {
+            val token = client.token()
+            val r = callQuietly { client.createReserve(room.id, library.user.id, date, startMinutes, endMinutes) }
+            if (!isCurrent(token, generation)) {
+                library = library.copy(submitting = false)
+                onDone("登录状态已变化，请重试")
+                return@launch
+            }
+            when (r) {
                 is LibtopResult.Err -> {
                     library = library.copy(submitting = false)
-                    if (r.unauthorized) expireSession()
+                    if (r.unauthorized) expireSession(token, generation)
                     onDone(r.message)
                 }
                 is LibtopResult.Ok -> {

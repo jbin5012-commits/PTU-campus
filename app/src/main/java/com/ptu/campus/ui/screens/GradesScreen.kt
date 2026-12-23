@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -48,13 +50,30 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
     val p = PtuTheme.palette
     val data = vm.data
     val jw = vm.jw
-    val grades = data.grades
-    val updatedAt = data.gradesUpdatedAt
+    val termOptions = remember { com.ptu.campus.net.JwParser.termOptions() }
+    val ctx = LocalContext.current
+    val termPrefs = remember(ctx) { ctx.getSharedPreferences("grade_term", android.content.Context.MODE_PRIVATE) }
+    var selectedTermKey by remember {
+        mutableStateOf(
+            termPrefs.getString("selected", "")
+                ?.takeIf { key -> com.ptu.campus.net.JwParser.termOptions().any { "${it.first}:${it.second}" == key } }
+                .orEmpty(),
+        )
+    }
+    val initialTerm = termOptions.firstOrNull { "${it.first}:${it.second}" == selectedTermKey }
+        ?: termOptions.firstOrNull { it.first == data.jwXnm && it.second == data.jwXqm }
+        ?: termOptions.first()
+    var selectedTerm by remember(selectedTermKey, termOptions) { mutableStateOf(initialTerm) }
+    val termMatchesCache = com.ptu.campus.ui.GradeCachePolicy.matches(
+        data.gradesXnm, data.gradesXqm, selectedTerm.first, selectedTerm.second,
+    )
+    val grades = if (termMatchesCache) data.grades else emptyList()
+    val updatedAt = if (termMatchesCache) data.gradesUpdatedAt else 0L
+    var termMenu by remember { mutableStateOf(false) }
     var showAll by remember { mutableStateOf(false) }
 
     // 绩点规则与加权开关放在 SharedPreferences 里而不是 data 里：它们纯粹是本地展示偏好，
     // 混进 AppData 会让 codec 与同步逻辑多背两个跟教务无关的字段。
-    val ctx = LocalContext.current
     val prefs = remember(ctx) { ctx.getSharedPreferences(GPA_PREFS, android.content.Context.MODE_PRIVATE) }
     var gpaRule by remember {
         mutableStateOf(
@@ -67,6 +86,29 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
         TopBar("成绩查询", onBack = onBack, actions = {
             Icon(Icons.Outlined.Refresh, contentDescription = "刷新成绩", tint = p.text)
         })
+
+        PtuCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text("查询学年 / 学期", fontSize = 12.sp, color = p.textDim)
+            Box {
+                OutlinedButton(onClick = { termMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(selectedTerm.third, color = p.text)
+                }
+                DropdownMenu(expanded = termMenu, onDismissRequest = { termMenu = false }) {
+                    termOptions.forEach { term ->
+                        DropdownMenuItem(
+                            text = { Text(term.third) },
+                            onClick = {
+                                selectedTerm = term
+                                selectedTermKey = "${term.first}:${term.second}"
+                                termPrefs.edit().putString("selected", selectedTermKey).apply()
+                                termMenu = false
+                                vm.jwLoadGrades(term.first, term.second)
+                            },
+                        )
+                    }
+                }
+            }
+        }
 
         if (!data.jwLoggedIn) {
             PtuCard(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -96,7 +138,7 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
                 Text(if (updatedAt > 0L) "该学期暂无成绩，或成绩尚未公布" else "还没有成绩数据，点下方「查询成绩」拉取", fontSize = 13.sp, color = p.textDim)
                 Spacer(Modifier.height(10.dp))
                 Button(
-                    onClick = { vm.jwLoadGrades() },
+                    onClick = { vm.jwLoadGrades(selectedTerm.first, selectedTerm.second) },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                 ) { Text("查询成绩", fontSize = 13.sp) }
@@ -149,7 +191,7 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
                 prefs.edit().putBoolean(GPA_KEY_WEIGHTED, on).apply()
             },
             busy = jw.busy,
-            onSync = { vm.jwLoadGrades() },
+            onSync = { vm.jwLoadGrades(selectedTerm.first, selectedTerm.second) },
             modifier = Modifier.padding(horizontal = 16.dp),
         )
 
@@ -159,7 +201,7 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
         PtuCard(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("课程成绩", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.text, modifier = Modifier.weight(1f))
-                TextButton(onClick = { vm.jwLoadGrades() }) { Text("刷新", color = p.accent, fontSize = 12.sp) }
+                TextButton(onClick = { vm.jwLoadGrades(selectedTerm.first, selectedTerm.second) }) { Text("刷新", color = p.accent, fontSize = 12.sp) }
             }
             Spacer(Modifier.height(10.dp))
             grades.forEachIndexed { idx, g ->
@@ -193,7 +235,7 @@ fun GradesScreen(vm: AppViewModel, onBack: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 16.dp)) {
             OutlinedButton(
-                onClick = { vm.jwLoadGrades() }, modifier = Modifier.weight(1f),
+                onClick = { vm.jwLoadGrades(selectedTerm.first, selectedTerm.second) }, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp),
             ) { Text("重新查询成绩", fontSize = 13.sp) }
             OutlinedButton(
