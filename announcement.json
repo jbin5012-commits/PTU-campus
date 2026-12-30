@@ -1,7 +1,7 @@
 {
-  "id": 20,
-  "title": "PTU Campus v1.9.16 内测版更新公告",
-  "content": "PTU Campus v1.9.16 内测版更新公告\n\n本次内测版更新：\n• 修复快递取件码相关问题\n• 一键好评\n\n欢迎加入 QQ 群 586395070 下载内测版体验，有问题进群反馈，备注写 PTU。\n\n本次为内测版，不强制更新，可按需下载体验。",
+  "id": 21,
+  "title": "PTU Campus v1.9.18 内测版更新公告",
+  "content": "PTU Campus v1.9.18 内测版更新公告\n\n本次内测版更新：\n• 淘宝登录改为隐藏 WebView 后台获取 Cookie，跳过原生授权页\n• 赞助码改为远程加载，支持动态更新\n\n欢迎加入 QQ 群 586395070 下载内测版体验，有问题进群反馈，备注写 PTU。\n\n本次为内测版，不强制更新，可按需下载体验。",
   "enabled": true,
   "force": false,
   "min_supported_version": "1.9.5",
